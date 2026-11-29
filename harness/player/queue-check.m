@@ -22,7 +22,9 @@
 @interface QueueTrack : SPTPlayerTrack
 @property NSString *UID;
 @end
+static NSUInteger metadataReads;
 @implementation QueueTrack
+- (NSDictionary *)metadata { metadataReads++; return super.metadata; }
 @end
 @interface QueueState : SPTPlayerState
 @property NSString *queueRevision;
@@ -114,7 +116,8 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
     if ([key isEqualToString:SGRKeyPlayerQueueHistory] && historyPreference) return historyPreference.boolValue;
     return fallback;
 }
-NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
+static NSInteger badgeStyle = -1;
+NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGRKeyExplicitBadgeStyle] ? badgeStyle : fallback; }
 void SGSetEnabled(NSString *key, BOOL on) {
     if ([key isEqualToString:@"spotifyglass.automix"]) stubAutoMixFlag = on;
 }
@@ -324,6 +327,10 @@ static void checkFetchRecovery(SGRPlayerQueueController *list, NSIndexPath *from
     dropRow(list, from, to);
     check(player.moves == moves + 1 && [list trackAt:from] == original,
           @"a failed read restores the display without releasing the submitted revision for another move");
+    until(@"failed read's move given up at its deadline", ^BOOL { return [list valueForKey:@"snapshot"] != nil; });
+    check(player.moves == moves + 1 && [list trackAt:from] == original && ![list valueForKey:@"submittedKey"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list tableView:list.tableView canMoveRowAtIndexPath:from],
+          @"after a failed read the deadline reads the queue again and gives the grips back");
     state.queueRevision = @"303-retry";
     [list playerStateDidReport:state];
     dropRow(list, from, to);
@@ -353,17 +360,57 @@ static void checkFetchRecovery(SGRPlayerQueueController *list, NSIndexPath *from
     player.delayFetch = NO;
     player.reply(player.currentQueue);
     player.reply = nil;
+    check(player.moves == moves + 3 && [list trackAt:from] == original && ![list valueForKey:@"submittedKey"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list tableView:list.tableView canMoveRowAtIndexPath:from],
+          @"a timeout gives the move up: the retry's same-revision queue is taken as Spotify's and the grips come back");
+
+    // Spotify rejects the move without a new revision and answers the post-drop read with the old queue at once.
     dropRow(list, from, to);
-    check(player.moves == moves + 3 && [list trackAt:from] == original &&
-          ![list tableView:list.tableView canMoveRowAtIndexPath:from],
-          @"the pre-move queue after a timeout cannot authorize another submission on the same revision");
+    check(player.moves == moves + 4 && [list valueForKey:@"submittedKey"] && [list trackAt:to] == original,
+          @"the rejected move is shown optimistically until its deadline");
+    until(@"rejected move's deadline restores an editable snapshot", ^BOOL { return [list valueForKey:@"snapshot"] != nil; });
+    check(player.moves == moves + 4 && [list trackAt:from] == original && ![list valueForKey:@"submittedKey"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list tableView:list.tableView canMoveRowAtIndexPath:from],
+          @"a move rejected within its revision gets Spotify's order and its grips back after the deadline");
+
+    // Hidden and shown again at once while the move waits (its deadline gone with the suspension): the old queue read
+    // on the way back is not taken and allows no second move, and the move is given up once its wait is out.
+    dropRow(list, from, to);
+    UITableView *table = list.tableView;
+    NSArray *waiting = [list valueForKey:@"submittedKey"];
+    table.hidden = YES;
+    check(player.moves == moves + 5 && [[list valueForKey:@"submittedKey"] isEqual:waiting] &&
+          [[list valueForKey:@"optimisticMove"] boolValue], @"a quick suspension keeps the move waiting");
+    NSUInteger fetches = player.fetches;
+    table.hidden = NO;
+    dropRow(list, to, from);
+    check(player.fetches == fetches + 1 && player.moves == moves + 5 && [list trackAt:to] == original &&
+          [[list valueForKey:@"submittedKey"] isEqual:waiting] && [list valueForKey:@"snapshot"] == nil,
+          @"shown again within the wait, the old queue is not taken and a second move is not sent");
+    until(@"suspended move given up after its wait", ^BOOL { return [list valueForKey:@"snapshot"] != nil; });
+    check(player.moves == moves + 5 && [list trackAt:from] == original && ![list valueForKey:@"submittedKey"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list tableView:table canMoveRowAtIndexPath:from],
+          @"once the wait is out the same revision's queue is taken and the grips come back");
+
+    // Hidden past the wait: shown again, the same revision's queue is taken at once.
+    dropRow(list, from, to);
+    table.hidden = YES;
+    NSDate *past = [NSDate dateWithTimeIntervalSinceNow:5.2];
+    while (past.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+    check(player.moves == moves + 6 && [list valueForKey:@"submittedKey"] && [list valueForKey:@"snapshot"] == nil,
+          @"while hidden the move's wait runs out with nothing read");
+    fetches = player.fetches;
+    table.hidden = NO;
+    check(player.fetches == fetches + 1 && [list trackAt:from] == original && ![list valueForKey:@"submittedKey"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list tableView:table canMoveRowAtIndexPath:from],
+          @"shown again past the wait, the same revision's queue is editable at once and the grips come back");
     player.currentQueue.nextTracks = player.sentNextTracks;
     [state setValue:player.sentNextTracks forKey:@"future"];
     QueueTrack *current = (QueueTrack *)state.track;
     current.UID = nil;
     report(@"305");
     dropRow(list, to, from);
-    check(player.moves == moves + 4 && [list trackAt:from] == original,
+    check(player.moves == moves + 7 && [list trackAt:from] == original,
           @"the acknowledged revision permits the next move after timeout recovery");
     player.delayFetch = YES;
     current.UID = @"resolved-current-uid";
@@ -373,12 +420,12 @@ static void checkFetchRecovery(SGRPlayerQueueController *list, NSIndexPath *from
     player.reply(player.currentQueue);
     player.reply = nil;
     dropRow(list, to, from);
-    check(player.moves == moves + 4,
+    check(player.moves == moves + 7,
           @"a late current track UID cannot authorize a second move on the same playback ID and revision");
     state.playbackId = @"new playback";
     [list playerStateDidReport:state];
     dropRow(list, to, from);
-    check(player.moves == moves + 5 && [list trackAt:from] == original,
+    check(player.moves == moves + 8 && [list trackAt:from] == original,
           @"a new playback session can edit its own queue with the same revision number");
     player.currentQueue.nextTracks = player.sentNextTracks;
     [state setValue:player.sentNextTracks forKey:@"future"];
@@ -392,7 +439,7 @@ static void checkQueueDrag(SGRPlayerQueueController *list, UIViewController *pag
     page.view.frame = outer.bounds;
     [page.view layoutIfNeeded];
     NSMutableArray *next = [NSMutableArray array];
-    for (NSInteger i = 0; i < 28; i++) {
+    for (NSInteger i = 0; i < 50; i++) {
         NSString *title = [NSString stringWithFormat:@"Upcoming %ld", (long)i];
         [next addObject:song(title, title)];
     }
@@ -442,8 +489,31 @@ static void checkQueueDrag(SGRPlayerQueueController *list, UIViewController *pag
     [list tableView:table willDisplayCell:lifted forRowAtIndexPath:from];
     check(lifted.backgroundView && !lifted.layer.mask, @"a lifted row loses its clipping mask and stays unmasked");
     table.contentOffset = CGPointMake(0, rest + shift);
+    id writeBase = [list valueForKey:@"snapshot"];
+    NSUInteger reads = player.fetches;
+    [state setValue:[next subarrayWithRange:NSMakeRange(0, 10)] forKey:@"reverse"];
+    // A fresh state instance for the same queue occurrence carries new metadata.
+    QueueTrack *changed = song(((QueueTrack *)next[6]).UID, [next[6] trackTitle]);
+    [changed setValue:@{@"is_explicit": @"true"} forKey:@"metadata"];
+    NSMutableArray *reportedNext = [next mutableCopy];
+    reportedNext[6] = changed;
+    [state setValue:reportedNext forKey:@"future"];
+    metadataReads = 0;
+    report(state.queueRevision);
+    check(!metadataReads && player.fetches == reads && [list valueForKey:@"snapshot"] == writeBase,
+          @"a same-revision tick reads no badge metadata for current, 50 upcoming or 10 past tracks");
+    badgeStyle = SGRExplicitBadgeE;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRExplicitBadgeDidChangeNotification object:nil];
+    check([list valueForKey:@"snapshot"] == writeBase && ![list valueForKey:@"heldShow"] && player.fetches == reads,
+          @"badge-only state changes preserve the lifted queue's snapshot and pending move");
     [list tableView:table moveRowAtIndexPath:from toIndexPath:to];
     [list tableView:table didEndReorderingRowAtIndexPath:to];
+    check(player.moves == before + 1 && player.sentNextTracks[7] == next[6],
+          @"a drop after the badge change submits the original Spotify occurrence");
+    badgeStyle = SGRExplicitBadgeSpotify;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRExplicitBadgeDidChangeNotification object:nil];
+    [state setValue:nil forKey:@"reverse"];
+    [state setValue:next forKey:@"future"];
     until(@"optimistic drop finished", ^BOOL { return ![[list valueForKey:@"reordering"] boolValue]; });
     check(player.moves == before + 1 && [list trackAt:to] == next[6] && [list trackAt:from] == next[7] &&
           fabs(table.contentOffset.y - rest - shift) < 1 && [list tableView:table numberOfRowsInSection:0] == 10,
@@ -640,7 +710,48 @@ static void checkQueueVisibility(SGRPlayerQueueController *list, UIViewControlle
     [outer addSubview:page.view];
     check(player.fetches == ++fetches && [player.fetchedRevision isEqual:@"detached-2"],
           @"reattachment fetches only the latest detached revision");
+
+    // A cancelled swipe down puts the page back while an ancestor is still hidden, then shows the ancestor. UIKit tells
+    // the views under it nothing; the caller does (SGRPlayerQueueVisibilityChanged).
+    UIView *holder = [[UIView alloc] initWithFrame:outer.bounds];
+    holder.hidden = YES;
+    [outer addSubview:holder];
+    [page.view removeFromSuperview];
+    [holder addSubview:page.view];
+    check(player.fetches == fetches && [list valueForKey:@"snapshot"] == nil,
+          @"attached under a hidden ancestor, the queue stays suspended");
+    QueueTrack *shownLatest = song(@"ancestor-latest", @"Latest under hidden ancestor");
+    player.currentQueue.nextTracks = @[shownLatest, song(@"ancestor-next", @"Next under hidden ancestor")];
+    stubTransitionSettings = (SGTransitionSettings){YES, YES, 5000};
+    report(@"ancestor-hidden-1");
+    report(@"ancestor-hidden-2");
+    holder.hidden = NO;
+    check(player.fetches == fetches && [list valueForKey:@"snapshot"] == nil && ![[mix valueForKey:@"on"] boolValue],
+          @"the ancestor shown again goes unnoticed without the visibility call");
+    NSUInteger shownAsks = [coverAsks countForObject:shownLatest.trackTitle];
+    SGRPlayerQueueVisibilityChanged(page);
+    [list.tableView layoutIfNeeded];
+    section = list.tableView.numberOfSections - 1;
+    check(player.fetches == ++fetches && [player.fetchedRevision isEqual:@"ancestor-hidden-2"] &&
+          [list valueForKey:@"snapshot"] == player.currentQueue && [list trackAt:row(section, 0)] == shownLatest &&
+          [list tableView:list.tableView canMoveRowAtIndexPath:row(section, 0)] &&
+          [coverAsks countForObject:shownLatest.trackTitle] > shownAsks && [[mix valueForKey:@"on"] boolValue],
+          @"the visibility call resumes the queue: latest rows, editable snapshot, covers and options");
+    [page.view removeFromSuperview];
+    [outer addSubview:page.view];
+    [holder removeFromSuperview];
+    player.currentQueue.nextTracks = originalTracks;
+    report(@"ancestor-restored");
     screen.view.hidden = NO;
+}
+
+static NSData *badgePixels(UIImage *image) {
+    if (!image) return nil;
+    CGSize size = CGSizeMake(24, 24);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+        [image drawInRect:(CGRect){CGPointZero,size}];
+    }];
 }
 
 static void run(void) {
@@ -682,6 +793,44 @@ static void run(void) {
     until(@"first row's fetched cover", ^BOOL { return shown(row(2, 0)) == fetchedCover; });
     check(shown(row(2, 0)) == fetchedCover && shown(row(1, 0)) && shown(row(1, 0)) != fetchedCover,
           @"a row takes the cover its song's metadata names as it lands; a song without one keeps the placeholder");
+    QueueTrack *original = player.currentQueue.nextTracks.firstObject;
+    UIListContentConfiguration *(^firstContent)(void) = ^UIListContentConfiguration *{
+        [table layoutIfNeeded];
+        return (id)[table cellForRowAtIndexPath:row(2, 0)].contentConfiguration;
+    };
+    for (NSString *key in @[@"is_explicit", @"is_19_plus"]) {
+        // State still reports the old object. The fetch for the new revision supplies the same
+        // occurrence with updated metadata, as it would for other track details.
+        [state setValue:player.currentQueue.nextTracks forKey:@"future"];
+        QueueTrack *first = song(original.UID, original.trackTitle);
+        [first setValue:@{key: @"true"} forKey:@"metadata"];
+        player.currentQueue.nextTracks = @[first, player.currentQueue.nextTracks.lastObject];
+        report([key stringByAppendingString:@"-marked"]);
+        check(firstContent().attributedText.length && [player.fetchedRevision isEqual:state.queueRevision],
+              @"the fetched track's metadata adds a mark to the mounted row");
+        for (NSNumber *choice in @[@(SGRExplicitBadgeHidden), @(SGRExplicitBadge19), @(SGRExplicitBadgeE), @(SGRExplicitBadgeSpotify)]) {
+            badgeStyle = choice.integerValue;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRExplicitBadgeDidChangeNotification object:nil];
+            UIListContentConfiguration *content = firstContent();
+            if (badgeStyle == SGRExplicitBadgeHidden) {
+                check(!content.attributedText && [content.text isEqual:first.trackTitle], @"Hidden leaves a plain title");
+                continue;
+            }
+            NSAttributedString *title = content.attributedText;
+            NSTextAttachment *attachment = title.length ? [title attribute:NSAttachmentAttributeName atIndex:title.length - 1 effectiveRange:nil] : nil;
+            SGRExplicitBadgeStyle expected = (SGRExplicitBadgeStyle)badgeStyle;
+            if (expected == SGRExplicitBadgeSpotify) expected = [key isEqual:@"is_19_plus"] ? SGRExplicitBadge19 : SGRExplicitBadgeE;
+            UIImage *reference = SGRExplicitBadgeImage(expected, attachment.bounds.size.height, SGRSecondary());
+            check([title.string hasPrefix:first.trackTitle] && [badgePixels(attachment.image) isEqual:badgePixels(reference)],
+                  [NSString stringWithFormat:@"queue style %@ draws the expected glyph for %@", choice, key]);
+        }
+        [state setValue:player.currentQueue.nextTracks forKey:@"future"];
+        player.currentQueue.nextTracks = @[original, player.currentQueue.nextTracks.lastObject];
+        report([key stringByAppendingString:@"-clean"]);
+        UIListContentConfiguration *clean = firstContent();
+        check(!clean.attributedText && [clean.text isEqual:original.trackTitle], @"a new clean snapshot clears the same occurrence's badge");
+    }
+    [state setValue:nil forKey:@"future"];
     UITableViewCell *history = [screen tableView:screen.tableView cellForRowAtIndexPath:row(0, 1)];
     [screen tableView:screen.tableView didSelectRowAtIndexPath:row(0, 1)];
     check(history.selectionStyle == UITableViewCellSelectionStyleNone &&

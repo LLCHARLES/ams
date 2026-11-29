@@ -474,6 +474,12 @@ static BOOL testCoverDrag;
 @interface _TtCO17NowPlaying_ECMKit11ProgressBar6Slider : UISlider @end
 @implementation _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 static NSUInteger sliderIdentifierReads;
+// Spotify places its highlighted track elsewhere than its resting one (issue #82): this far lower while highlighted.
+static CGFloat sliderHighlightShift;
+- (CGRect)trackRectForBounds:(CGRect)bounds {
+    CGRect track = [super trackRectForBounds:bounds];
+    return self.highlighted ? CGRectOffset(track, 0, sliderHighlightShift) : track;
+}
 - (NSString *)accessibilityIdentifier { sliderIdentifierReads++; return super.accessibilityIdentifier; }
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event { return YES; }
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {}
@@ -5122,6 +5128,14 @@ static UISlider *spotifyBar(UIView *unit, NSArray<UILabel *> **labels) {
     exit(wrong ? 1 : 0);
 }
 
+// The glass styles asked for since the details last opened (+[UIGlassEffect effectWithStyle:], recorded from timerow on).
+static NSMutableArray<NSNumber *> *sg_glassStylesAsked;
+static IMP sg_glassEffectWithStyle;
+static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
+    [sg_glassStylesAsked addObject:@(style)];
+    return ((id (*)(id, SEL, NSInteger))sg_glassEffectWithStyle)(self, _cmd, style);
+}
+
 - (void)runTimeRowChecks {
     UIViewController *durationUnit = _units[2];
     UIView *unit = durationUnit.view;
@@ -5226,6 +5240,57 @@ static UISlider *spotifyBar(UIView *unit, NSArray<UILabel *> **labels) {
         return;
     }
 
+    // The redesign's details on iOS 26 (issues #82, #83): a background view of the mod's, clear glass not interactive,
+    // tinted black by how light the backdrop is (0.48 over a light one, 0.22 otherwise), no shadow behind it to show
+    // through as a smudge, and with no arrow standing off the badge. Below 26 or with Reduce Transparency, the system's.
+    static const CGFloat kTintDark = 0.22, kTintLight = 0.48;
+    __block UIView *native = nil;
+    BOOL clearGlass = NSClassFromString(@"UIGlassEffect") && !UIAccessibilityIsReduceTransparencyEnabled();
+    if (clearGlass && !sg_glassEffectWithStyle) {
+        Method method = class_getClassMethod(NSClassFromString(@"UIGlassEffect"), @selector(effectWithStyle:));
+        if (method) sg_glassEffectWithStyle = method_setImplementation(method, (IMP)recordGlassStyle);
+    }
+    sg_glassStylesAsked = [NSMutableArray array];
+    void (^expectGlass)(UIViewController *, CGFloat, NSString *) = ^(UIViewController *panel, CGFloat tint, NSString *when) {
+        UIView *popover = panel.viewIfLoaded;
+        while (popover && ![NSStringFromClass(popover.class) isEqualToString:@"_UIPopoverView"]) popover = popover.superview;
+        UIView *background = nil;
+        NSMutableArray<NSString *> *shadows = [NSMutableArray array];
+        for (UIView *sub in popover.subviews) {
+            if ([NSStringFromClass(sub.class) isEqualToString:@"SGAudioQualityGlassBackground"]) background = sub;
+            else if ([NSStringFromClass(sub.class) containsString:@"Shadow"] && sub.alpha > 0) [shadows addObject:NSStringFromClass(sub.class)];
+        }
+        Class backgroundClass = panel.popoverPresentationController.popoverBackgroundViewClass;
+        if (!clearGlass) {
+            [self expect:!backgroundClass && !background step:[NSString stringWithFormat:@"%@, the system's popover (no clear glass here)", when]
+                  detail:NSStringFromClass(backgroundClass) ?: @"system's"];
+            return;
+        }
+        UIVisualEffectView *glass = nil;
+        for (UIView *sub in background.subviews) if ([sub isKindOfClass:UIVisualEffectView.class]) glass = (UIVisualEffectView *)sub;
+        id effect = glass.effect;
+        BOOL isGlass = [effect isKindOfClass:NSClassFromString(@"UIGlassEffect")];
+        // The effect a view hands back has lost its style (UIGlassEffectStyleRegular whatever was given), so the style is the one asked for.
+        BOOL clearAsked = NO;
+        if (@available(iOS 26.0, *)) clearAsked = [sg_glassStylesAsked containsObject:@(UIGlassEffectStyleClear)];
+        sg_glassStylesAsked = [NSMutableArray array];
+        BOOL interactive = isGlass && [[effect valueForKey:@"interactive"] boolValue];
+        CGFloat white = 1, alpha = 0;
+        [(UIColor *)(isGlass ? [effect valueForKey:@"tintColor"] : nil) getWhite:&white alpha:&alpha];
+        CGRect badgeFrame = [badge convertRect:badge.bounds toView:nil], popoverFrame = [popover convertRect:popover.bounds toView:nil];
+        CGFloat gap = fmax(CGRectGetMinY(badgeFrame) - CGRectGetMaxY(popoverFrame), CGRectGetMinY(popoverFrame) - CGRectGetMaxY(badgeFrame));
+        [self expect:backgroundClass == NSClassFromString(@"SGAudioQualityGlassBackground") && background && glass
+                     && clearAsked && !interactive && white < 0.01 && fabs(alpha - tint) < 0.005
+                     && background.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+                     && background.layer.shadowOpacity == 0 && !shadows.count && gap >= 4
+                step:[NSString stringWithFormat:@"%@, clear glass tinted %.2f", when, tint]
+              detail:[NSString stringWithFormat:@"background %@, effect %@%@%@, tint white %.2f alpha %.2f, style %ld, shadow %.2f%@, %.1f pt off the badge",
+                      NSStringFromClass(backgroundClass), NSStringFromClass([effect class]), clearAsked ? @" clear" : @" (no clear glass asked for)",
+                      interactive ? @" interactive" : @"", white, alpha,
+                      (long)background.traitCollection.userInterfaceStyle, background.layer.shadowOpacity,
+                      shadows.count ? [@" showing " stringByAppendingString:[shadows componentsJoinedByString:@","]] : @"", gap]];
+    };
+
     // A finger scrubbing: the fill lit whole and the times a step lower; the badge stays where it is.
 #include "scrub-capsule.inc"
     CGFloat badgeAt = CGRectGetMinY(badge.frame);
@@ -5254,7 +5319,44 @@ static UISlider *spotifyBar(UIView *unit, NSArray<UILabel *> **labels) {
         }
         NSArray<NSString *> *want = @[@"(glyph)", @"High Quality", @"About 160 kbps", @"A higher bitrate that brings out more of the detail.", @"Playing now · Spotify High"];
         [self expect:[seen isEqualToArray:want] step:@"the details" detail:[seen componentsJoinedByString:@" | "]];
+        [self expect:panel.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark step:@"the details in dark glass with no reading of the backdrop"
+              detail:[NSString stringWithFormat:@"style %ld", (long)panel.traitCollection.userInterfaceStyle]];
+        expectGlass(panel, kTintDark, @"with no reading of the backdrop");
         [panel dismissViewControllerAnimated:NO completion:nil];
+    }],
+    // Issues #82 and #83: the system's dark glass over a light cover was a flat gray slab, and its light glass an
+    // opaque white card. The details stay dark, on clear glass tinted darker over a light backdrop.
+    @[PLAYER_GATE(!self.window.rootViewController.presentedViewController), ^{
+        SGAudioQualitySetRedesignedBackdrop(unit, 0.8);
+        [badge accessibilityActivate];
+    }],
+    @[PLAYER_GATE(self.window.rootViewController.presentedViewController.view.window), ^{
+        UIViewController *panel = self.window.rootViewController.presentedViewController;
+        UIView *stack = panel.viewIfLoaded;
+        UILabel *title = [stack isKindOfClass:UIStackView.class] && ((UIStackView *)stack).arrangedSubviews.count > 1 ? ((UIStackView *)stack).arrangedSubviews[1] : nil;
+        CGFloat white = 0;
+        [[title.textColor resolvedColorWithTraitCollection:title.traitCollection] getWhite:&white alpha:NULL];
+        [self expect:panel.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && panel.presentationController.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+                     && [title isKindOfClass:UILabel.class] && white > 0.9
+                step:@"over a light backdrop, the details still dark with white text"
+              detail:[NSString stringWithFormat:@"style %ld, presentation %ld, title white %.2f", (long)panel.traitCollection.userInterfaceStyle,
+                      (long)panel.presentationController.traitCollection.userInterfaceStyle, white]];
+        expectGlass(panel, kTintLight, @"over a light backdrop");
+        [panel dismissViewControllerAnimated:NO completion:nil];
+    }],
+    @[PLAYER_GATE(!self.window.rootViewController.presentedViewController), ^{
+        SGAudioQualitySetRedesignedBackdrop(unit, 0.3);
+        [badge accessibilityActivate];
+    }],
+    @[PLAYER_GATE(self.window.rootViewController.presentedViewController.view.window), ^{
+        UIViewController *panel = self.window.rootViewController.presentedViewController;
+        [self expect:panel.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && panel.presentationController.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+                step:@"over a dark backdrop, the details in dark glass" detail:[NSString stringWithFormat:@"style %ld", (long)panel.traitCollection.userInterfaceStyle]];
+        expectGlass(panel, kTintDark, @"over a dark backdrop");
+        [panel dismissViewControllerAnimated:NO completion:nil];
+        SGAudioQualitySetRedesignedBackdrop(unit, -1);
+    }],
+    @[PLAYER_GATE(!self.window.rootViewController.presentedViewController), ^{
 
         // A larger text size (9.2.0 at Accessibility Medium: 21pt digits in 25pt labels): Spotify gives the times
         // their new font and size and does not lay the unit out again; the badge follows onto the new baseline.
@@ -5276,7 +5378,7 @@ static UISlider *spotifyBar(UIView *unit, NSArray<UILabel *> **labels) {
               detail:[NSString stringWithFormat:@"badge %.2f, elapsed %.2f (was %.2f)", badgeBaseline(), larger, baseline]];
 
         // The native look's badge, on a unit of its own: Spotify's word, centered on the times' middle, nothing lowered.
-        UIView *native = [[UIView alloc] initWithFrame:CGRectMake(0, 0, unit.bounds.size.width, 41.33)];
+        native = [[UIView alloc] initWithFrame:CGRectMake(0, 0, unit.bounds.size.width, 41.33)];
         [unit.superview addSubview:native];
         NSArray<UILabel *> *nativeLabels;
         spotifyBar(native, &nativeLabels);
@@ -5287,6 +5389,21 @@ static UISlider *spotifyBar(UIView *unit, NSArray<UILabel *> **labels) {
                      && fabs(CGRectGetMidY(nativeBadge.frame) - CGRectGetMidY(time.frame)) <= 0.5
                 step:@"the native look's badge as it was" detail:[NSString stringWithFormat:@"%@, %@, times at %@", nativeBadge.accessibilityLabel,
                                                                   NSStringFromCGRect(nativeBadge.frame), NSStringFromCGRect(time.frame)]];
+        [nativeBadge accessibilityActivate];
+    }],
+    // The native look's details keep the system's popover, over any backdrop.
+    @[PLAYER_GATE(self.window.rootViewController.presentedViewController.view.window), ^{
+        UIViewController *panel = self.window.rootViewController.presentedViewController;
+        UIView *popover = panel.viewIfLoaded;
+        while (popover && ![NSStringFromClass(popover.class) isEqualToString:@"_UIPopoverView"]) popover = popover.superview;
+        BOOL ours = NO;
+        for (UIView *sub in popover.subviews) ours |= [NSStringFromClass(sub.class) isEqualToString:@"SGAudioQualityGlassBackground"];
+        Class backgroundClass = panel.popoverPresentationController.popoverBackgroundViewClass;
+        [self expect:popover != nil && !backgroundClass && !ours && panel.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+                step:@"the native look's details in the system's dark popover"
+              detail:[NSString stringWithFormat:@"background %@%@, style %ld", NSStringFromClass(backgroundClass) ?: @"system's",
+                      ours ? @" (the redesign's glass)" : @"", (long)panel.traitCollection.userInterfaceStyle]];
+        [panel dismissViewControllerAnimated:NO completion:nil];
         [native removeFromSuperview];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyPlayerAudioQuality];
         NSLog(@"[harness] timerow checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures), (unsigned long)self->_checks,
@@ -5348,6 +5465,25 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
     };
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:move selector:@selector(frame:)];
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+// The held rail (PlayerControls.x's SGRHeldBar) drawn over `slider` while a finger holds it; nil at rest.
+static UIView *heldRail(UISlider *slider) {
+    for (UIView *view in slider.superview.subviews) {
+        if ([view isKindOfClass:NSClassFromString(@"SGRHeldBar")] && CGRectIntersectsRect(view.frame, slider.frame)) return view;
+    }
+    return nil;
+}
+
+// Whether every track image view of `slider` is hidden (under a held rail) or shown (at rest).
+static BOOL trackImagesHidden(UISlider *slider, BOOL hidden) {
+    __block NSUInteger seen = 0, wrong = 0;
+    SGForEachView(slider, ^(UIView *view) {
+        if (![view isKindOfClass:UIImageView.class] || view.bounds.size.width <= 12) return;
+        seen++;
+        if (view.hidden != hidden) wrong++;
+    });
+    return (seen || !hidden) && !wrong;
 }
 
 // The volume row (PlayerVolume.m) beside the progress bar as the redesign draws it (a mock of Spotify's, as timerow's),
@@ -5429,24 +5565,91 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
     [bar layoutIfNeeded];
     CGFloat barScrub = [bar trackRectForBounds:bar.bounds].size.height;
     [bar endTrackingWithTouch:[UITouch new] withEvent:nil];
-    CGRect thumbRect = [remote thumbRectForBounds:remote.bounds trackRect:[remote trackRectForBounds:remote.bounds] value:remote.value];
-    CGPoint thumbPoint = [remote convertPoint:CGPointMake(CGRectGetMidX(thumbRect), CGRectGetMidY(remote.bounds)) toView:self.window];
-    __block UITouch *finger = SGHarnessTouchDown(self.window, thumbPoint);
     NSMutableArray *script = [NSMutableArray array];
     void (^when)(NSArray *, dispatch_block_t) = ^(NSArray *gate, dispatch_block_t block) { [script addObject:@[gate, block]]; };
-    when(PLAYER_GATE(remote.tracking), ^{
-        CGFloat grown = [remote trackRectForBounds:remote.bounds].size.height;
-        CGFloat litFill = middleAlpha([remote minimumTrackImageForState:UIControlStateNormal]);
-        [self expect:remote.tracking && grown == 12 && barScrub == 12 && litFill > 0.95 step:@"a drag thickens it and lights the fill as a scrub does"
-              detail:[NSString stringWithFormat:@"tracking %d, volume %.1f pt, progress bar scrubbing %.1f pt (want 12), fill %.2f", remote.tracking, grown, barScrub, litFill]];
-        SGHarnessTouchUp(finger, thumbPoint);
+
+    // Issue #82: a finger scrubbing the progress bar and dragged up or down past its touch area and back takes the
+    // highlight off and on, and Spotify places its highlighted track lower: the held bar stays where it is.
+    __block UITouch *finger;
+    __block CGPoint scrubAt;
+    __block CGRect heldAt;
+    __block BOOL arrived = NO;
+    CGFloat (^trackMiddle)(void) = ^CGFloat { return CGRectGetMidY([bar trackRectForBounds:bar.bounds]); };
+    __block CGFloat middleAt;
+    when(PLAYER_GATE(!heldRail(bar)), ^{
+        sliderHighlightShift = 3;
+        CGRect thumb = [bar thumbRectForBounds:bar.bounds trackRect:[bar trackRectForBounds:bar.bounds] value:bar.value];
+        scrubAt = [bar convertPoint:CGPointMake(CGRectGetMidX(thumb), CGRectGetMidY(bar.bounds)) toView:self.window];
+        finger = SGHarnessTouchDown(self.window, scrubAt);
     });
-    when(PLAYER_GATE(!remote.tracking), ^{
+    when(PLAYER_GATE(bar.tracking && bar.highlighted && heldRail(bar)), ^{
+        heldAt = heldRail(bar).frame;
+        middleAt = trackMiddle();
+        moveVolumeFinger(finger, CGPointMake(scrubAt.x, scrubAt.y + 140), ^{ arrived = YES; });
+    });
+    when(PLAYER_GATE(arrived), ^{
+        arrived = NO;
+        [bar layoutIfNeeded];
+        CGRect held = heldRail(bar).frame;
+        [self expect:bar.tracking && !bar.highlighted && CGRectGetMinY(held) == CGRectGetMinY(heldAt) && trackMiddle() == middleAt
+                step:@"a scrub dragged down off the bar: the held bar stays put"
+              detail:[NSString stringWithFormat:@"highlighted %d, held bar at %.2f (was %.2f), track middle %.2f (was %.2f)", bar.highlighted,
+                      CGRectGetMinY(held), CGRectGetMinY(heldAt), trackMiddle(), middleAt]];
+        moveVolumeFinger(finger, scrubAt, ^{ arrived = YES; });
+    });
+    when(PLAYER_GATE(arrived), ^{
+        arrived = NO;
+        [bar layoutIfNeeded];
+        CGRect held = heldRail(bar).frame;
+        [self expect:bar.tracking && bar.highlighted && CGRectGetMinY(held) == CGRectGetMinY(heldAt) && trackMiddle() == middleAt
+                step:@"and back onto it: still put"
+              detail:[NSString stringWithFormat:@"highlighted %d, held bar at %.2f (was %.2f), track middle %.2f (was %.2f)", bar.highlighted,
+                      CGRectGetMinY(held), CGRectGetMinY(heldAt), trackMiddle(), middleAt]];
+        SGHarnessTouchUp(finger, scrubAt);
+    });
+    when(PLAYER_GATE(!bar.tracking && !heldRail(bar)), ^{
+        sliderHighlightShift = 0;
+        [bar layoutIfNeeded];
+        CGRect thumbRect = [remote thumbRectForBounds:remote.bounds trackRect:[remote trackRectForBounds:remote.bounds] value:remote.value];
+        scrubAt = [remote convertPoint:CGPointMake(CGRectGetMidX(thumbRect), CGRectGetMidY(remote.bounds)) toView:self.window];
+        finger = SGHarnessTouchDown(self.window, scrubAt);
+    });
+    // The rail grows from the track's 7pt to 12 on the layout spring, a whole capsule (its corner radius half its height)
+    // at every frame, the track's images hidden under it: taller track images cut flat by UIKit's own clip there (#82).
+    __block BOOL grown = NO, capsule = YES, between = NO;
+    when(PLAYER_GATE(remote.tracking && heldRail(remote)), ^{
+        UIView *rail = [heldRail(remote) valueForKey:@"rail"];
+        SGRHarnessFrameCheck *watch = [SGRHarnessFrameCheck new];
+        watch.check = ^BOOL {
+            CALayer *shown = rail.layer.presentationLayer ?: rail.layer;
+            CGFloat height = shown.bounds.size.height;
+            if (fabs(shown.cornerRadius - height / 2) > 0.25) capsule = NO;
+            if (height > 7.25 && height < 11.75) between = YES;
+            if (!rail.layer.animationKeys.count) { grown = YES; return YES; }
+            return NO;
+        };
+        CADisplayLink *link = [CADisplayLink displayLinkWithTarget:watch selector:@selector(frame:)];
+        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    });
+    when(PLAYER_GATE(grown), ^{
+        UIView *held = heldRail(remote);
+        UIView *rail = [held valueForKey:@"rail"];
+        CALayer *fill = [held valueForKey:@"fill"];
+        [self expect:remote.tracking && rail.bounds.size.height == 12 && rail.layer.cornerRadius == 6 && fill.opacity > 0.95 && barScrub == 12
+                     && capsule && between && trackImagesHidden(remote, YES)
+                step:@"a drag thickens it and lights the fill as a scrub does, a capsule all the way"
+              detail:[NSString stringWithFormat:@"tracking %d, rail %.1f pt, radius %.1f, progress bar scrubbing %.1f pt (want 12), fill %.2f, capsule %d, grew %d, images hidden %d",
+                      remote.tracking, rail.bounds.size.height, rail.layer.cornerRadius, barScrub, fill.opacity, capsule, between, trackImagesHidden(remote, YES)]];
+        SGHarnessTouchUp(finger, scrubAt);
+    });
+    when(PLAYER_GATE(!remote.tracking && !heldRail(remote)), ^{
         CGFloat back = [remote trackRectForBounds:remote.bounds].size.height;
         CGFloat backFill = middleAlpha([remote minimumTrackImageForState:UIControlStateNormal]);
         // The finger lifted where it went down: the value where it was, to the hold's fraction of a point.
-        [self expect:back == 7 && backFill == barFill && fabs(remote.value - 0.5) < 0.005 step:@"the drag over"
-              detail:[NSString stringWithFormat:@"%.1f pt, fill %.2f, value %.2f", back, backFill, remote.value]];
+        // The fill at rest for the backdrop as it reads now (a reading may have come since the colors were compared).
+        CGFloat restFill = CGColorGetAlpha(SGRPlayerBarFillOver(row, NO, YES).CGColor);
+        [self expect:back == 7 && fabs(backFill - restFill) < 0.01 && restFill < 0.9 && trackImagesHidden(remote, NO) && fabs(remote.value - 0.5) < 0.005 step:@"the drag over"
+              detail:[NSString stringWithFormat:@"%.1f pt, fill %.3f (want %.3f), images shown %d, value %.4f", back, backFill, restFill, trackImagesHidden(remote, NO), remote.value]];
     });
 
     // Drags that start away from the fill's end move the volume by the finger's distance over the track, never to the
@@ -5459,20 +5662,25 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
     };
     CGPoint (^by)(CGPoint, CGFloat) = ^CGPoint(CGPoint point, CGFloat dx) { return CGPointMake(point.x + dx, point.y); };
     __block float tapped = 0;
-    __block BOOL arrived = NO;
     when(PLAYER_GATE(remote.window), ^{
+        arrived = NO;
         finger = SGHarnessTouchDown(self.window, edge(YES));
         moveVolumeFinger(finger, by(edge(YES), -quarter / 2), ^{ arrived = YES; });
     });
     when(PLAYER_GATE(arrived), ^{
-        CGFloat grown = [remote trackRectForBounds:remote.bounds].size.height;
-        [self expect:grown == 12 && middleAlpha([remote minimumTrackImageForState:UIControlStateNormal]) > 0.95 step:@"a drag from the far end thickens it too"
-              detail:[NSString stringWithFormat:@"%.1f pt (want 12)", grown]];
+        // The held fill follows the value the drag writes.
+        UIView *held = heldRail(remote);
+        CGFloat railHeight = [[held valueForKey:@"rail"] bounds].size.height;
+        CALayer *fill = [held valueForKey:@"fill"];
+        CGFloat want = held.bounds.size.width * remote.value;
+        [self expect:railHeight == 12 && fill.opacity > 0.95 && fabs(fill.frame.size.width - want) < 1 && trackImagesHidden(remote, YES)
+                step:@"a drag from the far end thickens it too, the fill at the value"
+              detail:[NSString stringWithFormat:@"%.1f pt (want 12), fill %.1f pt wide (want %.1f)", railHeight, fill.frame.size.width, want]];
         arrived = NO;
         CGPoint target = by(edge(YES), -quarter);
         moveVolumeFinger(finger, target, ^{ SGHarnessTouchUp(finger, target); arrived = YES; });
     });
-    when(PLAYER_GATE(arrived && [remote trackRectForBounds:remote.bounds].size.height == 7), ^{
+    when(PLAYER_GATE(arrived && !heldRail(remote)), ^{
         [self expect:fabs(remote.value - 0.25) < 0.02 && fabs(SGRHarnessConnectLevel - remote.value) < 0.001
                      && [remote trackRectForBounds:remote.bounds].size.height == 7
                 step:@"a drag from the far end a quarter left moves half to a quarter, the device too"
@@ -5489,7 +5697,7 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
         CGPoint target = by(edge(NO), -quarter);
         moveVolumeFinger(finger, target, ^{ SGHarnessTouchUp(finger, target); arrived = YES; });
     });
-    when(PLAYER_GATE(arrived && [remote trackRectForBounds:remote.bounds].size.height == 7), ^{
+    when(PLAYER_GATE(arrived && !heldRail(remote)), ^{
         [self expect:fabs(remote.value - 0.5) < 0.02 step:@"right to left, a drag a quarter left from the far end turns it up a quarter"
               detail:[NSString stringWithFormat:@"value %.3f (want 0.5)", remote.value]];
         remote.semanticContentAttribute = UISemanticContentAttributeUnspecified;
@@ -5595,8 +5803,13 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
                 step:@"the Connect device gone during a drag: this iPhone's volume untouched, the drag over"
               detail:[NSString stringWithFormat:@"Connect %.3f when it went, this iPhone %.3f (want 0.100), Connect slider's track %.1f pt (want 7)",
                       before, local.value, look]];
-        [self finishVolumeBar];
     });
+    // The cancelled drag's rail goes as a released one does, and no rail is left over either slider.
+    [script addObject:@[PLAYER_GATE(!heldRail(remote) && !heldRail(local)), ^{
+        [self expect:trackImagesHidden(remote, NO) && trackImagesHidden(local, NO) step:@"no held rail left, the tracks shown"
+              detail:[NSString stringWithFormat:@"Connect shown %d, this iPhone's shown %d", trackImagesHidden(remote, NO), trackImagesHidden(local, NO)]];
+        [self finishVolumeBar];
+    }]];
     runScript(script, 0);
 }
 

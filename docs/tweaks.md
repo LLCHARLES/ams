@@ -784,8 +784,12 @@ Shared:
                   A confirmed identifier miss permits the title lookup (and, on the album page, matching track rows).
                   A recording miss applies only to that track; the next track may identify the release.
                   An unanswered request remains retryable. If a complete UPC or ISRC reply has multiple qualifying
-                  release IDs, the track gets a clip only if every candidate selects the same video URL. That agreement
-                  does not verify the release or store the clip for other songs on the album.
+                  release IDs, ISRC candidates narrow first to full-title matches and then to credited artists within
+                  Spotify's album artists (skipping either step if it would empty the set), and the track gets a clip
+                  only if every remaining candidate selects the same video URL. That agreement does not verify the
+                  release or store the clip for other songs on the album. When a title search finds multiple releases
+                  with the same title and artist, Spotify's album track count breaks the tie if exactly one release
+                  matches, cached under a track-count-qualified key so editions with different counts never mix.
                   For an identified still edition only a title match within one year of Spotify's release year can move;
                   without a year it stays still. Only an identifier-verified clip that downloaded successfully is kept
                   for all songs by Spotify album URI. Header and track share the
@@ -1078,7 +1082,11 @@ Shared:
                   the units accepts only touches on a badge that draws (shown, and neither it nor a view above it hidden
                   or under UIKit's 0.01 alpha floor; 4 pt around it), cancels no touches of the views under it, and
                   the redesign's tap to seek leaves that spot alone only while the badge draws. The tap opens a
-                  popover (SGPresentPopover), under the native look with the tier, the playing and output sample rates, whether it is
+                  popover (SGPresentPopover) — in the redesign on iOS 26+ (when Reduce Transparency is off), an arrowless
+                  dark `UIGlassEffectStyleClear` `UIPopoverBackgroundView` (`SGAudioQualityGlassBackground`) tinted darker
+                  over light backdrops (0.48 vs 0.22, 0.55 under Increase Contrast) with the system shadow layers faded so
+                  light covers show through cleanly rather than turning into an opaque slab; under the native look it keeps
+                  the system popover with the tier, the playing and output sample rates, whether it is
                   resampled (only once both rates are reported) and the source by strategy (best_matching and
                   backend_advised streamed, offlined_file downloaded, cached_file cached, local_file a local file).
                   The popover is held weakly with the track it was opened for: it follows that track's later reports
@@ -1444,9 +1452,10 @@ Redesigned:
                   Spotify's own glass design), its repaint hook (SGRRepaint.x), soft top edge (hard where a page asks for
                   it, SGRHardTopEdge), AMOLED black (always on, SGRAmoled.x) and its own accent color (SGRAccent.x, stored
                   apart from the native look's, with Automatic following the page in front and then the cover, SGRAccentContext.m, and the
-                  explicit badge's mask, SGRExplicitBadge.x). In both looks, enabling the badge switch scans scene
-                  windows once. A badge detached during that scan is masked when it enters a window. Disabling restores
-                  each masked view, including detached ones. The off path does not classify views.
+                  explicit badge style, SGRExplicitBadge.x). In the native look, enabling Hide explicit badge scans scene
+                  windows once; in the redesign, switching away from Spotify's (to E, 19 or Hidden) does the same.
+                  A badge detached during that scan is masked when it enters a window. Returning to off / Spotify's
+                  restores each masked view, including detached ones. The off / Spotify's path does not classify views.
                   The playlist, album and artist pages take their field's color from the
                   cover's main color (checked on the Mac by harness/palette/), and come in whole: a black veil over the
                   page until the cover has been read, at most SGRFieldHoldLimit (1 s), then faded away (SGRField.h). The album and playlist covers are laid out per page
@@ -1685,11 +1694,11 @@ Redesigned:
                   SGRInkPlainAlpha), so a white cover's bar is white and not gray; over a dark one that is the usual 0.6 and
                   0.2. The volume row's speaker glyphs and the footer's glyphs at rest follow the backdrop the same way
                   (0.46 added; PlayerVolume.m, PlayerFooter.x refreshFooterInk). A finger dragging either thickens its track 1.75 times, to 12 pt, about its middle
-                  (SGRPlayerBarDragHeight) and lights the fill whole white: the progress bar's as a rail of the mod's own
-                  drawn over the slider while it is held — one capsule clipping a rectangular fill to the value, Spotify's
-                  track image views hidden under it and given back on release, so the held shape does not depend on how
-                  UIKit stretches a track image (issue #30: a disc drawn across the whole bar as a lens); checked by
-                  harness/player/scrub-capsule.inc — the volume's through taller images (PlayerVolume.m). The volume's slider tracks a drag from its fill's
+                  (SGRPlayerBarDragHeight) and lights the fill whole white: both the progress bar and the volume row's
+                  sliders draw a rail of the mod's own over the slider while it is held — one capsule clipping a
+                  rectangular fill to the value at the resting track's vertical center, the slider's track image views
+                  hidden under it and given back on release, so the held shape never clips or shifts vertically during a
+                  drag (issues #30, #82; checked by harness/player/scrub-capsule.inc and `volumebar`). The volume's slider tracks a drag from its fill's
                   end; a sideways drag starting anywhere else on its row moves the volume by the finger's distance, as
                   iOS 26's thumbless slider did, and a tap there moves nothing. Its ⋯, beside the title and artist where the add button was
                   (PlayerMenu.m), opens the system
@@ -1786,9 +1795,14 @@ Redesigned:
                   the title row and the toggles ride with the list (the page's stage starts at the thumbnail, its first
                   section the room they stand in, SGRPlayerQueuePageConfigure): pulled down, History shows above them, with
                   Clear (asks before hiding the displayed history on this page only); pushed up, they leave and the songs to come
-                  take the room. A History row plays its song again (skipToPreviousTrackWithOptions:track: with
-                  SPTSkipPrevOptions.overrideRestrictions), leaving Spotify in charge of what comes next. Skipped and cleared
-                  rows are hidden by a bounded set of track keys owned by this Music page, never the side list or sheet. Shuffle and
+                  take the room. A History row replays from Spotify's history (`skipToPreviousTrackWithOptions:track:`
+                  with `SPTSkipPrevOptions.overrideRestrictions`), falls back to `skipToNextTrackWithOptions:track:` if
+                  it only remains in Spotify's upcoming list, and is non-interactive otherwise. Picks and replays carry
+                  the displayed History window across Spotify's autoplay resets and rewinds (dropping the carry on
+                  external rewinds or after 10 new Spotify history entries, and never showing the playing track in
+                  History), while skipped rows slide up smoothly with the continuing rows and follow the live spring
+                  position across consecutive reloads (harness/queue-history/check.sh). Skipped and cleared
+                  rows are hidden by a bounded set of track keys owned by this Music page (unhidden if played again), never the side list or sheet. Shuffle and
                   repeat dim (UIKit's disabled 0.3) while SPTPlayerState.restrictions disallow toggling them. The footer's lyrics and queue
                   glyphs, while their page shows, sit on a 38 pt disc with the glyph cut out of it (markActive, as the Music
                   app's player does), white landing where 0.46 added would. The
@@ -2516,7 +2530,10 @@ transition ends, a cancelled interactive pop included. The preset and color rows
 temporary color. What is drawn in the accent is a token (SGRAccentToken, Kit/SGRAccent.x) that keeps its alpha, its shade
 and Spotify's own green, so an image, a background or a shape layer is recolored by what it was made from and never by a
 similar hue, a running animation is never replaced (only a newer submission takes the color), and Picked or Spotify's
-green puts the originals back; Follow the cover paints on the same tokens (PlayerCoverAccent.x). The token hooks are
+green puts the originals back; Follow the cover paints on the same tokens (PlayerCoverAccent.x). Encore's Objective-C
+image factories and the Swift icon factory imported by Spotify supply the foreground token. A glyph on a clear
+background takes its tint from an opaque mask, with alpha applied once. Connect and Queue carry the same source
+onto their Music app symbols. The token hooks are
 installed only when a launch starts with an accent other than Spotify's green or with Follow the cover on (read at
 launch like the accent, so turning it on needs a relaunch too); while installed they keep recording
 tokens even when the user switches back to Spotify's green, so the accent can return live. A launch with Spotify's
@@ -2558,10 +2575,13 @@ a reused row or a song unsaved gets the right glyph back. Checked against harnes
 defaults, out of range values, the old switch carried over and left alone), harness/player-refinements/ (`dot`) and
 harness/glass-choices/ (an iOS 26 simulator: each material and tint, touch response on and off judged from screenshots
 held against at rest, Reduce Transparency, and Dot over a list scrolled for reuse, unsaved and saved again). Hide explicit badge
-(off) ends either look's list (spotifyglass.hideExplicit native, spotifyglass.redesign.hideExplicit redesigned;
-Native/Appearance/ExplicitBadge.x, Redesigned/Kit/SGRExplicitBadge.x): a transparent mask over Spotify's own badge views,
-Components.UI.ExplicitIcon and the retrieval row's ExplicitBadge class, never an E label found by its text, so the layout,
-VoiceOver and content restrictions are as Spotify has them; a flip applies to the badges on screen. In the redesign the
+(off, `spotifyglass.hideExplicit`, Native/Appearance/ExplicitBadge.x) ends the native look's list; in the redesign it is
+Explicit badge (`spotifyglass.redesign.explicitBadgeStyle`, Spotify's / E / 19 / Hidden; unset or out of range follows the
+old `spotifyglass.redesign.hideExplicit` switch without writing it; Redesigned/Kit/SGRExplicitBadge.x, Player/PlayerTitle.x,
+Album/AlbumRows.x, Player/PlayerQueue.m). Lists and album rows mask Spotify's own badge views (`Components.UI.ExplicitIcon`,
+`Components.UI.19andOverIcon` and RetrievalRowKit's `ExplicitBadge` / `NineteenPlusBadge`), never an E/19 label found by its
+text, drawing one sibling layer in E or 19 and leaving layout, VoiceOver and content restrictions as Spotify has them; a
+change applies immediately across lists, album rows, the player title and the queue. In the redesign the
 list also has Blur covers on scroll (`spotifyglass.redesign.hero.scrollVeil`, off; Redesigned/Kit/SGRHeroVeil.m): the
 album, playlist and artist pictures blur (radius 0 to 24 between 60 and 320 pt of scroll) and dim into the page's color
 (alpha up to 0.45 between 80 and 400 pt) as the page scrolls, with the full-screen art drifting at a quarter of the
@@ -2714,13 +2734,12 @@ Light turns preblurred Core Animation copies, with no Metal renderer or music an
 missing. Smooth, the default, draws on the GPU (Redesigned/Kit/SGRFluidGPU.m):
 three copies of the cover, 1.4, 0.7 and 0.7 units across (a unit half the visible rect's height on a phone) at (0, 0),
 (-0.25, 0.15) and (0.7, 0.7), each turning clockwise about its own center once in 120, 70 and 90 s, the third carried
-about the middle by the first's turn, drawn opaque into a quarter-size half-float picture (as the Music app's, so what the saturation pushes past 0 or 1 is
-kept through the blur) after a mix toward black, a contrast
-about middle gray and a saturation about Rec. 709 luma; the picture blurred by a two-pass Gaussian; then shown through a
+about the middle by the first's turn, drawn opaque into a quarter-size half-float picture after a mix toward black, a contrast
+about middle gray, a saturation about Rec. 709 luma, and a 0-1 clamp before the blur (matching Apple Music's 8-bit copy grading so strong saturation does not pull the lowest channel negative through the blur); the picture blurred by a two-pass Gaussian; then shown through a
 24 x 24 mesh, flat and a quarter larger while held still; flowing (0.8 s between, eased), bent by one of two 6 x 6 grids
 of Retrine's own, made at random per layer (the inner points well off the even grid,
 the second the first with a few points moved, never folding over itself), and breathing from one to the other once in 2 pi * 3.5 s; mixed toward white, read through a 32^3 color table made from
-Retrine's own grade (SGRFluidGradeTable), and its lowest channel taken down by a share of the spread. With these numbers (0.5
+Retrine's own grade (SGRFluidGradeTable), and darkened along the lower part from 20% down along x^1.9 to a 0.4 peak at the foot before grain. Light uses its own preblurred copies with a reduced lowest-channel pull (`kBackdropDepth = 0.10`) and lower shade (hidden while Smooth draws). With these numbers (0.5
 toward black, 2.4 saturation, 0.1 toward white, a 160 pt blur) it matched screenshots of the Music app's player
 closely. Like it, it hears the music (Shared/Player/SGMusicSpectrum.x: each band's
 share of the spectral power of Spotify's output, bass 20-300 Hz, middle 300-3500 Hz, treble 3500-24000 Hz, from an
@@ -2772,7 +2791,8 @@ Checking, "Sent, iOS not playing yet", Playing or Unavailable) while it is on, o
 row saying so whose tap opens its ⓘ, all applying straight away. Live Activity, on iOS 17 and up under either look: its switch and which view it
 shows, Lyrics, Queue or Control menu, and for Lyrics its Without lyrics (Note or Track), Alignment (Center, or Left),
 Translations (off until switched on) and Text size (Small, Medium or Large); then for every view a Card section of
-Artwork and Progress bar (both on until switched off) and Colors (Spotify, Artwork or Plain), with a note that the
+Artwork and Progress bar (both on until switched off), Explicit badge (off until switched on, `spotifyglass.liveActivity.explicitBadge`,
+showing E beside explicit track titles on the lock screen and expanded Dynamic Island) and Colors (Spotify, Artwork or Plain), with a note that the
 card shows on a paired Apple Watch and in CarPlay too, all applying straight away, the row reading out the view or
 Off. At its top a preview, a slice of the lock screen with a mock of the card with a made-up song, follows the
 options as they change and steps every 3 s through the picked view, the lines being sung or the menu's tabs, with
@@ -2908,24 +2928,23 @@ the width, and the volume row 5 pt past the side margins with a 4 pt glyph gap.
 
 ### Backdrop ink (Redesigned/Kit/SGRBackdropInk.h, in SGRRestyle.m)
 
-The artist, the times and the audio quality badge are white ADDED to the backdrop (plusL), which goes nowhere over a
-light one (a white cover's gray lower half). SGRBackdropInkSetSource (PlayerField.x) hands the player's field to a
-reader that draws it 16 by 48 pixels four times a second (eight during a cover crossfade, once a second in Low Power Mode).
-It runs only while the player is visible and active and weighs the cells behind each label's text; the field is read through the render server
-(drawViewHierarchyInRect:), so Metal (Smooth fluid), the Animated clip and the lower shade count. The Music app adds a
-fixed alpha of white to the backdrop (artist 0.48, times 0.265, badge 0.40 ink and 17/255 fill, footer glyphs 0.46),
-so over a light backdrop its ink goes to white. In Spotify's player plusL does not reach the backdrop, although the
-"ink tree" log lines (SGRRestyle.m) show no mask, rasterized layer or filter between the ink and the field on 9.2.0:
-added that way, the times all but vanished over a light gray cover. So SGRInkFor and SGRInkPlainAlpha draw the ink
-plain at the alpha that lands on the same value over the measured backdrop, alpha / (1 - luma), up to white over a light
-backdrop as the Music app's goes (measured side by side over a light gray and a blue cover), and the alpha as it is with
-no reading yet. The badge's fill (17/255) is drawn the same way, so its box stays as visible over a light backdrop as the Music app's (+19 of 255 over a 184 gray). Under Increase Contrast the times, the artist and the footer are drawn in the label colors. The
-times (SGRTimeLabelStyle), the artist (PlayerTitle.x), the badge (PlayerControls.x, SGAudioQualitySetRedesignedInk)
-and the footer (refreshFooterInk) take the ink again at each new reading; the badge uses the times' semibold.
+The artist, the times, the audio quality badge, the grabber pill, the progress and volume bars, the speaker glyphs and
+the footer glyphs/active discs are white ADDED to the backdrop (plusL) in the Music app, which lifts each RGB channel
+independently so the ink keeps the backdrop's hue over a colored cover and goes to white over a light gray one.
+SGRBackdropInkSetSource (PlayerField.x) hands the player's field to a reader that draws it 16 by 48 pixels in sRGB four
+times a second (eight during a cover crossfade, once a second in Low Power Mode) and notifies observers whenever any
+cell's luma or RGB channel moves past 0.02. It runs only while the player is visible and active and weighs the cells
+behind each view; the field is read through the render server (drawViewHierarchyInRect:), so Metal (Smooth fluid), the
+Animated clip and the lower shade count. Because plusL does not reach the backdrop inside Spotify's player, `SGRInkSolve`
+(used by `SGRInkFor` and quantized `SGRInkPlainColor`) computes the plain RGB color and alpha that lands on
+`min(1, backdrop + add)` in every channel — matching the backdrop's hue over colored covers while reducing to the same
+neutral white over black or gray (`harness/player/backdrop-ink-check.sh`). Under Increase Contrast the inks fall back to
+opaque/floor whites or label colors. The times (SGRTimeLabelStyle), the artist (PlayerTitle.x), the badge
+(PlayerControls.x, SGAudioQualitySetRedesignedInk), the grabber (PlayerHeader.x), the volume row (PlayerVolume.m) and
+the footer (PlayerFooter.x) update at each reading; the badge uses the times' semibold.
 
 The Fluid field's lower part follows the Music app's player (Mr. Blue Sky cover, measured: ochre at the title, olive at
-the controls, near black at the foot): each blurred pixel is capped at 0.17 linear luminance (0.07 before), and the
-shade over the bottom starts at 40% of the visible rect and grows along x^1.75 to a peak of 0.30 over a dark cover up to
-0.62 over one at the ceiling (SGRFluid.m, kShade*), the peak read from the lower half of each blurred cover and
-crossfaded with it, so white text keeps 4.5:1 whatever the cover. Not run on a device or simulator: checked by reading
-the code paths only.
+the controls, near black at the foot): each blurred pixel is capped at 0.17 linear luminance (0.07 before). Smooth
+applies its lower shade in `showFragment` (`SGRFluidGPU.m`, from 20% down along x^1.9 to a 0.40 peak), while Light uses
+its gradient shade layer (`SGRFluid.m`, `kShade*`) which hides while Smooth draws so white text keeps 4.5:1 whatever
+the cover. Not run on a device or simulator: checked by reading the code paths and `fluid-fragment-check.sh`.

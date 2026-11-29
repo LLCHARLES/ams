@@ -208,8 +208,12 @@ static const CGFloat kBlurArc = 44;
 // Below such a cover, as on the Music app's player, the playing clip itself is drawn mirrored at the cover's bottom edge
 // and stretched kMirrorStretch times down, live, so a flash in the clip's foot runs on down to the bottom of the screen,
 // under a blur of radius kSoftRadius. The mirror is whole from the cover's edge to the bottom and stands over the
-// still veil, which shows only until the clip draws.
-static const CGFloat kMirrorStretch = 2;
+// still veil, which shows only until the clip draws. The stretch keeps the mirror to the clip's last rows: under a
+// 3:4 cover (533 of 874 pt) twice reached up a third of the cover, and Photograph's X legs and Rich Man's pick tip
+// stood upside down under the controls (134 and 79 of 255 from side to side at the foot), where the Music app's lower
+// part is one color across (within 5). Five times reads only the last 13% of the cover down to the foot, so a flash
+// there still runs down as light, not as a shape.
+static const CGFloat kMirrorStretch = 5;
 // Over it a color adjustment chosen to match the Music app's: a gradient whose alpha takes each color toward kAdjustKeep
 // of itself plus kAdjustLift of white,
 // from none at kAdjustFrom of the screen to whole at its foot, along x^kAdjustEase (x the share of the way from there
@@ -649,6 +653,9 @@ static CAReplicatorLayer *softCopy(void) {
     CAReplicatorLayer *copy = [CAReplicatorLayer layer];
     copy.anchorPoint = CGPointZero; // layoutSoftFor: reflects about the cover's edge in top-origin coordinates.
     copy.instanceCount = 2;
+    // The stretched mirror runs far past the view's foot, where its mask hides it anyway; clipped, the blurred
+    // surface stays the view's size however long the mirror is.
+    copy.masksToBounds = YES;
     copy.hidden = YES;
     CAFilter *blur = [NSClassFromString(@"CAFilter") filterWithType:@"gaussianBlur"];
     if (blur) {
@@ -1326,7 +1333,7 @@ static SGRPlayerMotionView *sg_coverClip;   // a square clip, in the cover rathe
 static NSString *sg_track;   // the track playing
 static NSString *sg_shown;   // the track sg_motion is the clip of
 static NSUInteger sg_begun;   // counts the walks begun, so a poster read for an earlier one is dropped
-static NSString *sg_noClip;   // the track whose walk found no clip, until another walk begins
+static NSString *sg_noClip;   // the track whose walk found no clip, until another track's walk begins or its own finds one
 
 BOOL SGRPlayerTrackHasNoClip(void) {
     return sg_noClip && [sg_noClip isEqualToString:SGURIString(SGPlayerState().track.URI)];
@@ -1576,6 +1583,18 @@ static BOOL consumerVisible(void) {
     return !sg_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && SGRPlayerIsVisible();
 }
 
+// The player out of sight only for a moment (issue #82): Notification or Control Center pulled over it, which leaves
+// the app inactive but not in the background and the player on screen under them, or a close begun and not over, a
+// drag that may yet be let go (SGRPlayerClosePending). The clip on screen stays through it, paused by its own view
+// (mayPlay) on its last frame, so coming back goes on from there instead of showing the cover while the clip is looked
+// up and faded in again. The background, or a close that ended, lets it go as before.
+static BOOL brieflyUnseen(NSNotificationName name) {
+    if (!sg_motion && !sg_coverClip) return NO;
+    if ([name isEqualToString:UIApplicationDidEnterBackgroundNotification] ||
+        UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return NO;
+    return SGRPlayerClosePending() || (sg_inactive && SGRPlayerIsVisible());
+}
+
 // Spotify's units that are showing its music video, held weakly: one that goes without saying so lets go.
 static NSHashTable *sg_videos;
 
@@ -1673,8 +1692,14 @@ static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMo
     setCoverShown(NO, animated);
 }
 
+// The track's clip from this file is already the one on screen: a walk begun again for it (the player seen again
+// after a held moment, brieflyUnseen) finds the file it has, and leaves the clip playing instead of fading in a copy.
+static BOOL alreadyShowing(NSString *track, NSURL *file) {
+    return (sg_motion || sg_coverClip) && !sg_stillOf && [track isEqualToString:sg_shown] && [file isEqual:sg_motionFile];
+}
+
 static void show(NSString *track, NSURL *file) {
-    if (!consumerVisible() || !file || ![track isEqualToString:sg_track]) return;
+    if (!consumerVisible() || !file || ![track isEqualToString:sg_track] || alreadyShowing(track, file)) return;
     NSUInteger begun = sg_begun;
     SGMotionPoster(file, ^(UIImage *poster) {
         // A walk begun while the poster was read (switched off, Spotify's video) has the say.
@@ -1775,8 +1800,11 @@ static BOOL beginTrack(NSString *track) {
     sg_track = track;
     sg_begun++;
     BOOL wanted = consumerVisible() && clipWanted();
-    // Restarting while hidden or hot does not start a lookup or invalidate this track's answer.
-    if (sg_noClip && (wanted || ![sg_noClip isEqualToString:track])) {
+    // The same track walked again (Notification Center, the player seen again, a setting) keeps its answer until the
+    // walk gives a new one (`found`), so Still or Colors, the full-screen cover or the Visualizer stay up instead of
+    // Fluid showing and the blur and palette being read again in between. Another track has no answer yet, and the
+    // field is Fluid until its walk says.
+    if (sg_noClip && ![sg_noClip isEqualToString:track]) {
         sg_noClip = nil;
         SGRPlayerHoldField();
     }
@@ -1826,6 +1854,19 @@ void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
     [sg_follower restart];
     // From the Visualizer, whose hills go.
     SGRPlayerVisualiserUpdate();
+}
+
+static void lifecycleChanged(NSNotificationName name) {
+    if ([name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
+    else if ([name isEqualToString:UIApplicationDidBecomeActiveNotification]) sg_inactive = NO;
+    // Invalidate posters as well as both tickets, including when no player state is available.
+    sg_begun++;
+    if (!consumerVisible()) {
+        // Held: no walk is begun, which would take the clip away for a player that cannot be seen (beginTrack).
+        if (brieflyUnseen(name)) return;
+        clear(NO);
+    }
+    [sg_follower restart];
 }
 
 %group SGRVideoSurfaces
@@ -1896,6 +1937,8 @@ void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
         sg_noClip = file ? nil : uri;
         SGRPlayerHoldField();
         if (file) {
+            // A track walked again that now has a clip (its Canvas came late) loses the Visualizer standing in for it.
+            SGRPlayerVisualiserUpdate();
             show(uri, file);
             return;
         }
@@ -1903,14 +1946,9 @@ void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
         SGRPlayerVisualiserUpdate();
     }];
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification,
-                                      SGRPlayerVisibilityDidChangeNotification]) {
+                                      UIApplicationDidEnterBackgroundNotification, SGRPlayerVisibilityDidChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if ([note.name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
-            else if ([note.name isEqualToString:UIApplicationDidBecomeActiveNotification]) sg_inactive = NO;
-            // Invalidate posters as well as both tickets, including when no player state is available.
-            sg_begun++;
-            if (!consumerVisible()) clear(NO);
-            [sg_follower restart];
+            lifecycleChanged(note.name);
         }];
     }
     // A larger cover, or the track's own after the last one's, can make the still: the Kit posts on main.
