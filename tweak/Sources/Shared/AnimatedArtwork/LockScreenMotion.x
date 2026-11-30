@@ -21,6 +21,7 @@
 #import "SGLockArtworkStart.h"
 #import "SGFluidClip.h"
 #import "SGMotionClip.h"
+#import "SGAlbumCovers.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "Shared/LockScreenLyrics/SGLyricsClip.h"
 #import "Shared/Player/NowPlayingExtras.h"
@@ -138,7 +139,8 @@ static void offerVideo(void) {
         NSString *key = keyFor(poster.size, &ratio);
         if (!key) return;
         BOOL fits = fabs(poster.size.width / poster.size.height - ratio) <= kSameShape;
-        NSURL *shaped = fits ? file : SGMotionMadeFile([NSString stringWithFormat:@"cut\n%@\n%g", file.lastPathComponent, ratio]);
+        NSURL *crop = fits ? nil : SGAlbumCoverCropURL(file, ratio);
+        NSURL *shaped = fits ? file : crop ?: SGMotionMadeFile([NSString stringWithFormat:@"cut\n%@\n%g", file.lastPathComponent, ratio]);
         MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:shaped.lastPathComponent
             previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) { completion(filled(poster, wanted)); }
             videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
@@ -146,6 +148,7 @@ static void offerVideo(void) {
                     completion(file);
                     return;
                 }
+                if (crop) { SGAlbumCoverMakeCrop(file, crop, ratio, completion); return; }
                 SGMotionMakeFile(shaped, ^BOOL { return SGMotionClipShape(file, ratio, shaped); },
                                 ^(BOOL ok) { completion(ok ? shaped : nil); });
             }];
@@ -405,7 +408,7 @@ static void startLockMotion(void) {
         } found:^(NSString *uri, NSURL *file) {
             // Under the lyrics instead, and never as this file's extra too: both would fill the same 3:4 key.
             if (sg_choice == SGLockArtworkMotionLyrics) {
-                if (file) SGLyricsArtworkSetMotion(uri, file);
+                if (file || sg_follower.foundChosenCover) SGLyricsArtworkSetMotion(uri, file);
                 // A track with no synced lines shows it plain, as Moving artwork would; LyricsArtwork.x says which.
                 sg_lyricsFile = file;
                 SGLockMotionShowPlain(sg_plain);

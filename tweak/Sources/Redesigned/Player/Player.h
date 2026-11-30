@@ -546,6 +546,7 @@ CGFloat SGRSeekShareAt(UISlider *slider, CGPoint point);
 // PlayerHeader.x hands over Spotify's own ⋯, which it hides, on every pass of the header: its action brings up the
 // sheet whose rows the menu shows. Watching it again changes nothing.
 void SGRPlayerMenuWatch(UIView *button);
+UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph);
 // Called on every pass of the ordinary player's title row (PlayerLyrics.x) with the title's arranged view: the add
 // button and Spotify's X go (alpha, and out of VoiceOver's reach) and the ⋯ takes the add button's slot, or the row's
 // trailing one where there is none.

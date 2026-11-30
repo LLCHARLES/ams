@@ -39,6 +39,7 @@
 //
 // Threading: main thread only.
 #import "Core/SGCore.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -227,6 +228,7 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     BOOL _paused, _active, _demo, _previewMiss;
     BOOL _hideShuffle, _hideRepeat, _hideVideo;
     NSString *_track;      // the shown track
+    NSString *_albumURI;
     NSString *_artworkOf;  // the last track whose cover the card asked for
     // Advanced as another track is shown and as the card goes off screen: an answer for an older one is dropped.
     NSUInteger _generation;
@@ -364,6 +366,11 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf reloadBackgroundAnimated:YES]; });
     };
     _observers = @[
+        [center addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (![note.object isEqual:SGShownTrackNow().albumURI]) return;
+            SGRPlayerMotionPreviewStop();
+            [weakSelf reloadBackgroundAnimated:YES];
+        }],
         [center addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf artworkChanged]; }],
         [center addObserverForName:SGRVisualiserStyleDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf updateAccessibilityValue]; }],
         [center addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:nil usingBlock:background],
@@ -375,11 +382,22 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     [self reloadBackgroundAnimated:NO];
 }
 
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (!_active || !_track || ![_track isEqual:SGURIString(state.track.URI)]) return;
+    NSString *album = SGTrackAlbumURI(state.track);
+    if (album != _albumURI && ![album isEqual:_albumURI]) [self playerStateDidChange:state];
+}
+
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (!_active) return;
     NSString *was = _track;
+    NSString *album = _albumURI;
     [self reloadTrack];
-    if (_track == was || [_track isEqualToString:was]) return;
+    if (_track == was || [_track isEqualToString:was]) {
+        if (album == _albumURI || [album isEqual:_albumURI] ||
+            (!SGAlbumCoverChoice(album, nil) && !SGAlbumCoverChoice(_albumURI, nil))) return;
+        SGRPlayerMotionPreviewStop();
+    }
     // Another track: what was asked for the last one is dropped, and the background is read again once the player's
     // own observers have taken the track up (PlayerMotion.x lets the last clip go there).
     NSUInteger generation = _generation;
@@ -461,6 +479,7 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
         _previewMiss = NO;
     }
     _track = shown.uri;
+    _albumURI = shown.albumURI;
     _title.text = shown.title ?: SGL(@"settings.player.not_playing", @"Not Playing");
     _artist.text = shown.artist ?: @"";
     _context.text = shown.album ?: @"";

@@ -7,6 +7,7 @@
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGPageStyle.h"
 #import "AudioEffectsPage.h"
+#import "AudioEffectsPresets.h"
 #import "SGDSPCurveView.h"
 
 typedef NS_ENUM(NSInteger, SGDSPRowKind) {
@@ -112,6 +113,7 @@ static NSArray<SGDSPEffect *> *effects(void) {
             slider(SGL(@"settings.audioeffects.postgain.title", @"Post gain"), SGKeyDSPPostGain, SGL(@"settings.audioeffects.unit.db", @" dB")),
             slider(SGL(@"settings.audioeffects.limiterthreshold.title", @"Limiter threshold"), SGKeyDSPLimiterThreshold, SGL(@"settings.audioeffects.unit.db", @" dB")),
             slider(SGL(@"settings.audioeffects.limiterrelease.title", @"Limiter release"), SGKeyDSPLimiterRelease, SGL(@"settings.audioeffects.unit.ms", @" ms")),
+            slider(SGL(@"settings.audioeffects.balance.title", @"Balance"), SGKeyAudioOutputBalance, nil),
         ]),
         effect(SGKeyDSPCompander, SGL(@"settings.audioeffects.compander.title", @"Multiband compander"), SGL(@"settings.audioeffects.compander.subtitle", @"Evens out or livens up the dynamics"), @[
             row(SGDSPRowCurve, nil, SGKeyDSPCompanderGains),
@@ -177,6 +179,11 @@ static double snapped(NSString *key, double value) {
 // "−3.5 dB", "+2 dB", "60 ms", "0.22 s", "60%": the step's decimals unless the number is whole, a sign
 // where the range runs both ways, and a real minus.
 static NSString *numberText(SGDSPRow *row, double value) {
+    if ([row.key isEqualToString:SGKeyAudioOutputBalance]) {
+        if (!value) return SGL(@"settings.audioeffects.balance.center", @"Center");
+        return value < 0 ? [NSString stringWithFormat:SGL(@"settings.audioeffects.balance.left", @"Left %.0f%%"), -value]
+                         : [NSString stringWithFormat:SGL(@"settings.audioeffects.balance.right", @"Right %.0f%%"), value];
+    }
     SGDSPRange range = SGDSPRangeFor(row.key);
     double step = range.step * row.scale;
     value *= row.scale;
@@ -217,6 +224,9 @@ static NSString *numberText(SGDSPRow *row, double value) {
     SGDSPRow *_row;
     UILabel *_title, *_value;
     SGDSPSlider *_slider;
+    UILabel *_output;
+    UIButton *_center;
+    NSString *_outputUID;
     double _shown;
     BOOL _detents;   // few enough steps that the thumb jumps between them as it is dragged
 }
@@ -236,6 +246,18 @@ static NSString *numberText(SGDSPRow *row, double value) {
     [_slider addTarget:self action:@selector(moved) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(released) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     for (UIView *view in @[_title, _value, _slider]) [self.contentView addSubview:view];
+    if ([identifier isEqualToString:SGKeyAudioOutputBalance]) {
+        _slider.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+        _output = [UILabel new];
+        _output.textColor = SGGrey();
+        _output.isAccessibilityElement = NO;
+        [self.contentView addSubview:_output];
+        _center = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_center setImage:[UIImage systemImageNamed:@"arrow.counterclockwise"] forState:UIControlStateNormal];
+        _center.accessibilityLabel = SGL(@"settings.audioeffects.balance.reset", @"Center balance");
+        [_center addTarget:self action:@selector(centerBalance) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_center];
+    }
     return self;
 }
 
@@ -254,28 +276,50 @@ static NSString *numberText(SGDSPRow *row, double value) {
     _shown = SGDSPNumber(row.key);
     _slider.value = (float)_shown;
     _slider.accessibilityLabel = row.title;
+    if (_center) {
+        _outputUID = SGAutoEqOutputUID();
+        _output.text = SGAutoEqOutputName();
+        _output.font = SGSubtitleFont();
+        _slider.enabled = _outputUID.length > 0;
+        if (_output.text.length) _slider.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row.title, _output.text];
+        _center.tintColor = SGGreen();
+    }
     [self showValue];
 }
 
 - (void)showValue {
     _value.text = numberText(_row, _shown);
     _slider.accessibilityValue = _value.text;
+    _center.enabled = _shown != 0;
     [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.contentView.bounds.size.width, side = 16;
-    CGFloat y = SGLayOutSliderText(_title, _value, nil, side, 12, width - 2 * side);
-    _slider.frame = CGRectMake(side, y + 6, width - 2 * side, 28);
+    CGFloat y = SGLayOutSliderText(_title, _value, _output, side, 12, width - 2 * side);
+    CGFloat buttonWidth = _center ? 44 : 0;
+    _slider.frame = CGRectMake(side, y + 6, width - 2 * side - buttonWidth, 28);
+    _center.frame = CGRectMake(width - side - buttonWidth, y - 2, buttonWidth, 44);
+}
+
+- (void)centerBalance {
+    _slider.value = 0;
+    [self moved];
 }
 
 - (void)moved {
     double value = snapped(_row.key, _slider.value);
-    if (_detents) _slider.value = (float)value;
+    if (_center && ![_outputUID isEqualToString:SGAutoEqOutputUID()]) return;
+    if (_center && fabs(value) <= 3) {
+        value = 0;
+        if (_shown != 0) [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+    }
+    if (_detents || (_center && !value)) _slider.value = (float)value;
     if (value == _shown) return;
     _shown = value;
-    SGDSPSetNumber(_row.key, value);
+    if (_center) SGDSPSetOutputBalance(_outputUID, value);
+    else SGDSPSetNumber(_row.key, value);
     [self showValue];
 }
 
@@ -376,6 +420,7 @@ static NSString *numberText(SGDSPRow *row, double value) {
     UIView *_intro;
     UIView *_credits;
     UITextView *_creditsText;
+    NSString *_outputUID;
 }
 
 - (instancetype)init {
@@ -391,6 +436,7 @@ static NSString *numberText(SGDSPRow *row, double value) {
     [super viewDidLoad];
     _intro = SGNote(SGL(@"settings.audioeffects.intro", @"Changes apply straight away."));
     self.tableView.tableHeaderView = _intro;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(outputsChanged:) name:SGAutoEqOutputsChangedNotification object:nil];
     [self buildCredits];
     self.tableView.tableFooterView = _credits;
 }
@@ -447,7 +493,15 @@ static NSString *numberText(SGDSPRow *row, double value) {
     self.refreshSelector = @selector(tick);
 }
 
+- (void)outputsChanged:(NSNotification *)note {
+    NSString *uid = SGAutoEqOutputUID();
+    if (_outputUID == uid || [_outputUID isEqualToString:uid]) return;
+    [self readState];
+    [self.tableView reloadData];
+}
+
 - (void)readState {
+    _outputUID = SGAutoEqOutputUID();
     [_open removeAllObjects];
     [_errors removeAllObjects];
     for (SGDSPEffect *e in _effects) {
@@ -510,7 +564,10 @@ static NSString *numberText(SGDSPRow *row, double value) {
     if (!row) return UITableViewAutomaticDimension;
     // As SGDSPSliderCell lays it out: its text at the cell's width, which the table's margins inset, less 16pt sides.
     CGFloat text = table.bounds.size.width - table.layoutMargins.left - table.layoutMargins.right - 32;
-    if (row.kind == SGDSPRowSlider) return 12 + SGSliderTextHeight(row.title, nil, text) + 6 + 28 + 10;
+    if (row.kind == SGDSPRowSlider) {
+        NSString *subtitle = [row.key isEqualToString:SGKeyAudioOutputBalance] ? SGAutoEqOutputName() : nil;
+        return 12 + SGSliderTextHeight(row.title, subtitle, text) + 6 + 28 + 10;
+    }
     if (row.kind == SGDSPRowCurve) return [SGDSPCurveView heightForKey:row.key];
     return UITableViewAutomaticDimension;
 }
@@ -570,7 +627,8 @@ static NSString *numberText(SGDSPRow *row, double value) {
     }
     switch (row.kind) {
         case SGDSPRowSlider: {
-            SGDSPSliderCell *cell = [table dequeueReusableCellWithIdentifier:@"slider"] ?: [[SGDSPSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"slider"];
+            NSString *identifier = [row.key isEqualToString:SGKeyAudioOutputBalance] ? row.key : @"slider";
+            SGDSPSliderCell *cell = [table dequeueReusableCellWithIdentifier:identifier] ?: [[SGDSPSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
             cell.backgroundColor = SGCardBackground();
             [cell showRow:row];
             return cell;

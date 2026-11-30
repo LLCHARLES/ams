@@ -11,7 +11,7 @@
 #define SGKeyLastTrack @"spotifyglass.lastTrack"
 
 @interface SGShownTrack : NSObject
-@property (nonatomic, copy, readonly) NSString *uri, *title, *artist, *album;
+@property (nonatomic, copy, readonly) NSString *uri, *title, *artist, *album, *albumURI;
 // The cover's address (i.scdn.co, or a local file's cover on the phone) and the Canvas video's; nil for none.
 @property (nonatomic, readonly) NSURL *artworkURL, *canvasURL;
 // Spotify has it now, playing or paused; NO for the last track played.

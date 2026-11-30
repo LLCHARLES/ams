@@ -192,6 +192,36 @@ static void checkImport(void) {
     puts("backup import: ok");
 }
 
+static void checkPresetBackups(NSUserDefaults *store, NSString *suite) {
+    NSString *key = @"spotifyglass.audioPresets", *gain = @"spotifyglass.dsp.bass.gain";
+    NSString *file = @"spotifyglass.dsp.convolver.file";
+    NSDictionary *old = @{@"Car": @{gain: @3}, @"Night": @{gain: @4}};
+    NSDictionary *local = @{key: old, SGKeySponsorBlock: @YES};
+    [store setPersistentDomain:local forName:suite];
+    NSString *longName = [@"" stringByPaddingToLength:512 withString:@"é" startingAtIndex:0];
+    NSString *oversized = [longName stringByAppendingString:@"2"];
+    NSDictionary *input = @{@"Car": @{file: @"Hall.wav", gain: @"loud", @"spotifyglass.dsp": @YES},
+                            @" Desk ": @{gain: @8, file: @"../outside.wav", @"spotifyglass.unknown": @2},
+                            @"Desk": @{gain: @7}, @"Empty": @{}, @"Night": NSNull.null, longName: @{gain: @1},
+                            oversized: @{gain: @2}, @"": @{gain: @1}, @" ": @{gain: @6}};
+    NSDictionary *clean = @{@"Car": @{file: @"Hall.wav"}, @" Desk ": @{gain: @8}, @"Desk": @{gain: @7},
+                            longName: @{gain: @1}, @" ": @{gain: @6}};
+    HARNESS_CHECK([exportSettings(@{key: input})[key] isEqual:clean]);
+    importSettings(@{key: input}, store, local);
+    NSMutableDictionary *expected = [clean mutableCopy];
+    expected[@"Night"] = @{gain: @4};
+    NSDictionary *merged = @{key: expected};
+    HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:merged]);
+    NSMutableDictionary *tooMany = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < 1025; i++) tooMany[@(i).stringValue] = @{gain: @5};
+    HARNESS_CHECK([exportSettings(@{key: tooMany})[key] isEqual:tooMany]);
+    for (NSDictionary *invalid in @[@{}, @{key: @[]}, @{key: tooMany}]) {
+        importSettings(invalid, store, merged);
+        HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:merged]);
+    }
+    [store removePersistentDomainForName:suite];
+}
+
 static void runChecks(void) {
     @autoreleasepool {
         NSArray *messages = @[@{@"composedMessage": @"[spotifyglass]"},
@@ -208,6 +238,7 @@ static void runChecks(void) {
         }
         NSString *suite = [@"retrine.backup.check." stringByAppendingString:NSUUID.UUID.UUIDString];
         NSUserDefaults *store = [[NSUserDefaults alloc] initWithSuiteName:suite];
+        checkPresetBackups(store, suite);
         NSString *wg = @"spotifyglass.wireguard", *server = SGKeySponsorBlockServer;
         NSString *ordinary = SGKeySponsorBlock;
         NSDictionary *local = @{wg: @{@"host": @"local.example"}, server: @"https://local.example", ordinary: @NO};

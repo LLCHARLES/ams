@@ -343,7 +343,13 @@ static void refactorChecks(void) {
     extern NSURL *SGHarnessStorageURI;
     HARNESS_CHECK(storageLink.page);
     SGModPage *hub = (id)storageLink.page();
-    HARNESS_CHECK([hub.sections.lastObject.title isEqualToString:@"Retrine"] && hub.sections.lastObject.rows.count == 4);
+    SGModRow *covers = nil;
+    for (SGModRow *row in hub.sections.lastObject.rows)
+        if ([row.title isEqual:SGL(@"settings.mod.storage.covers", @"Custom album covers")]) covers = row;
+    HARNESS_CHECK(covers.value && covers.action);
+    NSString *expectedSize = [NSString stringWithFormat:SGL(@"settings.mod.storage.covers.usage", @"Albums: %lu · %@"), 2UL,
+        [NSByteCountFormatter stringFromByteCount:4000 countStyle:NSByteCountFormatterCountStyleFile]];
+    HARNESS_CHECK([covers.value() isEqual:expectedSize]);
     NSUInteger storage = [hub.sections indexOfObjectPassingTest:^BOOL(SGModSection *section, NSUInteger idx, BOOL *stop) {
         return [section.rows.firstObject.key isEqualToString:SGKeyShowCacheLimit];
     }];

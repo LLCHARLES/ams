@@ -6,6 +6,7 @@
 #import "AnimatedArtwork.h"
 #import "SGMotionTicket.h"
 #import "SGMotionCatalog.h"
+#import "SGAlbumCovers.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
@@ -101,12 +102,7 @@ static void pruneAlbumAnswers(void) {
     for (NSUInteger i = 0; i < excess; i++) [sg_albumAnswers removeObjectForKey:oldest[i]];
 }
 
-static void keepAlbumAnswer(NSString *key, id value) {
-    sg_albumAnswers[key] = [value isKindOfClass:NSArray.class]
-        ? @{@"records": value, @"at": NSDate.date}
-        : [value isKindOfClass:NSURL.class] ? @{@"url": [value absoluteString], @"at": NSDate.date}
-        : @{@"url": @"", @"identified": @([value isEqual:@NO]), @"at": NSDate.date};
-    pruneAlbumAnswers();
+static void saveAlbumAnswers(void) {
     // Catalog answers arrive on main. Keep its dictionary there, but serialize
     // immutable snapshots off main in order so an older write cannot win.
     NSDictionary *answers = [sg_albumAnswers copy];
@@ -115,6 +111,15 @@ static void keepAlbumAnswer(NSString *key, id value) {
         [NSFileManager.defaultManager createDirectoryAtURL:file.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         [answers writeToURL:file atomically:YES];
     });
+}
+
+static void keepAlbumAnswer(NSString *key, id value) {
+    sg_albumAnswers[key] = [value isKindOfClass:NSArray.class]
+        ? @{@"records": value, @"at": NSDate.date}
+        : [value isKindOfClass:NSURL.class] ? @{@"url": [value absoluteString], @"at": NSDate.date}
+        : @{@"url": @"", @"identified": @([value isEqual:@NO]), @"at": NSDate.date};
+    pruneAlbumAnswers();
+    saveAlbumAnswers();
 }
 
 static void setUp(void) {
@@ -647,6 +652,81 @@ static void wholeFileOf(NSURL *master, CGFloat pixels, void (^answer)(id file, B
             answer(file, streamStatus == 200);
         });
     });
+}
+
+BOOL SGMotionValidEdition(id storefront, id identifier) {
+    return [storefront isKindOfClass:NSString.class] && [storefront length] == 2 &&
+        [storefront rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz"] invertedSet]].location == NSNotFound &&
+        [identifier isKindOfClass:NSString.class] && [identifier length] &&
+        [identifier rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location == NSNotFound;
+}
+
+void SGAlbumCoverEditions(NSString *artist, NSString *album, void (^done)(NSArray *)) {
+    NSString *creator = artistNameKey(artist), *title = SGMotionNameKey(album);
+    if (!creator.length || !title.length) { done(@[]); return; }
+    albumRecords(artist, album, ^(NSArray *records) {
+        if (!records) { done(nil); return; }
+        NSMutableArray *rows = [NSMutableArray array];
+        NSMutableSet *seen = [NSMutableSet set];
+        for (id record in records) {
+            id attrs = dig(record, @"attributes"), identifier = dig(record, @"id");
+            id name = dig(attrs, @"name"), author = dig(attrs, @"artistName");
+            if (!SGMotionValidEdition(@"us", identifier) || [seen containsObject:identifier] ||
+                ![author isKindOfClass:NSString.class] || ![artistNameKey(author) isEqual:creator] ||
+                ![SGMotionNameKey(name) isEqual:title] || !videoOf(dig(attrs, @"editorialVideo"))) continue;
+            NSMutableDictionary *row = [@{@"id":identifier, @"storefront":@"us", @"title":name} mutableCopy];
+            id date = dig(attrs, @"releaseDate"), count = dig(attrs, @"trackCount"), art = dig(attrs, @"artwork/url");
+            if ([date isKindOfClass:NSString.class] && [date length] >= 4) row[@"year"] = [date substringToIndex:4];
+            if ([count isKindOfClass:NSNumber.class]) row[@"trackCount"] = count;
+            if ([art isKindOfClass:NSString.class]) row[@"artwork"] = art;
+            [rows addObject:row]; [seen addObject:identifier];
+        }
+        done(rows);
+    });
+}
+
+static void requestEditionFile(SGMotionTicket *ticket, NSString *store, NSString *identifier, CGFloat pixels,
+                               NSUInteger generation, NSURL *failed, void (^done)(NSURL *)) {
+    NSString *key = [NSString stringWithFormat:@"album\nedition\n%@\n%@\n%.0f", store, identifier, pixels];
+    setUp();
+    BOOL reused = sg_kept[key] != nil;
+    lookUp(key, ^(NSURL *remote) {
+        if (ticket.cancelled) return;
+        if (!remote || sg_generation != generation || [remote isEqual:failed]) { done(nil); return; }
+        ticket.child = SGMotionRequestFile(remote, ^(NSURL *file) {
+            if (ticket.cancelled) return;
+            if (sg_generation != generation) { done(nil); return; }
+            if (file) { done(file); return; }
+            if (sg_kept[key] == remote) {
+                [sg_kept removeObjectForKey:key];
+                [sg_keptOrder removeObject:key];
+            }
+            if ([sg_albumAnswers[key][@"url"] isEqual:remote.absoluteString]) {
+                [sg_albumAnswers removeObjectForKey:key];
+                saveAlbumAnswers();
+            }
+            if (reused && !failed) requestEditionFile(ticket, store, identifier, pixels, generation, remote, done);
+            else done(nil);
+        });
+    }, ^(void (^answer)(id, BOOL)) {
+        NSString *address = [NSString stringWithFormat:@"https://amp-api.music.apple.com/v1/catalog/%@/albums/%@?extend=editorialVideo", store, identifier];
+        askCatalog(address, @"data", YES, ^(NSArray *records, BOOL answered) {
+            for (id record in records) {
+                if (![dig(record, @"id") isEqual:identifier]) continue;
+                NSString *video = videoOf(dig(record, @"attributes/editorialVideo"));
+                NSURL *master = video ? [NSURL URLWithString:video] : nil;
+                if (master) { wholeFileOf(master, pixels, ^(id file, BOOL keep) { answer(file, file && keep); }); return; }
+            }
+            answer(nil, NO);
+        });
+    });
+}
+
+SGMotionTicket *SGMotionExactEdition(NSString *store, NSString *identifier, CGFloat pixels, void (^done)(NSURL *)) {
+    SGMotionTicket *ticket = [SGMotionTicket new];
+    if (!SGMotionValidEdition(store, identifier)) { done(nil); return ticket; }
+    requestEditionFile(ticket, store, identifier, pixels, sg_generation, nil, done);
+    return ticket;
 }
 
 void SGMotionAlbumCover(NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *file)) {

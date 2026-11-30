@@ -36,6 +36,7 @@
 #import "Redesigned/Kit/SGRHeroVeil.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGMotionClip.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Album.h"
 #import "AlbumNotes.h"
 #import "SGRCoverBeside.h"
@@ -406,7 +407,8 @@ static SGRCoverRender *renderCover(UIImage *cover, SGRCoverDrawing d) {
 // A tap on the picture, above where the title starts, opens the cover full screen (Kit/SGRCoverViewer.h): the still
 // cover, even while the animated one plays. The Kit's view over the header answers only its buttons and the
 // artist line and Spotify's column takes no touches, so the picture is what a tap anywhere else lands on; a
-// drag still scrolls the page, whose pan sees every touch under it.
+// drag still scrolls the page, whose pan sees every touch under it. A hold there opens the cover's menu
+// (AlbumCoverMenu.m) for the album URI the page has at that moment, and VoiceOver has it as an action.
 @interface SGRAlbumHero : SGRStretchHero <UIGestureRecognizerDelegate>
 @property (nonatomic, readonly) UIImageView *picture;
 @property (nonatomic, copy) UIColor *fieldColor;
@@ -444,7 +446,10 @@ static SGRCoverRender *renderCover(UIImage *cover, SGRCoverDrawing d) {
     NSString *_motionAlbum;
     __weak UIView *_motionPage;
     NSString *_motionRelease;
+    NSString *_motionURI, *_artistName, *_albumName;
+    SGMotionTicket *_choiceTicket;
     NSUInteger _motionGeneration;
+    BOOL _motionInvalidated;
     CALayer *_motion;
     SGRHeaderClip *_clip;
     SGRHeaderPage *_clipPage;
@@ -474,6 +479,9 @@ static char kScrollContext;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(sgr_openCover)];
     tap.delegate = self;
     [self addGestureRecognizer:tap];
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sgr_held:)];
+    hold.delegate = self;
+    [self addGestureRecognizer:hold];
 
     _picture = [[UIImageView alloc] initWithFrame:self.bounds];
     _picture.contentMode = UIViewContentModeScaleAspectFill;
@@ -510,6 +518,7 @@ static char kScrollContext;
     self.fieldColor = SGRNeutralField();
     // The color is read off the main thread, so it can land after the last layout pass of the page.
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(sgr_coverChanged:) name:SGAlbumCoverChanged object:nil];
     [center addObserver:self selector:@selector(sgr_updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(sgr_fieldColorDidChange) name:SGRFieldColorDidChangeNotification object:nil];
     __weak SGRAlbumHero *weakHero = self;
@@ -527,6 +536,7 @@ static char kScrollContext;
 }
 
 - (void)dealloc {
+    [_choiceTicket cancel];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self sgr_dropMotion];
 }
@@ -581,6 +591,25 @@ static char kScrollContext;
 
 - (void)sgr_openCover {
     SGRShowCover(_picture.image, SGL(@"settings.album.cover_viewer.cover", @"Album cover"));
+}
+
+- (void)sgr_held:(UILongPressGestureRecognizer *)hold {
+    if (hold.state == UIGestureRecognizerStateBegan) [self sgr_openCoverMenuAt:[hold locationInView:self]];
+}
+
+- (BOOL)sgr_openCoverMenuAt:(CGPoint)point {
+    return SGRAlbumCoverShowMenu(self, point, SGRAlbumCoverURI(self), _artistName, _albumName);
+}
+
+- (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (!SGRAlbumCoverURI(self)) return nil;
+    __weak SGRAlbumHero *weakSelf = self;
+    return @[[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"settings.album.cover_choice.action", @"Choose cover")
+                                                 actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+        SGRAlbumHero *hero = weakSelf;
+        CGRect area = [hero sgr_coverArea];
+        return [hero sgr_openCoverMenuAt:CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area))];
+    }]];
 }
 
 - (BOOL)isAccessibilityElement {
@@ -886,31 +915,59 @@ static char kScrollContext;
     [CATransaction commit];
 }
 
+NSString *SGRAlbumCoverURI(UIView *hero) {
+    for (UIResponder *r = SGRAlbumPageOf(hero).nextResponder; r; r = r.nextResponder) {
+        if (![r isKindOfClass:UIViewController.class]) continue;
+        NSString *uri = [NSClassFromString(@"SGAlbumQueuePage") albumURI:r];
+        if (uri) return uri;
+    }
+    return nil;
+}
+
+- (void)sgr_coverChanged:(NSNotification *)note {
+    if (![note.object isEqual:_motionURI]) return;
+    SGRAlbumResetMotionEvidence(_motionPage);
+    _motionInvalidated = YES;
+    [self playMotionForArtist:_artistName album:_albumName];
+}
+
 - (void)playMotionForArtist:(NSString *)artist album:(NSString *)album {
     NSString *key = artist.length && album.length ? [NSString stringWithFormat:@"%@\n%@", artist, album] : nil;
     UIView *page = SGRAlbumPageOf(self);
+    NSString *albumURI = SGRAlbumCoverURI(self);
     NSString *release = SGRFindByIdentifier(self.superview, @"Components.UI.ContextMenuButton-*", &kMoreKey).accessibilityIdentifier;
     SGRAlbumMotionHeader(page, self, key, release);
     BOOL changedRelease = release.length && _motionRelease.length && ![_motionRelease isEqual:release];
-    if (_motionPage == page && !changedRelease && (_motionAlbum == key || [key isEqualToString:_motionAlbum])) {
-        if (release) _motionRelease = [release copy];
-        return;
+    if (!_motionInvalidated && _motionPage == page && !changedRelease && (_motionAlbum == key || [key isEqualToString:_motionAlbum])) {
+        BOOL sameURI = _motionURI == albumURI || [_motionURI isEqual:albumURI];
+        NSError *error = nil;
+        if (sameURI || (!_choiceTicket && !SGAlbumCoverChoice(albumURI, &error) && !error)) {
+            _motionURI = [albumURI copy];
+            if (release) _motionRelease = [release copy];
+            return;
+        }
     }
     SGRAlbumWaitForMotionRow(_motionPage, NO, nil);
+    _motionInvalidated = NO;
     _motionPage = page;
+    [_choiceTicket cancel];
+    _choiceTicket = nil;
+    _motionURI = [albumURI copy]; _artistName = [artist copy]; _albumName = [album copy];
     _motionRelease = [release copy];
     NSUInteger generation = ++_motionGeneration;
     _motionAlbum = [key copy];
     // Stop owning A immediately, not only when B supplies a replacement clip.
     [self sgr_dropMotion];
-    if (!key || !SGEnabled(SGRKeyAlbumMotion) || !SGMotionAppleMusicOn()) return;
+    if (!SGEnabled(SGRKeyAlbumMotion)) return;
     // The player's size: at the screen's full width a square cover ran to the 1920 stream, tens of MB.
     CGFloat pixels = SGMotionPixels();
     __weak SGRAlbumHero *weakSelf = self;
     __weak UIView *weakPage = page;
-    NSString *albumURI = nil;
-    for (UIResponder *r = page.nextResponder; r && !albumURI; r = r.nextResponder)
-        if ([r isKindOfClass:UIViewController.class]) albumURI = [NSClassFromString(@"SGAlbumQueuePage") albumURI:r];
+    _choiceTicket = SGAlbumCoverResolve(albumURI, pixels, ^(NSURL *file) {
+        SGRAlbumHero *hero = weakSelf;
+        if (file && hero && hero->_motionGeneration == generation && SGRAlbumPageOf(hero) == weakPage) [hero showMotion:file];
+    });
+    if (_choiceTicket || !key || !SGMotionAppleMusicOn()) return;
     // Tall, as the Music app's album page: the hero runs past the title, taller than wide, and a square clip
     // filled into it lost its sides. An album with only a square clip gets that one.
     void (^byTitle)(void) = ^{

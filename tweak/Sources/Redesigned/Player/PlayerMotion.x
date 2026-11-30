@@ -1,3 +1,4 @@
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 // Player redesign: Animated artwork, the track's Canvas or Apple Music's animated cover behind the player,
 // the way the Music app draws it. The clip runs edge to edge from the top, sharp to near its foot, where
 // it dissolves into the colors of its last rows, a few of them from side to side, drawn on down to the bottom of
@@ -1509,6 +1510,7 @@ static UIView *previewOf(NSURL *file, UIImage *poster) {
 // the size SGMotionFollower asks for), so its file lands in the store, where the player's own walk finds it.
 // With no track playing, the track is the last one played (Shared/Player/SGLastTrack.h).
 static NSString *sg_previewTrack;
+static NSDictionary *sg_shownChoice;
 static NSURL *sg_previewFile;
 static UIImage *sg_previewPoster;
 static void (^sg_previewArrived)(BOOL);
@@ -1540,7 +1542,10 @@ UIView *SGRPlayerMotionPreview(void (^arrived)(BOOL)) {
     }
     if (!track) return nil;
     // The real player deliberately retains the previous clip during handover. The preview must not borrow it.
-    if (sg_motionFile && [track isEqualToString:sg_shown]) return previewOf(sg_motionFile, sg_motionPoster);
+    NSError *error = nil;
+    NSDictionary *choice = SGAlbumCoverChoice(shown.albumURI, &error);
+    if (!error && sg_motionFile && [track isEqualToString:sg_shown] && (choice == sg_shownChoice || [choice isEqual:sg_shownChoice]))
+        return previewOf(sg_motionFile, sg_motionPoster);
     if (sg_previewFile) return previewOf(sg_previewFile, sg_previewPoster);
     if (!arrived) return nil;
     // The newest page's to be told; a walk already out for this track is waited on rather than asked again.
@@ -1549,8 +1554,7 @@ UIView *SGRPlayerMotionPreview(void (^arrived)(BOOL)) {
     sg_previewLooking = YES;
     NSUInteger generation = sg_previewGeneration;
     SGLog(@"redesign player: the Player page looks up the clip of %@%@", track, shown.current ? @"" : @", the last played");
-    sg_previewTicket = SGMotionRequestSongClip(track, shown.canvasURL, shown.artist, shown.album, shown.title, SGMotionPixels(),
-                    ^(NSURL *file, NSString *source) {
+    void (^receive)(NSURL *, NSString *) = ^(NSURL *file, NSString *source) {
         if (generation != sg_previewGeneration) return;
         // Nothing found is not kept: the page asks again the next time it shows Animated.
         if (!file) {
@@ -1574,7 +1578,9 @@ UIView *SGRPlayerMotionPreview(void (^arrived)(BOOL)) {
             SGLog(@"redesign player: the Player page's clip from %@, %@", source, file.lastPathComponent);
             if (done) done(YES);
         });
-    });
+    };
+    sg_previewTicket = SGAlbumCoverResolve(shown.albumURI, SGMotionPixels(), ^(NSURL *file) { receive(file, @"choice"); });
+    if (!sg_previewTicket) sg_previewTicket = SGMotionRequestSongClip(track, shown.canvasURL, shown.artist, shown.album, shown.title, SGMotionPixels(), receive);
     return nil;
 }
 
@@ -1703,6 +1709,7 @@ static void show(NSString *track, NSURL *file) {
         if (!consumerVisible() || !poster || poster.size.width <= 0 || begun != sg_begun) return;
         BOOL square = poster.size.height / poster.size.width <= kSquareAspect;
         clearForReplacement(YES, !square);
+        sg_shownChoice = SGAlbumCoverChoice(SGPlayerState().track.metadata[@"album_uri"], nil);
         if (square) {
             showInCover(track, file, poster);
             return;

@@ -10,6 +10,9 @@
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "App/About/About.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+void SGAlbumCoverUsage(void (^done)(NSUInteger, uint64_t, NSError *)) { done(2, 4000, nil); }
+BOOL SGAlbumCoverRemoveAll(NSError **error) { return YES; }
 
 // The page previews' cards read the player and the artwork the redesign publishes; with no player here, they are
 // never told anything, and the preview draws its placeholder instead.

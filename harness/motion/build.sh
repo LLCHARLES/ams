@@ -31,7 +31,8 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionFollower.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGLog.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m "$OUT/language.o" -framework NaturalLanguage -Wl,-dead_strip \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionClip.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
-    ../../tweak/Sources/Core/SGDataRoot.m -o "$OUT/state-check"
+    ../../tweak/Sources/Shared/AnimatedArtwork/SGAlbumCovers.m ../../tweak/Sources/Shared/AnimatedArtwork/SGCoverMedia.m \
+    -framework ImageIO -framework UniformTypeIdentifiers -o "$OUT/state-check"
 "$OUT/state-check"
 relaunch=$(mktemp -d)
 trap 'rm -rf "$relaunch"' EXIT

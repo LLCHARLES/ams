@@ -4,6 +4,16 @@
 #import "Shared/AnimatedArtwork/SGMotionTicket.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "../motion/no-recording-lookup.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
+    return [uri isEqual:@"spotify:album:0000000000000000000099"] ? @{@"kind":@"edition", @"storefront":@"us", @"id":@"42"} : nil;
+}
+SGMotionTicket *SGAlbumCoverResolve(NSString *uri, CGFloat pixels, void (^done)(NSURL *)) {
+    if (!SGAlbumCoverChoice(uri, nil)) return nil;
+    SGMotionTicket *ticket = [SGMotionTicket new];
+    dispatch_async(dispatch_get_main_queue(), ^{ if (!ticket.cancelled) done(nil); });
+    return ticket;
+}
 
 dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allow, SGSpotifyMetadataReply done) {
     HARNESS_FAIL(@"unexpected Spotify album metadata request: %@", path);
@@ -32,5 +42,7 @@ SGMotionTicket *SGMotionRequestSongClip(NSString *uri, NSURL *canvas, NSString *
 
 SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, NSString *song,
                                            NSString *albumURI, CGFloat pixels, void (^done)(NSURL *, NSString *)) {
+    SGMotionTicket *choice = SGAlbumCoverResolve(albumURI, pixels, ^(NSURL *file) { done(file, SGAlbumCoverSource); });
+    if (choice) { choice.selectedCover = YES; return choice; }
     return SGMotionRequestSongClip(uri, canvas, artist, album, song, pixels, done);
 }

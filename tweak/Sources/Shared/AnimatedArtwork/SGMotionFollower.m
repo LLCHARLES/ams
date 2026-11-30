@@ -6,6 +6,8 @@
 #import "Shared/Player/PlayerState.h"
 #import "AnimatedArtwork.h"
 #import "SGMotionClip.h"
+#import "SGAlbumCovers.h"
+#import "SGMotionTicket.h"
 
 @interface SGMotionFollower () <SGPlayerStateObserver>
 @end
@@ -27,6 +29,7 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     BOOL (^_begin)(NSString *, SPTPlayerState *);
     void (^_found)(NSString *, NSURL *);
     NSString *_track;    // the URI walked last
+    NSString *_album;
     BOOL _walked;        // whether `begin` let it be walked
     NSURL *_canvas;      // the Canvas its metadata named as the walk began, nil for none
     NSString *_source;   // where the clip found came from, nil for none or not found yet
@@ -40,6 +43,7 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     _begin = [begin copy];
     _found = [found copy];
     SGAddPlayerStateObserver(self);
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(coverChanged:) name:SGAlbumCoverChanged object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(defaultsChanged:) name:NSUserDefaultsDidChangeNotification object:nil];
     return self;
 }
@@ -53,6 +57,17 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
 - (void)defaultsChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(), ^{ [self fetchAhead]; });
 }
+
+- (void)coverChanged:(NSNotification *)note {
+    SPTPlayerState *state = SGPlayerState();
+    if ([note.object isEqual:SGTrackAlbumURI(state.track)]) { [self restart]; return; }
+    if ([note.object isEqual:SGTrackAlbumURI(SGPlayerUpNextIn(state))]) {
+        _ahead = nil;
+        [self fetchAhead];
+    }
+}
+
+- (BOOL)foundChosenCover { return [_source isEqual:SGAlbumCoverSource]; }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     [self playerStateDidReport:state];
@@ -75,8 +90,15 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
         return;
     }
     NSURL *canvas = SGMotionCanvasIn(state.track.metadata);
+    NSString *albumURI = SGTrackAlbumURI(state.track);
     if ([uri isEqualToString:_track]) {
-        if (!_walked || _canvas || !canvas || !SGMotionCanvasOutranks(SGMotionSourceOrder(), _source)) return;
+        if (_walked && albumURI != _album && ![albumURI isEqual:_album] &&
+            (SGAlbumCoverChoice(albumURI, nil) || SGAlbumCoverChoice(_album, nil))) {
+            [self walk:state uri:uri canvas:canvas];
+            return;
+        }
+        _album = albumURI;
+        if (!_walked || _currentTicket.selectedCover || _canvas || !canvas || !SGMotionCanvasOutranks(SGMotionSourceOrder(), _source)) return;
         SGLog(@"motion: the Canvas of %@ came after the track, asked again", uri);
     }
     [self walk:state uri:uri canvas:canvas];
@@ -92,6 +114,7 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     _walked = _begin(uri, state);
     if (!_walked) { [self fetchAhead]; return; }
     NSDictionary *metadata = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
+    _album = metadata[@"album_uri"];
     __weak SGMotionFollower *weakSelf = self;
     _currentTicket = SGMotionRequestAlbumSongClip(uri, canvas, songArtists(state.track, metadata), metadata[@"album_title"], state.track.trackTitle, metadata[@"album_uri"], SGMotionPixels(), ^(NSURL *file, NSString *source) {
         SGMotionFollower *follower = weakSelf;

@@ -51,6 +51,8 @@ NSData *SGDSPPresetFileData(NSString *name, NSString **fileName);
 // the file has none). Nil and why not, in the person's language, when it is not one: another format, a later
 // version, malformed, over 256 KB, or no value this build can use. Any thread.
 NSDictionary<NSString *, id> *SGDSPReadPresetFile(NSData *data, NSString *fallbackName, NSString **name, NSString **error);
+// A settings backup's named presets, filtered like an imported preset file.
+NSDictionary<NSString *, NSDictionary *> *SGDSPBackupPresets(id presets, BOOL importing);
 // Saves the values as the user's preset `name`, replacing one of the same name.
 void SGDSPSaveUserPresetValues(NSString *name, NSDictionary<NSString *, id> *values);
 BOOL SGDSPUserPresetExists(NSString *name);

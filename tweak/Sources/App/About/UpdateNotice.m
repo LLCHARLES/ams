@@ -71,7 +71,7 @@ static void offerWhenClear(NSInteger tries) {
         });
     }]];
     if (release.url.length)
-        [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.update.notice.action.get_it", @"Get it") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.update.notice.action.get_it", @"View on GitHub") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             SGOpenURL(release.url);
         }]];
     [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.update.notice.action.not_now", @"Not now") style:UIAlertActionStyleCancel handler:nil]];

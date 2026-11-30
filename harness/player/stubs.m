@@ -113,6 +113,14 @@ void SGRHarnessClearTrack(void) {
     for (id<SGPlayerStateObserver> observer in sg_observers.allObjects) [observer playerStateDidChange:nil];
 }
 
+void SGRHarnessReportAlbum(NSString *uri) {
+    NSMutableDictionary *metadata = sg_state.track.metadata.mutableCopy;
+    metadata[@"album_uri"] = uri;
+    [sg_state.track setValue:metadata forKey:@"metadata"];
+    for (id<SGPlayerStateObserver> observer in sg_observers.allObjects)
+        if ([observer respondsToSelector:@selector(playerStateDidReport:)]) [observer playerStateDidReport:sg_state];
+}
+
 static id<SGPlayerStateObserver> firstTrackObserver;
 static dispatch_block_t afterFirstRefresh;
 void SGRHarnessObserveHandover(id preview, dispatch_block_t check) {
@@ -541,6 +549,7 @@ NSString *const SGRKeyPlayerMusicClose = @"spotifyglass.redesign.player.musicClo
 // the Spotify ⋯ PlayerHeader.x hands over is kept for the header scenario, and the title row is left as it is.
 __weak UIView *SGRHarnessWatchedMore;
 void SGRPlayerMenuWatch(UIView *button) { SGRHarnessWatchedMore = button; }
+UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) { return nil; }
 void SGRPlayerMenuInTitleRow(UIView *title) {}
 
 // PlayerState.x's playback location: this device plays. The audio quality badge (Shared/Player/AudioQuality.x) is built

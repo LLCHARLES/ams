@@ -133,6 +133,7 @@ void SGRHarnessHoldLookups(NSString *uri);
 BOOL SGRHarnessLookupReady(NSString *uri);
 void SGRHarnessDeliverLookups(NSString *uri);
 void SGRHarnessClearTrack(void);
+void SGRHarnessReportAlbum(NSString *uri);
 // ../tabbar/touch.m: a finger's touches, through UIKit's own recognizers.
 #import "../tabbar/touch.h"
 extern UICollectionViewCell *SGHarnessSelectableCover(UICollectionView *covers, Class cellClass);
@@ -3301,6 +3302,12 @@ static void installSettingsWorkProbes(void) {
                 step:@"one Song without a clip choice, Fluid with both switches unset" detail:[NSString stringWithFormat:@"reads %@ of %@; %@", noClip().value(), noClip().menu, switches()]];
     });
     // Covered by another page, the card does nothing; the background's switches changed meanwhile, as elsewhere.
+    step(0, ^{ SGRHarnessReportAlbum(@"spotify:album:0000000000000000000099"); });
+    when(^BOOL { return !motionOn() && [[card() valueForKey:@"_previewMiss"] boolValue]; }, ^{
+        [self expect:!motionOn() step:@"late album-only report replaces the preview Canvas with the selected edition's no-clip state" detail:cardState()];
+        SGRHarnessReportAlbum(nil);
+    });
+    when(^BOOL { return motionOn() != nil; }, ^{ playerBefore = playerNow(); });
     step(0, ^{
         closedDecoder = motionOn();
         [nav pushViewController:[UIViewController new] animated:NO];

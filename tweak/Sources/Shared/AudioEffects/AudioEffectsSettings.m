@@ -62,6 +62,7 @@ NSString *SGDSPEffectOf(NSString *key) {
 }
 
 SGDSPRange SGDSPRangeFor(NSString *key) {
+    if ([key isEqualToString:SGKeyAudioOutputBalance]) return (SGDSPRange){-100, 100, 0, 1};
     for (size_t i = 0; i < sizeof kNumbers / sizeof *kNumbers; i++) {
         if ([kNumbers[i].key isEqualToString:key]) return kNumbers[i].range;
     }
@@ -78,14 +79,45 @@ BOOL SGDSPSwitch(NSString *key) {
     return SGHidden(key);
 }
 
+static double sg_balancePercent;
+
+static void publishBalance(void) {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGOutputBalanceDidChange
+                                                     object:SGDSPSwitch(SGKeyDSP) ? @(sg_balancePercent) : nil];
+}
+
 void SGDSPSetSwitch(NSString *key, BOOL on) {
     SGSetEnabled(key, on);
+    if ([key isEqualToString:SGKeyDSP]) publishBalance();
     SGDSPApply(SGDSPEffectOf(key));
     if (NSThread.isMainThread && ([key isEqualToString:SGKeyDSP] || [key isEqualToString:SGKeyDSPReverb]))
         [NSNotificationCenter.defaultCenter postNotificationName:SGSpeedPitchReverbDidChange object:nil];
 }
 
+static double balancePercent(double value) {
+    SGDSPRange range = SGDSPRangeFor(SGKeyAudioOutputBalance);
+    return isfinite(value) ? MAX(range.min, MIN(range.max, value)) : range.fallback;
+}
+
+void SGDSPUseOutputBalance(NSString *uid) {
+    NSNumber *value = [store() dictionaryForKey:SGKeyAudioOutputBalance][uid];
+    double percent = [value isKindOfClass:NSNumber.class] ? balancePercent(value.doubleValue) : 0;
+    if (sg_balancePercent == percent) return;
+    sg_balancePercent = percent;
+    publishBalance();
+}
+
+void SGDSPSetOutputBalance(NSString *uid, double percent) {
+    if (!uid.length) return;
+    NSMutableDictionary *all = [[store() dictionaryForKey:SGKeyAudioOutputBalance] mutableCopy] ?: [NSMutableDictionary dictionary];
+    percent = balancePercent(percent);
+    all[uid] = percent ? @(percent) : nil;
+    [store() setObject:all forKey:SGKeyAudioOutputBalance];
+    SGDSPUseOutputBalance(uid);
+}
+
 double SGDSPNumber(NSString *key) {
+    if ([key isEqualToString:SGKeyAudioOutputBalance]) return sg_balancePercent;
     SGDSPRange range = SGDSPRangeFor(key);
     id value = [store() objectForKey:key];
     if (![value isKindOfClass:NSNumber.class]) return range.fallback;

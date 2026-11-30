@@ -73,6 +73,7 @@
 #import "SGOutputControl.h"
 #import "SGPCMRead.h"
 #import "Shared/Lossless/SGAnchor.h"
+#import "Shared/AudioEffects/AudioEffects.h"
 
 // The unit stays in this long after speed and pitch both came back to normal.
 static const double kOffAfter = 1.5;
@@ -118,6 +119,8 @@ typedef struct {
     SGOutputSettings outputSettings;         // last complete snapshot, render-owned
     SGOutputEnvelope outputEnvelope;         // render-owned, never shared between units
     float sleepGain;                        // render-owned slew toward the global sleep level
+    float balanceLeft, balanceRight;        // gains last heard from this unit
+    float bufferBalance;                    // target when this buffer began, even across handoff
     atomic_bool sleepStarting;              // next render starts at the global level, not a saved level
     BOOL musicBuffer;                       // ownership at this buffer's pre-render
     BOOL controlledMusic;                   // previous buffer's output-control ownership
@@ -144,6 +147,7 @@ static double sg_outputGain = 1, sg_outputThreshold = INFINITY, sg_outputRelease
 // The timer publishes the process-wide fade level through SGPlayerSetGain.
 // Outputs only read it; no output can overwrite it during a start or handoff.
 static atomic_uint sg_sleepLevelBits;
+static _Atomic float sg_balanceTarget;      // signed fraction; NaN is instantaneous master bypass
 
 // The unit in use and whether the render thread runs it: in the music's chain (pull), else in place (pitch only).
 static _Atomic(SGTimePitch *) sg_pull, sg_inPlace;
@@ -538,6 +542,7 @@ static BOOL hasSound(Format *format, AudioUnitRenderActionFlags flags, const Aud
 // Each continuing output slews toward the timer's global fade level. A new
 // stream starts at that level directly; no output transfers an envelope.
 static const double kGainSlew = 0.5;
+static const double kBalanceSlewSeconds = 0.020;
 
 static void scaleSample(void *data, UInt32 at, UInt32 bytes, BOOL isFloat, float scale) {
     if (scale == 1) return;
@@ -581,8 +586,26 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
     float most = (float)(frames / (kGainSlew * rate));
     float sleepTo = sleepFrom + fmaxf(-most, fminf(target - sleepFrom, most));
     output->sleepGain = sleepTo;
+    float balance = musicBuffer && channels >= 2
+        ? (output->musicBuffer ? output->bufferBalance : atomic_load_explicit(&sg_balanceTarget, memory_order_relaxed)) : 0;
+    BOOL bypassBalance = isnan(balance);
+    if (bypassBalance) balance = 0;
+    float leftTo = 1 - fmaxf(balance, 0), rightTo = 1 + fminf(balance, 0);
+    BOOL resetBalance = !musicBuffer || beginsMusic || starting || bypassBalance;
+    float leftFrom = resetBalance ? leftTo : output->balanceLeft, rightFrom = resetBalance ? rightTo : output->balanceRight;
+    BOOL balancing = balance != 0 || leftFrom != 1 || rightFrom != 1;
+    float leftStep = 0, rightStep = 0;
+    if (leftFrom != leftTo || rightFrom != rightTo) {
+        float span = (float)(frames / (rate * kBalanceSlewSeconds));
+        leftTo = fmaxf(leftFrom - span, fminf(leftFrom + span, leftTo));
+        rightTo = fmaxf(rightFrom - span, fminf(rightFrom + span, rightTo));
+        leftStep = (leftTo - leftFrom) / frames;
+        rightStep = (rightTo - rightFrom) / frames;
+    }
+    output->balanceLeft = leftTo;
+    output->balanceRight = rightTo;
     BOOL neutral = from == 1 && settings.gain == 1 && settings.threshold == INFINITY
-        && output->outputEnvelope.limiter == 1 && sleepFrom == 1 && sleepTo == 1;
+        && output->outputEnvelope.limiter == 1 && sleepFrom == 1 && sleepTo == 1 && !balancing;
     // State adoption above is mandatory even on bypass. No samples are read or
     // rewritten while output control is settled and no effects are admitted.
     if (neutral && !effects) return;
@@ -617,6 +640,13 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
             float r = processed ? right[j] : channels < 2 ? l : silent ? 0
                 : SGPCMReadSample(data->mBuffers[split ? 1 : 0].mData, split ? i : at + 1, bytes, isFloat, fraction);
             if (processed && channels == 1) l = r = 0.5f * (l + r);
+            float balL = 1, balR = 1;
+            if (balancing) {
+                balL = leftFrom + leftStep * (i + 1);
+                balR = rightFrom + rightStep * (i + 1);
+                l *= balL;
+                r *= balR;
+            }
             float gain = from == settings.gain ? from : from + step * (i + 1);
             float scale = neutral ? 1 : SGOutputFrameScale(&output->outputEnvelope, settings, gain, l, r);
             float sleep = sleepFrom + (sleepTo - sleepFrom) * (i + 1) / frames;
@@ -627,8 +657,11 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
                 if (channels > 1) writeSample(data->mBuffers[split ? 1 : 0].mData, split ? i : at + 1, r, bytes, isFloat, fraction);
                 loud = loud || l != 0 || r != 0;
             }
-            if (!silent) for (UInt32 c = processed ? 2 : 0; c < channels; ++c)
-                scaleSample(data->mBuffers[split ? c : 0].mData, split ? i : at + c, bytes, isFloat, (c < 2 ? scale : 1) * sleep);
+            if (!silent) for (UInt32 c = processed ? 2 : 0; c < channels; ++c) {
+                float channelScale = c < 2 ? scale : 1;
+                if (balancing && c < 2) channelScale *= c == 0 ? balL : balR;
+                scaleSample(data->mBuffers[split ? c : 0].mData, split ? i : at + c, bytes, isFloat, channelScale * sleep);
+            }
         }
         done += count;
     }
@@ -642,7 +675,10 @@ static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const 
                          UInt32 frames, AudioBufferList *data) {
     Output *output = refCon;
     if (bus != 0) return noErr;
-    if (*flags & kAudioUnitRenderAction_PreRender) output->musicBuffer = output == music();
+    if (*flags & kAudioUnitRenderAction_PreRender) {
+        output->bufferBalance = atomic_load_explicit(&sg_balanceTarget, memory_order_relaxed);
+        output->musicBuffer = output == music();
+    }
     if (!(*flags & kAudioUnitRenderAction_PostRender) || !data || !data->mNumberBuffers || !frames) return noErr;
     BOOL sourceMetered = atomic_load(&sg_sourceSelector) && atomic_load(&output->taken) && output == music();
     if (!sourceMetered && hasSound(&output->hardware, *flags, data)) atomic_store_explicit(&output->loudAt, mach_absolute_time(), memory_order_relaxed);
@@ -1550,6 +1586,9 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
 %ctor {
     storeFloat(&sg_speedBits, 1);
     storeFloat(&sg_sleepLevelBits, 1);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGOutputBalanceDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        atomic_store_explicit(&sg_balanceTarget, note.object ? [note.object floatValue] / 100 : NAN, memory_order_relaxed);
+    }];
     rebind();
     %init;
     SGRequireClasses(@[@"SPTPlayerState"]);

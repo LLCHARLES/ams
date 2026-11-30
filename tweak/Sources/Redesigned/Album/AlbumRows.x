@@ -287,6 +287,11 @@ BOOL SGRAlbumMotionRowsAllowed(UIView *page) {
     return state.album != nil && !state.headerOnly;
 }
 
+void SGRAlbumResetMotionEvidence(UIView *page) {
+    SGRAlbumMotionLifetime *state = objc_getAssociatedObject(page, &kMotionPageKey);
+    [state.pairs removeAllObjects];
+}
+
 void SGRAlbumWaitForMotionRow(UIView *page, BOOL evaluating, BOOL (^use)(NSString *, NSString *)) {
     if (!page) return;
     SGRAlbumMotionLifetime *state = objc_getAssociatedObject(page, &kMotionPageKey);

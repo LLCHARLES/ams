@@ -5,12 +5,15 @@
 #include <pthread.h>
 #include <unistd.h>
 #import "../reader-handoff.h"
+#import "Shared/AudioEffects/AudioEffects.h"
+#import "Shared/AudioEffects/SGDSPEngine.h"
 #define usleep HarnessWriterSleep
 #import "SpeedPitch.m"
 #undef usleep
 
 SPTPlayerState *SGPlayerState(void) { return nil; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+void SGSpeedPitchSongValuesChanged(NSString *control) {}
 
 static int testFailures;
 static void expect(BOOL ok, const char *name) {
@@ -161,6 +164,123 @@ static void *replaceUnit(void *context) {
     return NULL;
 }
 
+static SGDSPEngine *balanceEngine;
+
+static BOOL renderEngine(float *left, float *right, UInt32 frames, double rate) {
+    if (rate != SGDSPEngineSampleRate(balanceEngine)) return NO;
+    SGDSPEngineProcessEffects(balanceEngine, left, right, frames);
+    return YES;
+}
+
+static void selectBalance(NSNumber *percent) {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGOutputBalanceDidChange object:percent];
+}
+
+static BOOL stereoEquals(float *left, float *right, float l, float r) {
+    for (unsigned i = 0; i < 1024; ++i)
+        if (fabsf(left[i] - l) > 0.000001f || fabsf(right[i] - r) > 0.000001f) return NO;
+    return YES;
+}
+
+static void outputBalance(Output *output) {
+    float left[1024], right[1024];
+    SGPlayerSetOutputControl(YES, 0, 0, 60);
+    SGPlayerSetOutputProcessing(renderEngine, NULL);
+    balanceEngine = SGDSPEngineCreate(48000);
+    selectBalance(@100);
+    for (unsigned i = 0; i < 3; ++i) renderConstant(output, left, right, YES);
+    closeProcessing();
+    renderConstant(output, left, right, YES);
+    expect(stereoEquals(left, right, 0, 1), "refused music buffer retains hard right");
+    selectBalance(@99);
+    renderConstant(output, left, right, YES);
+    BOOL smooth = YES;
+    float last = 0;
+    for (unsigned i = 0; i < 1024; ++i) {
+        smooth &= left[i] >= last && left[i] - last < 0.0001f && right[i] == 1;
+        last = left[i];
+    }
+    expect(smooth && fabsf(last - 0.01f) < 0.000001f, "100 to 99 under refusal ramps left from zero to 0.01");
+    openProcessing();
+    SGDSPEngineSetSampleRate(balanceEngine, 44100);
+    selectBalance(@100);
+    renderConstant(output, left, right, YES);
+    renderConstant(output, left, right, YES);
+    expect(stereoEquals(left, right, 0, 1), "admitted callback with a mismatched rate retains hard right");
+
+    SGPlayerSetOutputControl(YES, 0, 20 * log10(0.5), 60);
+    for (unsigned i = 0; i < 1024; ++i) { left[i] = 1; right[i] = 0.25f; }
+    struct { AudioBufferList list; AudioBuffer second; } data =
+        {{2, {{1, sizeof left, left}}}, {1, sizeof right, right}};
+    renderData(output, 1024, &data.list);
+    expect(stereoEquals(left, right, 0, 0.25f), "a muted left peak never triggers the stereo-linked limiter");
+
+    SGPlayerSetOutputControl(YES, 0, 0, 60);
+    SGDSPEngineFree(balanceEngine);
+    balanceEngine = SGDSPEngineCreate(48000);
+    for (int restart = 0; restart < 2; restart++) {
+        if (restart) SGDSPEngineRestart(balanceEngine);
+        renderConstant(output, left, right, YES);
+        expect(stereoEquals(left, right, 0, 0), "recreated/restarted engine's priming stays silent");
+        renderConstant(output, left, right, YES);
+        expect(stereoEquals(left, right, 0, 1), "first nonzero engine output already has the route's balance");
+    }
+    SGPlayerSetOutputProcessing(NULL, NULL);
+    static const struct { int percent; float l, r; } positions[] = {
+        {50, 0.5f, 1}, {-100, 1, 0}, {-50, 1, 0.5f}, {0, 1, 1}, {100, 0, 1}
+    };
+    BOOL gains = YES, continuous = YES;
+    float lastL = 0, lastR = 1;
+    for (size_t j = 0; j < sizeof positions / sizeof *positions; j++) {
+        selectBalance(@(positions[j].percent));
+        renderConstant(output, left, right, YES);
+        for (unsigned i = 0; i < 1024; i++) {
+            continuous &= fabsf(left[i] - lastL) <= 0.002f && fabsf(right[i] - lastR) <= 0.002f;
+            lastL = left[i]; lastR = right[i];
+        }
+        renderConstant(output, left, right, YES);
+        gains &= stereoEquals(left, right, positions[j].l, positions[j].r);
+    }
+    expect(gains && continuous, "linear balance at 0, ±50, ±100 with continuous transitions");
+    selectBalance(@-100);
+    left[0] = right[0] = 1;
+    renderData(output, 1, &data.list);
+    expect(left[0] < 0.01f && right[0] > 0.99f, "a one-frame callback cannot turn a full pan into a step");
+    selectBalance(@100);
+    renderConstant(output, left, right, YES);
+
+    atomic_store(&output->hardware.bytes, 2);
+    atomic_store(&output->hardware.flags, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked);
+    int16_t pcm[] = {12345, -12345, -23456, 23456};
+    AudioBufferList integers = {1, {{2, sizeof pcm, pcm}}};
+    renderData(output, 2, &integers);
+    expect(!pcm[0] && pcm[1] == -12345 && !pcm[2] && pcm[3] == 23456, "dry interleaved s16 keeps only the right lane");
+    SGPlayerSetOutputProcessing(boost, NULL);
+    pcm[0] = pcm[1] = 12345;
+    renderData(output, 1, &integers);
+    expect(!pcm[0] && pcm[1] == 24690, "processed s16 applies balance to the effect's samples before quantization");
+    SGPlayerSetOutputProcessing(NULL, NULL);
+    formatAt(&output->hardware, 48000);
+
+    Output *next = outputFor((AudioUnit)(uintptr_t)2);
+    formatAt(&next->hardware, 48000);
+    AudioTimeStamp stamp = {0};
+    AudioUnitRenderActionFlags flags = kAudioUnitRenderAction_PreRender;
+    rendered(output, &flags, &stamp, 0, 1024, &data.list);
+    atomic_store(&sg_music, next);
+    selectBalance(@-100);
+    renderConstant(output, left, right, NO);
+    expect(stereoEquals(left, right, 0, 1), "in-flight old music buffer keeps the old balance");
+    renderConstant(output, left, right, YES);
+    expect(stereoEquals(left, right, 1, 1), "old unit's next nonmusic buffer is centered");
+    renderConstant(next, left, right, YES);
+    expect(stereoEquals(left, right, 1, 0), "first music buffer on the selected unit starts at its own target");
+    atomic_store(&sg_music, output);
+    atomic_store(&next->unit, NULL);
+    selectBalance(nil);
+    SGDSPEngineFree(balanceEngine);
+}
+
 static void runTests(void) {
     Output *output = outputFor((AudioUnit)(uintptr_t)1);
     formatAt(&output->hardware, 48000);
@@ -240,6 +360,7 @@ static void runTests(void) {
     atomic_store(&output->running, false);
 
     headroomAndBypass(output);
+    outputBalance(output);
 
     SGTimePitch *initial = unitForFormat();
     expect(initial != NULL, "initial pitch unit created");

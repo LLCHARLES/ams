@@ -12,6 +12,7 @@
 #import "AnimatedArtwork.h"
 #import "SGMotionClip.h"
 #import "SGMotionTicket.h"
+#import "SGAlbumCovers.h"
 
 static NSString *const kCanvas = @"canvas", *const kAppleMusic = @"applemusic";
 
@@ -192,6 +193,8 @@ SGMotionTicket *SGMotionRequestSongClip(NSString *uri, NSURL *canvas, NSString *
 
 SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, NSString *song,
                                            NSString *albumURI, CGFloat pixels, void (^done)(NSURL *file, NSString *source)) {
+    SGMotionTicket *chosen = SGAlbumCoverResolve(albumURI, pixels, ^(NSURL *file) { done(file, SGAlbumCoverSource); });
+    if (chosen) { chosen.selectedCover = YES; return chosen; }
     SGMotionTicket *ticket = [SGMotionTicket new];
     NSArray<NSString *> *order = SGMotionSourceOrder();
     // The walk holds itself until it ends, when it lets go.

@@ -2,7 +2,7 @@
 
 A functional spec for a clean-room implementation. It says what the code must do and what the
 services return, as observed on 2026-10-05. It says nothing about how any other implementation is
-structured. Implement it without reading spoti.pw's or Chroma's code from after commit `c790445`.
+structured. Implement it without reading upstream code from after commit `c790445`.
 
 ## Where it goes
 

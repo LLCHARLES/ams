@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGMotionTicket.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/LyricsSources/SGBoundedRequest.h"
 #import "Shared/AdBlock/Protobuf.h"
 #import "Settings/SGModPage.h"
@@ -18,6 +19,13 @@ void SGSpclientHeaders(void (^use)(NSDictionary *)) {
     else use(@{@"Authorization": @"fixture"});
 }
 static BOOL holdFile;
+static NSURL *chosen;
+SGMotionTicket *SGAlbumCoverResolve(NSString *uri, CGFloat pixels, void (^done)(NSURL *)) {
+    if (![uri isEqual:@"spotify:album:0000000000000000000001"]) return nil;
+    SGMotionTicket *ticket = [SGMotionTicket new];
+    dispatch_async(dispatch_get_main_queue(), ^{ if (!ticket.cancelled) done(chosen); });
+    return ticket;
+}
 static SGMotionTicket *fileTicket;
 static NSUInteger fileRequests;
 static BOOL allowAlbum;
@@ -232,6 +240,17 @@ int main(void) {
         [walk cancel];
         lookup(@"spotify:track:barrier");
         CHECK(fileRequests == before + 1);
+        for (NSArray *order in @[@[], @[@"canvas", @"applemusic"]]) {
+            [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources:order} forName:NSArgumentDomain];
+            chosen = order.count ? nil : [NSURL fileURLWithPath:@"/fixture.mp4"];
+            __block BOOL answered = NO;
+            SGMotionRequestAlbumSongClip(@"spotify:track:selection", [NSURL URLWithString:@"https://fixture.invalid/canvas.mp4"],
+                nil, nil, nil, @"spotify:album:0000000000000000000001", 720, ^(NSURL *file, NSString *source) {
+                    CHECK(chosen ? [file isEqual:chosen] : !file);
+                    answered = YES;
+                });
+            waitFor(^BOOL { return answered; });
+        }
         method_exchangeImplementations(shared, fixture);
         [fixtureSession invalidateAndCancel];
         [NSURLProtocol unregisterClass:CanvasProtocol.class];

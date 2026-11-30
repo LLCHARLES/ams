@@ -17,6 +17,7 @@
 #import <stdatomic.h>
 #import "../../harness-wait.h"
 #import "Shared/AudioEffects/AudioEffects.h"
+#import "Shared/AudioEffects/AudioEffectsPresets.h"
 
 // No songs are kept here: exercise the real audio chain without the per-song persistence owner.
 void SGSpeedPitchSongValuesChanged(NSString *control) {}
@@ -319,6 +320,26 @@ static void check(OSStatus status, const char *what) {
         @[@"master off, post gain -12 dB (bypassed)", ^{ SGDSPSetNumber(SGKeyDSPPostGain, -12); }, @(sine), @(nothing)],
         @[@"master on, post gain -12 dB", ^{ SGDSPSetSwitch(SGKeyDSP, YES); }, @(sine - 12), @(nothing)],
         @[@"post gain back to 0 dB, every effect off", ^{ SGDSPSetNumber(SGKeyDSPPostGain, 0); }, @(sine), @(nothing)],
+        @[@"output start discovers its stored balance without a route notification", ^{
+            check(AudioOutputUnitStop(self->_output), "stop before route discovery");
+            SGAutoEqOutputChanged(@"previous-route", @"Previous route");
+            NSString *uid = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject.UID;
+            HARNESS_CHECK(uid.length);
+            [NSUserDefaults.standardUserDefaults setObject:@{uid: @50} forKey:SGKeyAudioOutputBalance];
+            check(AudioOutputUnitStart(self->_output), "start with a new route");
+        }, @(sine - 20 * log10(2)), @(nothing)],
+        @[@"phone balance halfway right", ^{
+            SGDSPSetOutputBalance(SGAutoEqOutputUID(), 0);
+            SGAutoEqOutputChanged(@"balance-phone", @"Phone");
+            SGDSPSetOutputBalance(@"balance-phone", 50);
+        }, @(sine - 20 * log10(2)), @(nothing)],
+        @[@"car has no balance", ^{ SGAutoEqOutputChanged(@"balance-car", @"Car"); }, @(sine), @(nothing)],
+        @[@"phone restores its balance", ^{ SGAutoEqOutputChanged(@"balance-phone", @"Phone"); }, @(sine - 20 * log10(2)), @(nothing)],
+        @[@"master off bypasses phone balance", ^{ SGDSPSetSwitch(SGKeyDSP, NO); }, @(sine), @(nothing)],
+        @[@"phone centered and master back on", ^{
+            SGDSPSetOutputBalance(@"balance-phone", 0);
+            SGDSPSetSwitch(SGKeyDSP, YES);
+        }, @(sine), @(nothing)],
         @[@"Liveprog swapChannels.eel from the library", ^{
             SGDSPSetString(SGKeyDSPLiveprogFile, @"swapChannels.eel");
             SGDSPSetSwitch(SGKeyDSPLiveprog, YES);
@@ -388,6 +409,7 @@ static void check(OSStatus status, const char *what) {
 // Liveprog library, before anything reads them.
 __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:SGKeyAudioOutputBalance];
     for (NSString *key in defaults.dictionaryRepresentation.allKeys) {
         if ([key hasPrefix:@"spotifyglass.dsp"]) [defaults removeObjectForKey:key];
     }

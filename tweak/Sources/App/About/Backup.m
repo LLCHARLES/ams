@@ -4,6 +4,7 @@
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
 #import "Shared/AdBlock/AdBlock.h"
+#import "Shared/AudioEffects/AudioEffectsPresets.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Flags/Flags.h"
@@ -26,7 +27,7 @@ static BOOL isSetting(NSString *key) {
                               @"spotifyglass.redesign.navbar.stock", @"spotifyglass.automix.saved",
                               @"spotifyglass.lossless.savedQuality", @"spotifyglass.liveActivity.startedAt",
                               @"spotifyglass.font.file", @"spotifyglass.font.name", @"spotifyglass.localFiles.",
-                              @"spotifyglass.localfiles.imported", @"spotifyglass.audioPresets"]) {
+                              @"spotifyglass.localfiles.imported", SGKeyDSPUserPresets]) {
         if ([key hasPrefix:local]) return NO;
     }
     return YES;
@@ -53,7 +54,8 @@ static NSDictionary *exportSettings(NSDictionary *stored) {
     NSDictionary *registered = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSRegistrationDomain];
     NSMutableDictionary *settings = [NSMutableDictionary dictionary];
     [stored enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
-        if (importable(key, value, registered) && [NSJSONSerialization isValidJSONObject:@[value]]) settings[key] = value;
+        if ([key isEqual:SGKeyDSPUserPresets]) settings[key] = SGDSPBackupPresets(value, NO);
+        else if (importable(key, value, registered) && [NSJSONSerialization isValidJSONObject:@[value]]) settings[key] = value;
     }];
     return settings;
 }
@@ -362,6 +364,16 @@ static void importSettings(NSDictionary *settings, NSUserDefaults *store, NSDict
     NSUInteger skipped = 0;
     for (NSString *key in settings) {
         id value = settings[key];
+        if ([key isEqual:SGKeyDSPUserPresets]) {
+            NSDictionary *presets = SGDSPBackupPresets(value, YES);
+            if (presets.count) {
+                id existing = stored[key];
+                NSMutableDictionary *merged = [existing isKindOfClass:NSDictionary.class] ? [existing mutableCopy] : [NSMutableDictionary dictionary];
+                [merged addEntriesFromDictionary:presets];
+                [store setObject:merged forKey:key];
+            } else skipped++;
+            continue;
+        }
         BOOL fits = importable(key, value, registered);
         if (fits) [store setObject:value forKey:key];
         else skipped++;
@@ -422,7 +434,7 @@ static NSDictionary *readSettingsFile(NSURL *url) {
     if (file) {
         NSString *mod = [file[@"mod"] isKindOfClass:NSString.class] ? file[@"mod"] : @"unknown";
         title = SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import settings?");
-        message = [NSString stringWithFormat:SGL(@"settings.mod.backup.import_confirm.alert.message", @"Your settings are replaced by the file's, exported from version %@. Anything it does not have goes back to its default, and Spotify restarts."), mod];
+        message = [NSString stringWithFormat:SGL(@"settings.mod.backup.import_confirm.alert.message", @"Your settings are replaced by the file's, exported from version %@. Anything it does not have goes back to its default, except audio presets: the file's are added, replacing any of the same name, and yours stay. Spotify restarts."), mod];
         confirm = [UIAlertAction actionWithTitle:SGL(@"settings.mod.backup.action.import_and_restart", @"Import and restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
             [self finish];
             importSettings(file[@"settings"], NSUserDefaults.standardUserDefaults, storedDefaults());

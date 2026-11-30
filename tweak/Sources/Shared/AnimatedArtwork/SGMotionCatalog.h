@@ -1,5 +1,8 @@
 // Catalog metadata shares the motion client's token, requests and bounded caches.
 #import <UIKit/UIKit.h>
+@class SGMotionTicket;
+BOOL SGMotionValidEdition(id storefront, id identifier);
+SGMotionTicket *SGMotionExactEdition(NSString *storefront, NSString *identifier, CGFloat pixels, void (^done)(NSURL *));
 
 // Main queue. Only an unambiguous, exact artist AND edition match supplies notes.
 // The dictionary contains plain-text "short" and "standard", or is nil.

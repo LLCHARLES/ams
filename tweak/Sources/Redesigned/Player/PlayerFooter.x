@@ -495,10 +495,24 @@ void SGRPlayerLyricsChanged(void) {
     markActive(glyph, SGRPlayerFooterGlyph(glyph, kLyricsEncore), open, animated, NO);
 }
 
+@interface SGRLyricsFooterButton : SGRGlyphButton
+@end
+
+@implementation SGRLyricsFooterButton
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                         configurationForMenuAtLocation:(CGPoint)location {
+    UIMenu *menu = SGRPlayerLyricsHoldMenu(self);
+    if (!menu) return nil;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) { return menu; }];
+}
+@end
+
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
     SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kLyricsGlyphKey);
     if (!glyph) {
-        glyph = [SGRGlyphButton buttonWithSymbol:kLyricsSymbol pointSize:kLyricsGlyphSize title:SGL(@"settings.main.lyrics.title", @"Lyrics")];
+        glyph = [SGRLyricsFooterButton buttonWithSymbol:kLyricsSymbol pointSize:kLyricsGlyphSize title:SGL(@"settings.main.lyrics.title", @"Lyrics")];
+        glyph.contextMenuInteractionEnabled = YES;
         footerWeight(glyph);
         glyph.glyph.tintColor = footerRest(glyph);
         glyph.onTap = ^{ SGRPlayerToggleLyrics(); };

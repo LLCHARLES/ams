@@ -7,6 +7,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "../motion/automatic-covers.h"
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/AnimatedArtwork/SGMotionClip.h"
 #import "Shared/ListeningStats/ListeningStats.h"

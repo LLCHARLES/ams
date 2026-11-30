@@ -1,6 +1,17 @@
 #import "../shared/redesigned-page-stubs.m"
 
 #import "motion-player-double.h"
+#import "../motion/automatic-covers.h"
+#if __has_include("Shared/AnimatedArtwork/SGAlbumCovers.h")
+// The cover's menu (AlbumCoverMenu.m) is checked by harness/album-cover-menu/; nothing here edits a choice.
+@implementation SGAlbumCoverEdit
++ (instancetype)beginForAlbum:(NSString *)albumURI { return nil; }
+- (void)cancel {}
+- (void)importProvider:(NSItemProvider *)provider typeIdentifier:(NSString *)type done:(void (^)(NSError *))done {}
+- (void)selectEdition:(NSDictionary *)row done:(void (^)(NSError *))done {}
+@end
+BOOL SGAlbumCoverRemove(NSString *albumURI, NSError **error) { return NO; }
+#endif
 
 #import "../shared/no-music-spectrum.h"
 

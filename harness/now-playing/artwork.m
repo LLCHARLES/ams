@@ -6,6 +6,13 @@
 #import "Shared/Fonts/Fonts.h"
 #import "../sha256-fixture.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+static NSString *const unavailableAlbum = @"spotify:album:0000000000000000000099";
+NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
+    return [uri isEqual:unavailableAlbum] ? @{@"kind":@"edition", @"id":@"42", @"storefront":@"us"} : nil;
+}
+NSURL *SGAlbumCoverCropURL(NSURL *master, CGFloat ratio) { return nil; }
+void SGAlbumCoverMakeCrop(NSURL *master, NSURL *crop, CGFloat ratio, void (^done)(NSURL *)) { HARNESS_FAIL(@"unexpected custom cover crop"); }
 #import "Shared/AnimatedArtwork/SGFluidClip.h"
 #import "Shared/AnimatedArtwork/SGMotionClip.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
@@ -205,6 +212,7 @@ SGMotionTicket *SGMotionRequestSongClip(NSString *uri, NSURL *canvas, NSString *
 }
 SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, NSString *song,
                                            NSString *albumURI, CGFloat pixels, void (^done)(NSURL *, NSString *)) {
+    if ([albumURI isEqual:unavailableAlbum]) { done(nil, SGAlbumCoverSource); return [SGMotionTicket new]; }
     return SGMotionRequestSongClip(uri, canvas, artist, album, song, pixels, done);
 }
 // Shared/Player/PlayerState.x's first future track, other than the one playing.
@@ -1242,6 +1250,11 @@ void artworkChecks(void) {
     HARNESS_AWAIT(deliveries == 2);
     check(!expiredURLs && ![name(artwork()) isEqual:name(late)] && video(artwork()) != nil,
           @"overlapping encode and cache-hit requests both discard the expired motion URL");
+    harnessMetadata(@{@"album_uri":unavailableAlbum});
+    reportOnly();
+    HARNESS_AWAIT(artwork() && ![name(artwork()) containsString:file.lastPathComponent]);
+    check([[[NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyLastTrack] objectForKey:@"albumURI"] isEqual:unavailableAlbum],
+          @"album-only report persists the last track's album");
 
     NSArray *seekLines = @[lineOf(@"Held", 0, 900), lineOf(@"Passed", 1000, 1900),
         lineOf(@"Obsolete", 2000, 2900), lineOf(@"Demand", 3000, 3900), lineOf(@"Wanted", 4000, 4900)];

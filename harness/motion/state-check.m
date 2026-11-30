@@ -3,6 +3,10 @@
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/AnimatedArtwork/SGMotionTicket.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/AnimatedArtwork/SGCoverMedia.h"
+#import "Core/SGDataRoot.h"
+#import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "Shared/Haptics/Haptics.h"
 #import <objc/runtime.h>
@@ -36,6 +40,9 @@ static __weak id<SGPlayerStateObserver> observer;
 static NSURL *walkCanvas;
 static NSArray *walkEvidence;
 static NSURL *store;
+NSURL *SGDataRoot(NSSearchPathDirectory directory) { return store.URLByDeletingLastPathComponent; }
+static NSURL *editionAsset, *downloadedEdition;
+static NSString *editionRequest;
 static NSString *edition = @"first";
 static NSDictionary *editorialVideos;
 static NSArray *coverResults;
@@ -85,6 +92,7 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
 }
 static NSMutableArray *coverSearches;
 static NSUInteger masterHits, mediaHits;
+static NSArray *exactRecords;
 static NSUInteger sentinelReads;
 extern NSString *fixtureSimplifiedTitle(NSString *);
 NSString *SGLyricsSimplifiedTitle(NSString *title) {
@@ -98,6 +106,7 @@ static BOOL advanceAllowed = YES;
 BOOL SGOptionalWorkMayRun(BOOL expensive) { return advanceAllowed; }
 static NSMutableArray<NSString *> *requested;
 static NSMutableDictionary<NSString *, SGMotionTicket *> *tickets;
+static NSString *pendingChoiceTrack, *expiredMediaPath;
 NSArray *SGMotionSourceOrder(void) { return @[@"canvas", @"applemusic"]; }
 CGFloat SGMotionPixels(void) { return 720; }
 NSURL *SGMotionCanvasIn(NSDictionary *metadata) {
@@ -111,17 +120,30 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
     SGMotionTicket *ticket = [SGMotionTicket new];
     [requested addObject:uri];
     tickets[uri] = ticket;
+    if ([uri isEqual:pendingChoiceTrack]) { ticket.selectedCover = YES; return ticket; }
     done(canvas, canvas ? @"canvas" : nil);
     return ticket;
 }
 void SGMotionFile(NSURL *remote, void (^done)(NSURL *)) { done(remote); }
 SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *)) {
     SGMotionTicket *ticket = [SGMotionTicket new];
-    dispatch_async(dispatch_get_main_queue(), ^{ if (!ticket.cancelled) done(remote); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ticket.cancelled) return;
+        if (!editionAsset) { done(remote); return; }
+        editionRequest = remote.path;
+        if ([editionRequest isEqual:expiredMediaPath]) { done(nil); return; }
+        if (![NSFileManager.defaultManager fileExistsAtPath:downloadedEdition.path])
+            CHECK([NSFileManager.defaultManager copyItemAtURL:editionAsset toURL:downloadedEdition error:nil]);
+        done(downloadedEdition);
+    });
     return ticket;
 }
 void SGMotionStoreBytes(void (^done)(uint64_t bytes)) { done(0); }
-void SGMotionStoreClear(void (^done)(BOOL complete)) { done(YES); }
+void SGMotionStoreClear(void (^done)(BOOL complete)) {
+    if ([NSFileManager.defaultManager fileExistsAtPath:downloadedEdition.path])
+        CHECK([NSFileManager.defaultManager removeItemAtURL:downloadedEdition error:nil]);
+    done(YES);
+}
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 NSURL *SGMotionTestAlbumAnswersFile(void) { return store; }
 
@@ -145,7 +167,10 @@ static void waitFor(BOOL (^ready)(void)) {
             NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
             NSMutableDictionary *query = [NSMutableDictionary dictionary];
             for (NSURLQueryItem *item in parts.queryItems) query[item.name] = item.value;
-            if ([url.path isEqual:@"/v1/catalog/us/songs"]) {
+            if ([url.path isEqual:@"/v1/catalog/us/albums/456"]) {
+                CHECK([query[@"extend"] isEqual:@"editorialVideo"] && !self.request.allowsConstrainedNetworkAccess);
+                data = [NSJSONSerialization dataWithJSONObject:@{@"data":exactRecords} options:0 error:nil];
+            } else if ([url.path isEqual:@"/v1/catalog/us/songs"]) {
                 CHECK([query[@"filter[isrc]"] isEqual:@"GBN9Y2200015"] && [query[@"include"] isEqual:@"albums"] &&
                       [query[@"extend[albums]"] isEqual:@"editorialVideo"] && !self.request.allowsConstrainedNetworkAccess);
                 data = [NSJSONSerialization dataWithJSONObject:songsReply options:0 error:nil];
@@ -162,7 +187,11 @@ static void waitFor(BOOL (^ready)(void)) {
                 [coverSearches addObject:term];
                 if (![query[@"include[albums]"] isEqual:@"tracks"]) { // the normal search has no track relationship
                     NSMutableArray *bare = [NSMutableArray array];
-                    for (NSDictionary *record in records) [bare addObject:@{@"attributes": record[@"attributes"]}];
+                    for (NSDictionary *record in records) {
+                        NSMutableDictionary *metadata = record.mutableCopy;
+                        [metadata removeObjectForKey:@"relationships"];
+                        [bare addObject:metadata];
+                    }
                     records = bare;
                 }
             } else {
@@ -770,6 +799,18 @@ int main(int argc, char **argv) {
         visible = YES;
         [follower restart];
         CHECK(requested.count == beforeSuspending + 2);
+        b.metadata = @{@"album_uri":@"spotify:album:0000000000000000000002"};
+        current = tickets[a.URI]; ahead = tickets[b.URI];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:b.metadata[@"album_uri"]];
+        CHECK(!current.cancelled && ahead.cancelled && !tickets[b.URI].cancelled);
+        pendingChoiceTrack = a.URI;
+        [follower restart];
+        SGMotionTicket *pending = tickets[a.URI];
+        NSMutableDictionary *late = a.metadata.mutableCopy;
+        late[@"canvas.url"] = @"https://fixture.invalid/late-choice.mp4";
+        a.metadata = late;
+        publish(state);
+        CHECK(!pending.cancelled);
 
         NSURL *root = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
             URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
@@ -886,6 +927,35 @@ int main(int argc, char **argv) {
                 isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"];
         });
         checkIssue82(); // clears the catalog, so it follows every check of the stored answers
+        clearCatalog();
+        appleOn = NO;
+        NSDictionary *other = appleEdition(@"123", @"Choice", @"Artist", @10, @"first", nil);
+        NSDictionary *deluxe = appleEdition(@"456", @"Choice (Deluxe)", @"Artist", @12, @"selected", nil);
+        coverResults = @[other, deluxe, appleEdition(@"789", @"Choice", @"Other Artist", @9, @"namesake", nil),
+            appleEdition(@"101", @"Choice", @"Artist", @10, nil, nil), appleEdition(@"102", @"Different", @"Artist", @12, @"wrong", nil)];
+        __block NSArray *rows = nil;
+        SGAlbumCoverEditions(@"Artist", @"Choice", ^(NSArray *value) { rows = value; });
+        waitFor(^BOOL { return rows != nil; });
+        CHECK(([[rows valueForKey:@"id"] isEqual:@[@"123", @"456"]]));
+        NSString *chosenAlbum = @"spotify:album:0000000000000000000123";
+        NSURL *picture = [root URLByAppendingPathComponent:@"still.png"];
+        editionAsset = [root URLByAppendingPathComponent:@"fixture.mp4"];
+        downloadedEdition = [root URLByAppendingPathComponent:@"download.mp4"];
+        CHECK([makeLogo(YES) writeToURL:picture atomically:NO]);
+        CHECK(SGCoverEncode(picture, UTTypePNG, editionAsset, 64, [NSProgress progressWithTotalUnitCount:100], nil));
+        exactRecords = @[other, deluxe];
+        __block BOOL picked = NO;
+        [[SGAlbumCoverEdit beginForAlbum:chosenAlbum] selectEdition:rows[1] done:^(NSError *error) { CHECK(!error); picked = YES; }];
+        waitFor(^BOOL { return picked; });
+        CHECK([editionRequest isEqual:@"/selected/clip.mp4"]);
+        expiredMediaPath = @"/selected/clip.mp4";
+        SGMotionStoreClear(^(BOOL complete) { CHECK(complete); });
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:downloadedEdition.path]);
+        exactRecords = @[other, appleEdition(@"456", @"Choice (Deluxe)", @"Artist", @12, @"refetched", nil)];
+        __block NSURL *selected = nil;
+        CHECK(SGAlbumCoverResolve(chosenAlbum, 720, ^(NSURL *file) { selected = file; }));
+        waitFor(^BOOL { return selected != nil; });
+        CHECK([editionRequest isEqual:@"/refetched/clip.mp4"] && SGCoverPlayable(selected));
         [NSURLProtocol unregisterClass:CatalogProtocol.class];
         if (prior) [defaults setObject:prior forKey:tokenKey]; else [defaults removeObjectForKey:tokenKey];
         CHECK([NSFileManager.defaultManager removeItemAtURL:root error:nil]);

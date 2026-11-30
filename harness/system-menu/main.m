@@ -15,6 +15,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Headers/SPTPlayer.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "../harness-fail.h"
 #import "../background-work.h"
@@ -24,6 +25,7 @@
 void SGAlbumQueueInstall(UIViewController *menu) {}
 
 void SGRPlayerMenuWatch(UIView *button);
+UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph);
 void SGRPlayerMenuInTitleRow(UIView *title);
 // The Kit around PlayerMenu.m: the title's white, and Star add button (below) on for the `star` scenario alone.
 BOOL SGRStarAddOn(void);
@@ -102,10 +104,12 @@ BOOL SGPlayerMenuAnimatedArtwork(void) { return sg_animated; }
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) { sg_animated = on; NSLog(@"[harness] animated artwork %d", on); }
 static NSUInteger sg_marked;
 void SGPlayerMenuMarkPlayers(void) { sg_marked++; }
-// Lyrics Source (LyricsSources.m, LyricsPick.m): every source off, so the menu offers no Lyrics Source, and the
-// rest is never asked.
-NSString *SGKaraokePlayingTrack(void) { return @"harness"; }
-BOOL SGLyricsEnabled(void) { return NO; }
+static BOOL sg_lyricsEnabled;
+static NSString *sg_lyricsTrack = @"harness", *sg_synced;
+static __weak UIView *sg_sourceAnchor;
+NSString *SGKaraokePlayingTrack(void) { return sg_lyricsTrack; }
+BOOL SGLyricsEnabled(void) { return sg_lyricsEnabled; }
+void SGRShowLyricsSync(NSString *track) { sg_synced = track; }
 NSArray<NSString *> *SGLyricsOrder(void) { return @[]; }
 SGLyricsProvider *SGLyricsProviderFor(NSString *key) { return nil; }
 NSString *SGLyricsCreditFor(NSString *trackID) { return nil; }
@@ -116,14 +120,31 @@ void SGLyricsChooseAutomatic(NSString *trackID) {}
 void SGLyricsAskOffers(NSString *trackID) {}
 NSNotificationName const SGLyricsOffersDidChangeNotification = @"harness.offers";
 SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
-void SGPresentPopover(UIViewController *panel, UIView *from) { HARNESS_FAIL(@"Unexpected lyrics popover"); }
+void SGPresentPopover(UIViewController *panel, UIView *from) {
+    check(is(@"lyrics-hold") && [[panel valueForKey:@"track"] isEqual:@"harness"], @"source panel shows the held song");
+    sg_sourceAnchor = from;
+}
 // The player's background (Redesigned/Player/Player.h's SGRPlayerBackgroundKind): Fluid, so the menu offers
 // Animated and the Visualizer; Show Animated Artwork switches it on.
 NSInteger SGRPlayerBackground(void) { return sg_background; }
 void SGRPlayerMenuSetBackground(NSInteger kind) { sg_background = kind; SGPlayerMenuSetAnimatedArtwork(kind == 3); }
-@class SPTPlayerState;
-SPTPlayerState *SGPlayerState(void) { return nil; }
-NSString *SGURIString(id uri) { return nil; }
+@interface SPTPlayerTrack ()
+@property (nonatomic, readwrite) id URI;
+@end
+@implementation SPTPlayerTrack
+@end
+@interface SPTPlayerState ()
+@property (nonatomic, readwrite) SPTPlayerTrack *track;
+@end
+@implementation SPTPlayerState
+@end
+static SPTPlayerState *sg_state;
+SPTPlayerState *SGPlayerState(void) { return sg_state; }
+NSString *SGURIString(id uri) {
+    if ([uri isKindOfClass:NSString.class]) return uri;
+    if ([uri isKindOfClass:NSURL.class]) return ((NSURL *)uri).absoluteString;
+    return nil;
+}
 // Song blocking (ArtistBlock.m): with no track URI the menu never offers it here.
 BOOL SGSongBlocked(NSString *uri) { return NO; }
 void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blocked) {}
@@ -1444,6 +1465,35 @@ static NSArray<NSString *> *quickTitles(void) {
 
 @implementation SGHarnessApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    if (is(@"lyrics-hold")) {
+        UIControl *glyph = [UIControl new];
+        sg_state = [SPTPlayerState new];
+        sg_state.track = [SPTPlayerTrack new];
+        sg_state.track.URI = @"spotify:track:harness";
+        check(!SGRPlayerLyricsHoldMenu(glyph), @"lyrics off offers no menu");
+        sg_lyricsEnabled = YES;
+        UIMenu *menu = SGRPlayerLyricsHoldMenu(glyph);
+        check([[menu.children valueForKey:@"title"] isEqual:@[@"Lyrics Source", @"Sync"]], @"hold offers source and sync");
+        for (UIAction *action in menu.children) {
+            [glyph addAction:action forControlEvents:UIControlEventPrimaryActionTriggered];
+            [glyph sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+            [glyph removeAction:action forControlEvents:UIControlEventPrimaryActionTriggered];
+        }
+        check(sg_sourceAnchor == glyph && [sg_synced isEqual:@"harness"], @"source anchors to glyph and sync opens for song");
+        sg_state.track.URI = [NSURL URLWithString:@"spotify:episode:harness"];
+        check(!SGRPlayerLyricsHoldMenu(glyph), @"episode offers no menu");
+        sg_state.track.URI = @"spotify:track:harness";
+        __weak UIButton *released;
+        @autoreleasepool {
+            UIButton *button = [UIButton new];
+            released = button;
+            button.menu = SGRPlayerLyricsHoldMenu(button);
+        }
+        check(!released, @"the menu does not retain its presenting button");
+        sg_lyricsTrack = nil;
+        check(!SGRPlayerLyricsHoldMenu(glyph), @"missing song offers no menu");
+        exit(0);
+    }
     if (is(@"slowsheet")) {
         // Over ContextMenu.x's own hook (installed before launch): Spotify's sheet presented in the mod's window goes up at
         // once, attached and with its presenting controller, but its presentation's completion comes 3.5 s late, after

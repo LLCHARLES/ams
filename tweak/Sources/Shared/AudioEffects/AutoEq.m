@@ -11,6 +11,7 @@
 #import "Core/SGLog.h"
 #import "Core/SGDataRoot.h"
 #import "AudioEffects.h"
+#import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
 
 static NSString *const kResults = @"https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/";
@@ -310,6 +311,7 @@ void SGAutoEqOutputChanged(NSString *uid, NSString *name) {
     BOOL launch = !sg_outputUID;
     sg_outputUID = [uid copy];
     sg_outputName = name.length ? [name copy] : sg_outputUID;
+    SGDSPUseOutputBalance(sg_outputUID);
     arriveAtOutput(launch);
 }
 

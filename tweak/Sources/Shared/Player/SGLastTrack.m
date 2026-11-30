@@ -28,6 +28,7 @@ static NSDictionary<NSString *, NSString *> *describe(SPTPlayerTrack *track) {
     described[@"title"] = track.trackTitle.length ? track.trackTitle : nil;
     described[@"artist"] = [track.artistName isKindOfClass:NSString.class] ? track.artistName : nil;
     described[@"album"] = [metadata[@"album_title"] isKindOfClass:NSString.class] ? metadata[@"album_title"] : nil;
+    described[@"albumURI"] = SGTrackAlbumURI(track);
     described[@"artwork"] = artworkIn(metadata);
     described[@"canvas"] = SGMotionCanvasIn(metadata).absoluteString;
     return described;
@@ -41,6 +42,7 @@ static NSDictionary<NSString *, NSString *> *describe(SPTPlayerTrack *track) {
     _title = described[@"title"];
     _artist = described[@"artist"];
     _album = described[@"album"];
+    _albumURI = described[@"albumURI"];
     _artworkURL = described[@"artwork"] ? [NSURL URLWithString:described[@"artwork"]] : nil;
     _canvasURL = described[@"canvas"] ? [NSURL URLWithString:described[@"canvas"]] : nil;
     _current = current;
@@ -70,13 +72,19 @@ SGShownTrack *SGShownTrackNow(void) {
     NSDictionary *_last;
 }
 
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    NSString *album = SGTrackAlbumURI(state.track);
+    if (album && ![album isEqual:_last[@"albumURI"]]) [self playerStateDidChange:state];
+}
+
 // Written only when it changes: a new track, or its metadata filled in (a Canvas that came late). A track with no
 // title yet (still loading) is not kept.
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     NSDictionary *track = describe(state.track);
-    if (!track[@"title"] || [track isEqualToDictionary:_last ?: stored()]) return;
+    if (!track[@"title"] || [track isEqualToDictionary:_last]) return;
+    BOOL alreadyStored = !_last && [track isEqualToDictionary:stored()];
     _last = track;
-    [NSUserDefaults.standardUserDefaults setObject:track forKey:SGKeyLastTrack];
+    if (!alreadyStored) [NSUserDefaults.standardUserDefaults setObject:track forKey:SGKeyLastTrack];
 }
 
 @end

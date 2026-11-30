@@ -1085,7 +1085,6 @@ static NSString *scanKnownTitle(SPTPlayerState *state, NSString *line, NSString 
 static SPTPlayerState *sg_knownState;
 static NSMutableDictionary *sg_knownTitles;
 
-// With either title setting on, cache the track instead of just the split point's title.
 static BOOL sg_showTitles;
 static BOOL showTitlesEnabled(void) {
     return SGFlag(SGKeyLyricsSimplifyTitles, NO) || SGFlag(SGKeyLyricsTranslateTitles, NO);
@@ -1096,16 +1095,16 @@ static NSString *knownTitleOf(NSString *line, NSString *visibleArtist, SPTPlayer
         sg_knownTitles = [NSMutableDictionary dictionary];
         sg_knownState = state;
     }
-    id key = visibleArtist.length ? (id)@[line, visibleArtist] : line;
+    id key = match ? (id)@[line, visibleArtist ?: @""] : line;
     id known = sg_knownTitles[key];
     if (!known) {
         SPTPlayerTrack *track = nil;
         NSString *title = scanKnownTitle(state, line, visibleArtist, &track);
-        known = (sg_showTitles ? (id)track : title) ?: NSNull.null;
+        known = (match ? (id)track : title) ?: NSNull.null;
         sg_knownTitles[key] = known;
     }
     if (known == NSNull.null) return nil;
-    if (!sg_showTitles) return known;
+    if (!match) return known;
     *match = known;
     return (*match).trackTitle;
 }
@@ -1135,7 +1134,9 @@ static void placeText(UIView *page) {
     if (!line.length) return;
     NSString *title = line;
     SPTPlayerTrack *track = nil;
-    NSString *known = knownTitleOf(line, sg_showTitles ? shown : nil, &track);
+    SGRBarArtists mode = SGInt(SGRKeyBarArtists, SGRBarArtistsAll);
+    BOOL needsTrack = sg_showTitles || mode == SGRBarArtistsMain;
+    NSString *known = knownTitleOf(line, needsTrack ? shown : nil, needsTrack ? &track : NULL);
     if (known) {
         title = known;
         artists = line.length > known.length ? [line substringFromIndex:known.length + kBullet.length] : shown;
@@ -1145,8 +1146,11 @@ static void placeText(UIView *page) {
             NSString *trackID = [text hasPrefix:@"spotify:track:"] ? [text substringFromIndex:@"spotify:track:".length] : nil;
             if (trackID || [text hasPrefix:@"spotify:local:"]) {
                 NSString *artist = track.artistName, *translated = nil;
-                title = SGRShownTitle(trackID, known, artist, &translated);
-                if (translated.length && ![translated isEqualToString:artist] && [artists isEqualToString:artist])
+                if (sg_showTitles) title = SGRShownTitle(trackID, known, artist, &translated);
+                if (mode == SGRBarArtistsMain && track == sg_knownState.track && artist.length &&
+                    ([artists isEqualToString:artist] || [artists hasPrefix:[artist stringByAppendingString:@", "]]))
+                    artists = translated.length ? translated : artist;
+                else if (translated.length && ![translated isEqualToString:artist] && [artists isEqualToString:artist])
                     artists = translated;
             }
         }
@@ -1162,6 +1166,7 @@ static void placeText(UIView *page) {
         }
     }
 
+    if (mode == SGRBarArtistsNone) artists = nil;
     SGRBarText *text = objc_getAssociatedObject(page, &kTextKey);
     BOOL made = !text;
     if (made) {
@@ -1439,7 +1444,6 @@ static SGRBarOptionsWatcher *sg_optionsWatcher;
             dispatch_async(dispatch_get_main_queue(), ^{
                 BOOL enabled = showTitlesEnabled();
                 if (!enabled && !sg_showTitles) return;
-                if (sg_showTitles != enabled) [sg_knownTitles removeAllObjects];
                 sg_showTitles = enabled;
                 [sgr_nowPlayingRoot setNeedsLayout];
             });

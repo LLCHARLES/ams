@@ -22,6 +22,7 @@
 #import "SGLyricsClip.h"
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/NowPlayingExtras.h"
@@ -70,6 +71,7 @@ static void tickSoon(void) {
 }
 static NSString *sg_motionURI;   // the track the moving artwork is for, and its file (SGLyricsArtworkSetMotion)
 static NSURL *sg_motion;
+static NSString *sg_motionAlbum;
 // Paths of moving artwork that would not draw (turned, its frames another size than it states, cut short, or
 // gone from the store), so each line goes straight to the cover; a file handed over again is tried again. Read
 // on main and both queues, so only under its own lock.
@@ -496,6 +498,8 @@ void SGLyricsArtworkSetMotion(NSString *uri, NSURL *file) {
     }
     sg_motionURI = uri;
     sg_motion = file;
+    NSDictionary *metadata = SGPlayerState().track.metadata;
+    sg_motionAlbum = file && [metadata isKindOfClass:NSDictionary.class] ? metadata[@"album_uri"] : nil;
     tickSoon();
 }
 
@@ -782,6 +786,9 @@ static void startLyricsArtwork(BOOL replay) {
         sg_previews = [NSCache new];
         sg_failedMotion = [NSMutableOrderedSet orderedSet];
         sg_previews.countLimit = 4;
+        [NSNotificationCenter.defaultCenter addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if ([sg_motionAlbum isEqual:note.object]) SGLyricsArtworkSetMotion(nil, nil);
+        }];
         sg_previews.totalCostLimit = 16 * 1024 * 1024;
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {

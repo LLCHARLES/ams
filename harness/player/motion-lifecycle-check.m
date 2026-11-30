@@ -79,6 +79,8 @@ static SGRPlayerMotionView *sg_motion, *sg_coverClip;
 static NSString *sg_track, *sg_shown, *sg_stillOf;
 static NSURL *sg_motionFile;
 static UIImage *sg_motionPoster;
+static NSDictionary *sg_shownChoice;
+#define SGAlbumCoverChoice(uri, error) nil
 static NSUInteger sg_begun;
 static BOOL sg_inactive;
 static FollowerDouble *sg_follower;

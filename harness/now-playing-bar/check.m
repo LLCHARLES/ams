@@ -786,6 +786,31 @@ static void run(void) {
     checkShownTitle(^{ runSplits(); });
 }
 static void runSplits(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:SGRKeyBarArtists];
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"Duet", @"Lead");
+    sg_state.track.URI = @"spotify:track:duet";
+    UIView *duet = makePage(@"Duet", nil, NO, @"Lead, Guest");
+    expect(@"all artists by default", duet, @"Duet", @"Lead, Guest");
+    [defaults setInteger:SGRBarArtistsMain forKey:SGRKeyBarArtists];
+    expect(@"main artist", duet, @"Duet", @"Lead");
+    expect(@"main artist name is only a prefix", makePage(@"Duet", nil, NO, @"Leader, Guest"), @"Duet", @"Leader, Guest");
+    expect(@"main artist, unknown track", makePage(@"Unknown", nil, NO, @"Other, Guest"), @"Unknown", @"Other, Guest");
+    [defaults setInteger:SGRBarArtistsNone forKey:SGRKeyBarArtists];
+    expect(@"no artists", duet, @"Duet", @"");
+    expectTitleOnly(@"none centers full-bar title", placeAt(duet, 56, NO), 56);
+    SGSetEnabled(SGRKeyBarInlineArtist, YES);
+    expectTitleOnly(@"none beats minimized artist switch", placeAt(duet, 56, YES), 56);
+    SGSetEnabled(SGRKeyBarInlineArtist, NO);
+    sg_inline = nil;
+    sg_state = [SPTPlayerState new];
+    sg_state.track = makeTrack(@"Episode", @"Host");
+    sg_state.track.URI = @"spotify:episode:episode";
+    UIView *episode = makePage(@"Episode", nil, NO, @"Host and Guest");
+    [defaults setInteger:SGRBarArtistsMain forKey:SGRKeyBarArtists];
+    expect(@"main keeps episode line", episode, @"Episode", @"Host and Guest");
+    [defaults removeObjectForKey:SGRKeyBarArtists];
     SPTPlayerTrack *plain = makeTrack(@"Stay High", @"Juice WRLD"), *dotted = makeTrack(@"Rock • Roll", @"The Band");
     SPTPlayerTrack *shorter = makeTrack(@"Rock", @"Roll Crew");
     sg_state = [SPTPlayerState new];
@@ -837,6 +862,9 @@ static void runEnabled(UIView *page) {
     sg_state.track = makeTrack(@"Finale (Part 2)", @"Podcast");
     sg_state.track.URI = @"spotify:episode:finale";
     expect(@"episode keeps Spotify title", makePage(@"Finale (Part 2)", nil, NO, @"Podcast"), @"Finale (Part 2)", @"Podcast");
+    [NSUserDefaults.standardUserDefaults setInteger:SGRBarArtistsNone forKey:SGRKeyBarArtists];
+    expect(@"none hides matched episode line", makePage(@"Finale (Part 2)", nil, NO, @"Podcast"), @"Finale (Part 2)", @"");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarArtists];
     sg_state = [SPTPlayerState new];
     sg_state.track = makeTrack(@"Echo", @"유리");
     sg_state.track.URI = @"spotify:track:a";
@@ -844,6 +872,9 @@ static void runEnabled(UIView *page) {
     other.URI = @"spotify:track:b";
     sg_state.reverse = @[other];
     expect(@"same title, playing", makePage(@"Echo", nil, NO, @"유리"), @"Title a", @"Artist a");
+    [NSUserDefaults.standardUserDefaults setInteger:SGRBarArtistsMain forKey:SGRKeyBarArtists];
+    expect(@"translated main artist", makePage(@"Echo", nil, NO, @"유리, Guest"), @"Title a", @"Artist a");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyBarArtists];
     expect(@"same title, neighbour", makePage(@"Echo", nil, NO, @"유리상자"), @"Title b", @"Artist b");
     expect(@"same title, multiple artists", makePage(@"Echo", nil, NO, @"유리상자, Guest"), @"Title b", @"유리상자, Guest");
     expect(@"combined line, longest artist prefix", makePage(@"Echo • 유리상자, Guest", @"", YES, nil), @"Title b", @"유리상자, Guest");

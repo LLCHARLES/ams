@@ -53,7 +53,16 @@ UIViewController *SGRAlbumSettingsPage(void);
 // The album's artist as the header of the page `view` is on shows it, for the rows to compare theirs with. A
 // change lays the page's track rows out again; the same artist again is a no-op.
 void SGRAlbumSetArtist(UIView *view, NSString *artist);
+// AlbumHeader.x: capture this once at menu opening; nil means no choice menu.
+NSString *SGRAlbumCoverURI(UIView *hero);
+// AlbumCoverMenu.m. The menu a hold on the cover opens for the album `albumURI` (Automatic, Other editions…, Choose
+// from Photos…, and Remove my choice while there is one); nil when that is no album URI. Its items, and the sheet and
+// picker they open, keep the three values given. SGRAlbumCoverShowMenu shows it from `point` in `host`; NO when
+// there is none to show.
+UIMenu *SGRAlbumCoverMenu(NSString *albumURI, NSString *artist, NSString *album);
+BOOL SGRAlbumCoverShowMenu(UIView *host, CGPoint point, NSString *albumURI, NSString *artist, NSString *album);
 void SGRAlbumMotionHeader(UIView *page, UIView *hero, NSString *albumKey, NSString *releaseID);
+void SGRAlbumResetMotionEvidence(UIView *page);
 BOOL SGRAlbumMotionRowsAllowed(UIView *page);
 // The first row can wake a pending search; only evaluating its answer consumes evidence.
 void SGRAlbumWaitForMotionRow(UIView *page, BOOL evaluating, BOOL (^use)(NSString *artist, NSString *song));

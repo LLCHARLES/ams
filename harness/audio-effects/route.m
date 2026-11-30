@@ -437,6 +437,27 @@ int main(int argc, char **argv) {
         check([SGAutoEqRememberedOutputs().firstObject[@"name"] isEqualToString:@"Sony at work"], @"a renamed output is listed by its new name");
 
         checkPresetPerOutput();
+        __block NSNumber *appliedBalance;
+        id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGOutputBalanceDidChange object:nil queue:nil
+            usingBlock:^(NSNotification *note) { appliedBalance = note.object; }];
+        SGDSPSetSwitch(SGKeyDSP, YES);
+        SGAutoEqOutputChanged(@"balance-phone", @"Phone");
+        SGDSPSetOutputBalance(@"balance-phone", -50);
+        SGAutoEqOutputChanged(@"balance-car", @"Car");
+        check([appliedBalance isEqual:@0], @"an unset output applies center");
+        SGDSPSetOutputBalance(@"balance-car", 100);
+        SGAutoEqOutputChanged(@"balance-phone", @"Phone");
+        check([appliedBalance isEqual:@-50] && !SGAutoEqOutputRemembered(@"balance-phone"), @"the phone restores its left balance without remembering a correction");
+        SGDSPResetAll();
+        SGAutoEqOutputChanged(@"balance-car", @"Car");
+        check([appliedBalance isEqual:@100] && !SGAutoEqOutputRemembered(@"balance-car"), @"the car restores its right balance after reset all effects");
+        SGDSPSetSwitch(SGKeyDSP, NO);
+        SGAutoEqOutputChanged(@"balance-phone", @"Phone");
+        SGDSPSetOutputBalance(@"balance-phone", -75);
+        check(appliedBalance == nil, @"editing another route with master off leaves balance bypassed");
+        SGDSPSetSwitch(SGKeyDSP, YES);
+        check([appliedBalance isEqual:@-75], @"re-enabling uses the current output's edit from while off");
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
         clearDefaults();
         printf("%d failed\n", failures);
     }

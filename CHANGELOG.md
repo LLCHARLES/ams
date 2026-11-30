@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.0.1-beta.9](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.8...v1.0.1-beta.9) (2026-11-30)
+
+
+### Fixes
+
+* Nebula 비주얼라이저 강도 조절 추가 ([#88](https://github.com/oneulddu/Retrine/issues/88)) ([20e0d07](https://github.com/oneulddu/Retrine/commit/20e0d07e2db437e89d1c441f2eb5f9622cdf5c02))
+* 대기열 곡 이동 후 멈춤 진단 로그 추가 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([d2d447b](https://github.com/oneulddu/Retrine/commit/d2d447b4d9dcd3f25547a505867bec768c775528))
+* 대기열 손잡이를 당겨도 플레이어가 닫히지 않게 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([768fb7b](https://github.com/oneulddu/Retrine/commit/768fb7b0080cb24fbbb1bba3ca79342a420d84e0))
+* 리디자인 유해 콘텐츠 배지 스타일 선택 및 Live Activity E 배지 추가 ([#84](https://github.com/oneulddu/Retrine/issues/84)) ([113ca2e](https://github.com/oneulddu/Retrine/commit/113ca2e91175e2ab96bf81ae2ea5b43d9616b0d8))
+* 설정 개편 남은 정리와 WireGuard 설정 검색 추가 ([8c3fae1](https://github.com/oneulddu/Retrine/commit/8c3fae11b051d8e77307eb09f97b4bffc60cb0f6))
+* 앱 전환 뒤 모션 커버 유지와 오른쪽 블러 빈틈 수정 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([2078066](https://github.com/oneulddu/Retrine/commit/207806683be0f5fae2071569d6d6876b58d2e51f))
+* 음질 상세 팝오버가 유리 설정을 따르게 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([74d6a58](https://github.com/oneulddu/Retrine/commit/74d6a581a35177ff39e636564911bd47fc4c64ce))
+* 커버 따라가기가 셔플·반복·Connect·대기열 아이콘 색도 반영하게 수정 ([#85](https://github.com/oneulddu/Retrine/issues/85)) ([957ec24](https://github.com/oneulddu/Retrine/commit/957ec2465303020e36397cdcde4ab5d3ef49d729))
+* 플레이어 위로 밀어 올린 뒤 첫 탭이 먹히지 않던 문제 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([446121e](https://github.com/oneulddu/Retrine/commit/446121e5a638840a895148144a50acc1c495ef4f))
+* 한국어가 아닌 화면에서 영어 체인지로그 표시 ([4220569](https://github.com/oneulddu/Retrine/commit/422056955ab963d44afa1ef079a98cdf8b26430b))
+
+<!-- en -->
+**English**
+
+### Fixes
+
+* Intensity control for the Nebula visualizer ([#88](https://github.com/oneulddu/Retrine/issues/88)) ([20e0d07](https://github.com/oneulddu/Retrine/commit/20e0d07e2db437e89d1c441f2eb5f9622cdf5c02))
+* Diagnostic logging for the queue stalling after a song is moved ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([d2d447b](https://github.com/oneulddu/Retrine/commit/d2d447b4d9dcd3f25547a505867bec768c775528))
+* Dragging a queue handle no longer closes the player ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([768fb7b](https://github.com/oneulddu/Retrine/commit/768fb7b0080cb24fbbb1bba3ca79342a420d84e0))
+* A choice of explicit badge style in the redesign, and an E badge in the Live Activity ([#84](https://github.com/oneulddu/Retrine/issues/84)) ([113ca2e](https://github.com/oneulddu/Retrine/commit/113ca2e91175e2ab96bf81ae2ea5b43d9616b0d8))
+* The rest of the settings reorganization, and WireGuard settings in search ([8c3fae1](https://github.com/oneulddu/Retrine/commit/8c3fae11b051d8e77307eb09f97b4bffc60cb0f6))
+* The motion cover stays after switching apps, and the blur reaches the right edge ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([2078066](https://github.com/oneulddu/Retrine/commit/207806683be0f5fae2071569d6d6876b58d2e51f))
+* The audio quality popover follows the glass settings ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([74d6a58](https://github.com/oneulddu/Retrine/commit/74d6a581a35177ff39e636564911bd47fc4c64ce))
+* Follow the cover also colors the shuffle, repeat, Connect and queue icons ([#85](https://github.com/oneulddu/Retrine/issues/85)) ([957ec24](https://github.com/oneulddu/Retrine/commit/957ec2465303020e36397cdcde4ab5d3ef49d729))
+* The first tap works again after pushing the player up past the top ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([446121e](https://github.com/oneulddu/Retrine/commit/446121e5a638840a895148144a50acc1c495ef4f))
+* English release notes on screens in languages other than Korean ([4220569](https://github.com/oneulddu/Retrine/commit/422056955ab963d44afa1ef079a98cdf8b26430b))
+
 ## [1.0.1-beta.8](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.7...v1.0.1-beta.8) (2026-11-28)
 
 

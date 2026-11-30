@@ -219,17 +219,29 @@ static const CGFloat kSourcePanelWidth = 300, kSourcePanelMaxHeight = 440;
 }
 @end
 
-static UIAction *lyricsSourceItem(void) {
+static NSString *lyricsMenuTrack(void) {
     NSString *track = SGKaraokePlayingTrack();
     if (!SGLyricsEnabled() || !track.length || [sheetKind() isEqualToString:@"episode"]) return nil;
+    return track;
+}
+
+static UIAction *lyricsSourceItem(NSString *track, __weak UIView *anchor) {
     UIAction *open = [UIAction actionWithTitle:SGL(@"settings.lyricssources.pick.menu", @"Lyrics Source") image:symbol(@"quote.bubble") identifier:nil handler:^(UIAction *action) {
         SGRLyricsSourcePanel *panel = [SGRLyricsSourcePanel new];
         panel.track = track;
         panel.preferredContentSize = CGSizeMake(kSourcePanelWidth, 200);
-        SGPresentPopover(panel, sg_moreButton);
+        SGPresentPopover(panel, anchor);
     }];
     open.subtitle = SGLyricsCreditFor(track);
     return open;
+}
+
+UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) {
+    NSString *track = lyricsMenuTrack();
+    if (!track) return nil;
+    UIAction *sync = [UIAction actionWithTitle:SGL(@"settings.lyricstools.menu.sync", @"Sync") image:symbol(@"timer") identifier:nil
+                                       handler:^(UIAction *action) { SGRShowLyricsSync(track); }];
+    return [UIMenu menuWithChildren:@[lyricsSourceItem(track, glyph), sync]];
 }
 
 static NSArray<UIMenuElement *> *playerItems(void) {
@@ -274,8 +286,8 @@ static NSArray<UIMenuElement *> *playerItems(void) {
                                                handler:^(UIAction *action) { SGRPlayerMenuSetBackground(kind); }]];
         }
     }
-    UIAction *lyrics = lyricsSourceItem();
-    if (lyrics) [items addObject:lyrics];
+    NSString *lyricsTrack = lyricsMenuTrack();
+    if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, sg_moreButton)];
     return items;
 }
 

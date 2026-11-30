@@ -4,6 +4,7 @@
 #import "App/Onboarding/Onboarding.h"
 #import "App/Pages.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/Flags/Flags.h"
@@ -98,6 +99,34 @@ static void showStorageAction(SGModPage *page, NSString *title) {
 }
 
 static UIViewController *storagePage(void) {
+    NSString *title = SGL(@"settings.mod.storage.covers", @"Custom album covers");
+    __block NSString *size;
+    __block NSUInteger measurement = 0;
+    void (^measure)(void) = ^{
+        size = SGL(@"settings.artwork_clear.calculating", @"Calculating…");
+        NSUInteger generation = ++measurement;
+        SGAlbumCoverUsage(^(NSUInteger count, uint64_t bytes, NSError *error) {
+            if (generation != measurement) return;
+            size = error.localizedDescription ?: [NSString stringWithFormat:SGL(@"settings.mod.storage.covers.usage", @"Albums: %lu · %@"), (unsigned long)count,
+                [NSByteCountFormatter stringFromByteCount:bytes countStyle:NSByteCountFormatterCountStyleFile]];
+        });
+    };
+    SGModRow *covers = SGStatActionRow(title, nil, ^NSString *{
+        if (!size) measure();
+        return size;
+    }, ^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+            message:SGL(@"settings.mod.storage.covers.confirm", @"Remove every album cover choice, including selected editions? Albums will use automatic artwork again.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.storage.covers.remove", @"Remove all") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            NSError *error;
+            if (!SGAlbumCoverRemoveAll(&error)) SGPresentInformation(SGTopController(), title, error.localizedDescription);
+            measure();
+        }]];
+        SGPresentDark(alert);
+        [SGTopController() presentViewController:alert animated:YES completion:nil];
+    });
     SGModRow *cacheLimit = SGSwitchRow(SGL(@"settings.mod.storage.limit", @"Show cache size limit"), SGRestartNote, SGKeyShowCacheLimit);
     SGModRow *storage = SGActionRow(SGL(@"settings.mod.storage.open", @"Open Spotify storage settings"), nil, ^{
         SGOpenSpotifyURI([NSURL URLWithString:@"spotify:config:storage"]);
@@ -113,7 +142,7 @@ static UIViewController *storagePage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.storage.title", @"Storage") intro:nil sections:@[
         SGNotedSection(@"Spotify", @[cacheLimit, storage],
             SGL(@"settings.mod.storage.footer", @"Spotify trims its cache to the size you choose and keeps your downloads. With a small cache, Pixie may need to download a streamed track before exporting it.")),
-        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), lyrics,
+        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), covers, lyrics,
             SGSavedTranslationsRow(), SGSearchIdentified(history, @"action.stats.history")]),
     ] footer:nil];
 }

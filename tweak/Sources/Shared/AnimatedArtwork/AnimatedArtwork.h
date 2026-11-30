@@ -121,6 +121,8 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
 // one overtook. The next track's clip follows queue changes independently of the current walk. Main queue.
 @class SPTPlayerState;
 @interface SGMotionFollower : NSObject
+// Valid inside found, including when the selected cover supplied no file.
+@property (nonatomic, readonly) BOOL foundChosenCover;
 - (instancetype)initWithBegin:(BOOL (^)(NSString *uri, SPTPlayerState *state))begin
                         found:(void (^)(NSString *uri, NSURL *file))found;
 // The track is walked again from the player's last state: a setting it depends on changed.

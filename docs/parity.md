@@ -340,18 +340,18 @@ today's look until it is changed.
 | Weekly and monthly recaps | Not taken: upstream's paid tier |
 | Animated cover geometry, edition-safe animated covers, header creator fades, profile avatar, DJ visualization, AutoMix changes | Not taken: the behavior could not be read completely enough to specify |
 
-### Chroma 1.1.0-beta.2 (clean-room behavior)
+### Upstream 1.1.0-beta.2 (described by behavior)
 
 | Item | Where Retrine stands |
 |---|---|
-| AI-content badges | Labs: AI badges and dependent Likely AI badges force only Spotify's specified classification flags; both default off, unlike Chroma, leaving Spotify's values alone until enabled. |
+| AI-content badges | Labs: AI badges and dependent Likely AI badges force only Spotify's specified classification flags; both default off, unlike upstream, leaving Spotify's values alone until enabled. |
 | Karaoke first placement | Newly measured layouts compute the current sung/active state before placement; demo/plain lyrics and invalid positions are excluded, with no new timer. |
-| Hide playlist recommendations | Redesign → Playlists → Recommended songs; off by default (Chroma: on), applies when the playlist reopens. |
+| Hide playlist recommendations | Redesign → Playlists → Recommended songs; off by default (upstream: on), applies when the playlist reopens. |
 | Playlist header details | Redesigned → Playlists: creator and length, creator picture, and description; all shown unless switched off. |
-| Hide the scrolled page title | Redesign → Appearance → Page title when scrolled; shown by default (Chroma hides it), live. |
+| Hide the scrolled page title | Redesign → Appearance → Page title when scrolled; shown by default (upstream hides it), live. |
 | Inline Up Next, Track Info, page snapshots, search-ahead warming, cover-look backgrounds, stand-in mask reveal | Not taken: the behavior could not be read completely enough to specify, or it adds unannounced Spotify traffic |
 
-### Chroma 1.1.0-beta.3 (clean-room behavior)
+### Upstream 1.1.0-beta.3 (described by behavior)
 
 | Item | Where Retrine stands |
 |---|---|
@@ -359,6 +359,19 @@ today's look until it is changed.
 | iPad: lyrics or queue beside the artwork, mini-player capsule controls, side-by-side album and playlist headers | Already in Retrine (see the iPad entries in docs/tweaks.md) |
 | Spotify 9.1.98 | Not taken: only the target version changed in what could be read; supporting it needs Retrine's own Spotify inspection and regression runs on every supported build |
 | Nine more interface languages, artwork-origin page transitions, reset to defaults, Live Activity countdown wording | Not taken: coverage, timings or resulting state could not be read; Retrine's reset stays stock-off and its countdown already shows |
+
+### Upstream 1.1.0-beta.4 to 1.2.0-beta.3 (described by behavior)
+
+| Item | Where Retrine stands |
+|---|---|
+| Left and right balance per output | Done (Shared/Player/SpeedPitch.x applyOutputControl, Shared/AudioEffects): a Balance slider on Audio effects for the playing output, stored per output UID in `spotifyglass.audioOutputBalance`, outside presets, Reset all effects and the remembered corrections; applied once at the output stage before the linked limiter, ramped, through refused and rate-mismatched blocks; heard while Audio effects is on; harness/audio-effects/ `output`, `regression`, `route` |
+| Backups keep downloaded audio presets | Done (App/About/Backup.m, AudioEffectsPresets.m): exported filtered as shared preset files are; importing merges by name and never removes presets the file lacks; names of at most 1,024 UTF-8 bytes, at most 1,024 presets per import; harness/backup/ |
+| Hold the lyrics button for the lyrics source and timing | Done (Redesigned/Player/PlayerFooter.x, PlayerMenu.m): Lyrics Source and Sync, the existing panel and sheet; harness/system-menu/ `lyrics-hold` |
+| Mini player names the main artist, every artist or none | Done (Redesigned/NowPlayingBar): Player › Mini player › Artists, All by default; Main only when the bar's line is the playing song's; harness/now-playing-bar/ |
+| Tab bar staying full size, hold an artist's Play to shuffle, recaps, listening charts, lyrics import, Liquid Glass options, iPad layouts, page zoom, artist logos, track numbers | Already in Retrine |
+| Hold an album's cover to choose its moving cover | Done (Shared/AnimatedArtwork/SGAlbumCovers.m, SGCoverMedia.m, Redesigned/Album/AlbumCoverMenu.m): Automatic, another Apple Music edition (exact ID, refetched when evicted, never a fallback when unavailable) or a picture or clip from Photos (muted, upright SDR H.264, first 30 s), on the album page, the player, the lock screen and the Player preview; an atomic manifest in Application Support/Retrine/Covers, outside backups and the download cache; Mod › Storage removes all; harness/album-covers/, harness/album-cover-menu/. Lists (Home, Library, Search) keep Spotify's still covers |
+| Custom covers in lists, custom logos, animated covers everywhere, With CD covers, unreleased-album pages, one player sheet for background and shader, logo editor, playing bars in lists, tab bar arranged tab by tab | Not built yet: larger features, considered next |
+| Sharing covers, logos and clips, upstream hub, weekly and monthly recaps, stem mixer, shader favourites and pinning, Spotify 9.1.98 | Not taken: upstream servers or paid tier, a new separation model, no shader system of Retrine's, or a version Retrine has passed |
 
 ### Upstream Plus features, Retrine's own versions (described by behavior)
 

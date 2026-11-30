@@ -432,6 +432,9 @@ static void checkMotionRow(void) {
     [cell layoutIfNeeded];
     HARNESS_CHECK(([rowRequests isEqual:@[@[@"Don Toliver, Doja Cat", f1, @"Lose My Mind (feat. Doja Cat)"]]]));
     rowResult(file);
+    __attribute__((objc_precise_lifetime)) UIViewController *lateOwner = [UIViewController new];
+    lateOwner.view = p.page;
+    lateOwner.restorationIdentifier = fixtureURI;
     [p.hero playMotionForArtist:f1 album:f1]; [cell layoutSubviews];
     HARNESS_CHECK([[p.hero valueForKeyPath:@"clip.file"] isEqual:file] && rowRequests.count == 1);
     // A separate page whose list (including its one and only cell) settled before the header.

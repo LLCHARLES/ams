@@ -128,6 +128,8 @@ static void readOutput(AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBu
 
 #pragma mark - Spotify's audio thread
 
+static void applyStartedOutput(void);
+
 // The format the notify's buffers are in, which is the RemoteIO unit's output side (element 0, output scope):
 // the hardware's, not the one Spotify hands the unit (the input scope). In the simulator a 44.1 kHz client
 // comes out at 48 kHz, and a 16-bit interleaved one as float, a buffer per channel (harness/audio-effects/sim).
@@ -162,7 +164,7 @@ static BOOL readFormat(AudioUnit unit) {
     atomic_store(&sg_outputState, SGOutputPCM);
     // The engine is made, or follows a new rate, when the switch is on.
     dispatch_async(dispatch_get_main_queue(), ^{
-        SGDSPApply(SGKeyDSP);
+        applyStartedOutput();
     });
     return YES;
 }
@@ -555,4 +557,9 @@ static void followRoute(void) {
         return;
     }
     SGLog(@"dsp: listening for Spotify's output unit (%@)", SGDSPSwitch(SGKeyDSP) ? @"on" : @"off");
+}
+
+static void applyStartedOutput(void) {
+    followRoute();
+    SGDSPApply(SGKeyDSP);
 }

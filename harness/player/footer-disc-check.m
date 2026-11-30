@@ -49,7 +49,8 @@ BOOL SGRPlayerLyricsAvailable(void) { return YES; }
 BOOL SGRPlayerLyricsOpen(void) { return sg_lyricsOpen; }
 BOOL SGRPlayerIsTransitioning(void) { return YES; }
 BOOL SGRPlayerQueueShown(void) { return NO; }
-void SGRPlayerToggleLyrics(void) {}
+void SGRPlayerToggleLyrics(void) { sg_lyricsOpen = !sg_lyricsOpen; }
+UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) { return [UIMenu menuWithChildren:@[]]; }
 void SGRPlayerWatchLook(UIView *host) {}
 // The row's other parts, which only the footer unit's layout pass (not run here) reaches.
 #ifndef SGR_PLAYER_ACCENT_CHECK
@@ -376,6 +377,12 @@ static void runChecks(UIWindow *window) {
     [root addSubview:host];
 
     SGRGlyphButton *lyrics = SGRPlayerLyricsGlyphIn(host);
+    HARNESS_CHECK(lyrics.contextMenuInteraction != nil);
+    HARNESS_CHECK([lyrics contextMenuInteraction:lyrics.contextMenuInteraction configurationForMenuAtLocation:CGPointZero] != nil);
+    [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(sg_lyricsOpen);
+    [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!sg_lyricsOpen);
     lyrics.bounds = CGRectMake(0, 0, 44, 44);
     lyrics.center = CGPointMake(100, 50);
     [root layoutIfNeeded];

@@ -33,6 +33,10 @@ BOOL SGRBarAddHidden(void);
 // The artists on a second line under the title in that row, off unless set, and only when both lines fit the
 // bar's height (NowPlayingBar.x SGRBarText). A change lays the bar out again at once.
 #define SGRKeyBarInlineArtist @"spotifyglass.redesign.inlinePlayer.artist"
+typedef NS_ENUM(NSInteger, SGRBarArtists) {
+    SGRBarArtistsAll, SGRBarArtistsMain, SGRBarArtistsNone,
+};
+#define SGRKeyBarArtists @"spotifyglass.redesign.nowPlayingBar.artists"
 // A Next button after play on the full card, as the Music app's mini player has, on until switched off
 // (NowPlayingBar.x SGRBarNextButton). The minimized row keeps play alone. A change lays the bar out again at once.
 #define SGRKeyBarNextButton @"spotifyglass.redesign.nowPlayingBar.nextButton"

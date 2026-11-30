@@ -36,6 +36,66 @@ static NSString *longDate(NSString *published) {    // 18 September 2026
     return dateInWords(published, @"d MMMM yyyy");
 }
 
+#pragma mark - the app source
+
+// The source the delivery keeps current, by its unversioned raw address so it always reads the newest.
+static NSString *const kAppSourceURL = @"https://gist.githubusercontent.com/oneulddu/ba49f9ee3fd9e041051636d8bbc52736/raw/app-repo.json";
+
+static NSString *sourceQueryLink(NSString *scheme) {
+    NSURLComponents *link = [NSURLComponents new];
+    link.scheme = scheme;
+    link.host = @"source";
+    link.queryItems = @[[NSURLQueryItem queryItemWithName:@"url" value:kAppSourceURL]];
+    return link.string;
+}
+
+static void copySource(void) {
+    UIPasteboard.generalPasteboard.string = kAppSourceURL;
+}
+
+// An app that is not installed leaves the link unopened: the address goes to the pasteboard instead.
+static void openSourceIn(NSString *app, NSString *link) {
+    NSURL *url = [NSURL URLWithString:link];
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
+        if (opened) return;
+        copySource();
+        UIViewController *top = SGTopController();
+        if (!top) return;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.update.app_source.not_opened.alert.title", @"Address copied")
+            message:[NSString stringWithFormat:SGL(@"settings.mod.update.app_source.not_opened.alert.message", @"%@ did not open. Add the copied address as a source in the app you sign with."), app]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
+        SGPresentDark(alert);
+        [top presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+static void showAppSource(void) {
+    UIViewController *top = SGTopController();
+    if (!top) return;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:SGL(@"settings.mod.update.app_source.title", @"Add the app source")
+        message:SGL(@"settings.mod.update.app_source.sheet.message", @"New builds then show up as updates in the app you sign with.")
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSArray<NSString *> *> *apps = @[
+        @[@"SideStore", sourceQueryLink(@"sidestore")],
+        @[@"AltStore", sourceQueryLink(@"altstore")],
+        // RyukSign is a Feather fork that kept its scheme, so this one link opens either.
+        @[@"Feather · RyukSign", [@"feather://source/" stringByAppendingString:kAppSourceURL]],
+    ];
+    for (NSArray<NSString *> *app in apps) {
+        [sheet addAction:[UIAlertAction actionWithTitle:app[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            openSourceIn(app[0], app[1]);
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.update.app_source.copy", @"Copy the address") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        copySource();
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = top.view;
+    SGPresentDark(sheet);
+    [top presentViewController:sheet animated:YES completion:nil];
+}
+
 #pragma mark - the page
 
 @interface SGUpdatePageController : SGPage <SGSettingsSearchPages>
@@ -88,7 +148,7 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
             SG_VERSION, when];
 }
 
-// The three rows at the top, then a section per release and heading: "0.19.0 · Features".
+// The rows at the top, then a section per release and heading: "0.19.0 · Features".
 - (NSArray<SGModSection *> *)build {
     NSMutableArray<SGModSection *> *groups = [NSMutableArray array];
     SGModRow *check = [SGModRow new];
@@ -99,11 +159,14 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
     NSMutableArray<SGModRow *> *top = [NSMutableArray arrayWithObject:check];
     SGUpdateRelease *newest = SGUpdateNewestRelease();
     if (SGUpdateVersion() && newest.url.length)
-        [top addObject:SGWithSymbol(SGLinkRow([SGL(@"settings.mod.update.get_version.title_prefix", @"Get ") stringByAppendingString:newest.version],
-                                              newest.prerelease ? SGL(@"settings.mod.update.beta.subtitle", @"A beta, on GitHub with its .deb") : SGL(@"settings.mod.update.release.subtitle", @"The release on GitHub, where its .deb is"),
-                                              newest.url), @"arrow.down.circle")];
+        [top addObject:SGWithSymbol(SGLinkRow([SGL(@"settings.mod.update.get_version.title_prefix", @"Release notes for ") stringByAppendingString:newest.version],
+                                              newest.prerelease ? SGL(@"settings.mod.update.beta.subtitle", @"A beta, on GitHub") : SGL(@"settings.mod.update.release.subtitle", @"On GitHub"),
+                                              newest.url), @"doc.text")];
     if (SGRepoURL) [top addObject:SGWithSymbol(SGLinkRow(SGL(@"settings.mod.update.all_releases.title", @"All releases"), SGL(@"settings.mod.update.all_releases.subtitle", @"Every version, this one and the ones before it"),
                                                          [SGRepoURL stringByAppendingString:@"/releases"]), @"clock.arrow.circlepath")];
+    [top addObject:SGWithSymbol(SGActionRow(SGL(@"settings.mod.update.app_source.title", @"Add the app source"),
+                                            SGL(@"settings.mod.update.app_source.subtitle", @"Updates in SideStore, AltStore, Feather or RyukSign"),
+                                            ^{ showAppSource(); }), @"plus.app")];
     [groups addObject:SGSection(nil, top)];
 
     [groups addObject:SGSection(nil, self.sg_searchPageRows)];

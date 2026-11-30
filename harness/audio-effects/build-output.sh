@@ -2,6 +2,9 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC="$HERE/../../tweak/Sources"
+FX="$SRC/Shared/AudioEffects"
+VENDOR="$HERE/../../vendor/audio"
+make -s -C "$VENDOR" PLATFORM=sim -j8
 OUT=${OUT:-"$HERE/build/output"}
 APP="$OUT/OutputHarness.app"
 mkdir -p "$OUT/gen" "$APP"
@@ -10,6 +13,9 @@ SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -O1 -g \
     -isysroot "$SDK" -I"$SRC" -I"$SRC/Shared/Player" -I"$OUT/gen" -Wno-deprecated-declarations \
     "$HERE/output.m" "$HERE/../scene.m" "$SRC/Shared/Player/SGTimePitch.m" \
+    -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/wdl/eel2" \
+    "$FX/SGDSPEngine.m" "$FX/SGDSPFilters.m" "$FX/SGDSPConvolver.m" "$FX/SGDSPTone.m" "$FX/SGDSPDynamics.m" \
+    "$FX/SGDSPCrossfeed.m" "$FX/SGDSPReverb.m" "$FX/SGDSPLiveprog.m" "$VENDOR/build/sim-$(uname -m)/libsgaudio.a" -framework Accelerate \
     "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" \
     -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore \
     -o "$APP/OutputHarness"

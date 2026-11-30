@@ -35,6 +35,10 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *inlineArtist = SGOptionRow(SGL(@"settings.nowplayingbar.inline_artist.title", @"Artist under the title when minimized"), SGL(@"settings.nowplayingbar.inline_artist.subtitle", @"A second line on the bar between the tabs, when it fits"), SGRKeyBarInlineArtist);
     inlineArtist.waitsOn = SGRKeyNavbarMinimize;
     inlineArtist.changed = ^(BOOL on) { SGRNowPlayingBarFollowTabBar(); };
+    SGModRow *artists = SGChoiceRow(SGL(@"settings.nowplayingbar.artists.title", @"Artists"), nil, SGRKeyBarArtists,
+        @[SGL(@"settings.nowplayingbar.artists.all", @"All"), SGL(@"settings.nowplayingbar.artists.main", @"Main artist"),
+          SGL(@"settings.nowplayingbar.artists.none", @"None")], SGRBarArtistsAll);
+    artists.chosen = ^(NSInteger index) { SGRNowPlayingBarFollowTabBar(); };
     SGModRow *next = SGSwitchRow(SGL(@"settings.nowplayingbar.next_button.title", @"Next button"), SGL(@"settings.nowplayingbar.next_button.subtitle", @"After play on the full mini player"), SGRKeyBarNextButton);
     next.changed = ^(BOOL on) { SGRNowPlayingBarFollowTabBar(); };
     SGModRow *shape = SGChoiceRow(SGL(@"settings.nowplayingbar.artwork_shape.title", @"Artwork shape"), nil, SGRKeyBarArtworkShape,
@@ -54,6 +58,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         minimize,
         inlineConnect,
         inlineArtist,
+        artists,
         next,
         shape,
         device, like,

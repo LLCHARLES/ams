@@ -168,6 +168,7 @@ void SGDSPDeleteUserPreset(NSString *name) {
 #pragma mark - preset files
 
 enum { kPresetSwitch, kPresetNumber, kPresetString };
+enum { kBackupPresetImportCountLimit = 1024, kBackupPresetNameLimitBytes = 1024 };
 
 // The keys and types this build can exchange, without the master switch.
 static NSDictionary<NSString *, NSNumber *> *presetTypes(void) {
@@ -229,6 +230,19 @@ static NSDictionary<NSString *, id> *presetFileValues(NSDictionary *values, BOOL
         }
     }
     return [kept copy];
+}
+
+NSDictionary<NSString *, NSDictionary *> *SGDSPBackupPresets(id presets, BOOL importing) {
+    if (![presets isKindOfClass:NSDictionary.class] || (importing && [presets count] > kBackupPresetImportCountLimit)) return @{};
+    NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+    for (NSString *name in presets) {
+        if (![name isKindOfClass:NSString.class] || ![presets[name] isKindOfClass:NSDictionary.class]) continue;
+        NSUInteger bytes = [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        if (!bytes || bytes > kBackupPresetNameLimitBytes) continue;
+        NSDictionary *values = presetFileValues(presets[name], YES);
+        if (values.count) kept[name] = values;
+    }
+    return kept;
 }
 
 // Share the saved values with a name safe for Files.
