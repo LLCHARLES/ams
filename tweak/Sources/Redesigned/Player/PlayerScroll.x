@@ -32,7 +32,10 @@ static void holdAtTop(UIScrollView *list) {
     CGPoint offset = list.contentOffset;
     if (offset.y <= top) return;
     CGFloat past = offset.y - top;
-    list.contentOffset = CGPointMake(offset.x, top);
+    // Once the finger is up the list decelerates out of sight, and a decelerating list spends the next touch on
+    // stopping: the player looked still yet took no tap for a second or two. The animated setter ends it.
+    if (list.isDecelerating) [list setContentOffset:CGPointMake(offset.x, top) animated:NO];
+    else list.contentOffset = CGPointMake(offset.x, top);
 
     if (sg_loggedList == list) return;
     sg_loggedList = list;
