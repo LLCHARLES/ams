@@ -18,6 +18,19 @@ on:
         default: artifacts
         type: choice
         options: [artifacts, filebin, both]
+      runner:
+        description: "macOS runner (both have Xcode 26.6). A build not given its runner within 30 s starts again on the other one"
+        default: macos-latest
+        type: choice
+        options: [macos-latest, macos-26-intel]
+      runner_hops:
+        description: "Set by the runner watchdog: how many times this build has moved runner. Leave at 0"
+        default: 0
+        type: number
+      sha:
+        description: "Set by the runner watchdog to keep building the original commit. Leave empty"
+        default: ""
+        type: string
   push:
     branches: [michaelmelita1]
 
@@ -25,10 +38,113 @@ env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
+  # Ported from build-ipa.yml (#69): GitHub has no fallback for a runner label that is not acquired — the job
+  # waits in the queue until GitHub cancels it (four runs on 2026-11-30 sat there 15 min and died). This job
+  # watches the build; if it is still queued RUNNER_WAIT_SECONDS after creation, it dispatches this workflow
+  # again with the same inputs on the next runner and cancels this run. The two pools take turns up to
+  # MAX_HOPS moves, then the build waits where it is.
+  runner-watchdog:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_hops < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
+
+      - name: Move a build that got no runner to the next macOS version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ github.ref_name }}
+          BUILD_SHA: ${{ inputs.sha || github.sha }}
+          RUNNER_WAIT_SECONDS: "30"
+          FALLBACK: "macos-latest=macos-26-intel macos-26-intel=macos-latest"
+          MAX_HOPS: "5"
+          HOPS: ${{ inputs.runner_hops || 0 }}
+          CURRENT_RUNNER: ${{ inputs.runner || 'macos-latest' }}
+          IN_IPA_URL: ${{ inputs.ipa_url }}
+          IN_SCHEMES: ${{ inputs.schemes }}
+          IN_UPLOAD_METHOD: ${{ inputs.upload_method }}
+        shell: bash
+        run: |
+          # The IPA URL can carry a private share token.
+          echo "::add-mask::$IN_IPA_URL"
+          python3 -B - <<'PYEOF'
+          import json
+          import os
+          import subprocess
+          import time
+          from datetime import datetime, timezone
+
+          repo, run_id = os.environ["GH_REPO"], os.environ["RUN_ID"]
+          wait = float(os.environ["RUNNER_WAIT_SECONDS"])
+          current = os.environ["CURRENT_RUNNER"]
+          fallback = dict(pair.split("=", 1) for pair in os.environ["FALLBACK"].split())
+          after = fallback.get(current)
+          hops = int(float(os.environ["HOPS"] or 0))
+          if not after or hops >= int(os.environ["MAX_HOPS"]):
+              print(f"no further runner after {current} (moves so far: {hops}); the build waits where it is")
+              raise SystemExit(0)
+
+          def build_job():
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"], text=True)
+              return next((j for j in json.loads(out)["jobs"] if j["name"] == "build"), None)
+
+          def created(job):
+              return datetime.fromisoformat(job["created_at"].replace("Z", "+00:00"))
+
+          job = None
+          for _ in range(60):
+              job = build_job()
+              if job:
+                  break
+              time.sleep(1)
+          if not job:
+              print("the build job was not found; leaving the run as it is")
+              raise SystemExit(0)
+          while True:
+              if job["status"] != "queued":
+                  print(f"build got a runner ({job.get('runner_name') or job['status']}) on {current}")
+                  raise SystemExit(0)
+              elapsed = (datetime.now(timezone.utc) - created(job)).total_seconds()
+              if elapsed >= wait:
+                  break
+              time.sleep(max(1.0, min(10.0, wait - elapsed)))
+              job = build_job()
+
+          inputs = {
+              "ipa_url": os.environ["IN_IPA_URL"] or "",
+              "schemes": os.environ["IN_SCHEMES"] or "all",
+              "upload_method": os.environ["IN_UPLOAD_METHOD"] or "artifacts",
+              "runner": after,
+              "runner_hops": str(hops + 1),
+              "sha": os.environ["BUILD_SHA"],
+          }
+          payload = {"ref": os.environ["REF"], "inputs": inputs, "return_run_details": True}
+          job = build_job()
+          if not job or job["status"] != "queued":
+              print("build is no longer queued; leaving this run alone")
+              raise SystemExit(0)
+          print(f"::warning::build waited {elapsed:.0f} s for {current} without a runner; starting again on {after}")
+          response = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/workflows/builddeb.yml/dispatches", "--input", "-",
+               "-H", "X-GitHub-Api-Version: 2022-11-28"], input=json.dumps(payload), text=True)
+          replacement_id = str(json.loads(response)["workflow_run_id"])
+          # Dispatched first: cancelling this run also stops this job.
+          job = build_job()
+          cancel_id = run_id if job and job["status"] == "queued" else replacement_id
+          subprocess.run(["gh", "run", "cancel", cancel_id], check=True)
+          PYEOF
+
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
