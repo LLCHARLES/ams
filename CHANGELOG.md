@@ -17,20 +17,20 @@
 * 한국어가 아닌 화면에서 영어 체인지로그 표시 ([4220569](https://github.com/oneulddu/Retrine/commit/422056955ab963d44afa1ef079a98cdf8b26430b))
 
 <!-- en -->
-**English**
+**简体中文**
 
 ### Fixes
 
-* Intensity control for the Nebula visualizer ([#88](https://github.com/oneulddu/Retrine/issues/88)) ([20e0d07](https://github.com/oneulddu/Retrine/commit/20e0d07e2db437e89d1c441f2eb5f9622cdf5c02))
-* Diagnostic logging for the queue stalling after a song is moved ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([d2d447b](https://github.com/oneulddu/Retrine/commit/d2d447b4d9dcd3f25547a505867bec768c775528))
-* Dragging a queue handle no longer closes the player ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([768fb7b](https://github.com/oneulddu/Retrine/commit/768fb7b0080cb24fbbb1bba3ca79342a420d84e0))
-* A choice of explicit badge style in the redesign, and an E badge in the Live Activity ([#84](https://github.com/oneulddu/Retrine/issues/84)) ([113ca2e](https://github.com/oneulddu/Retrine/commit/113ca2e91175e2ab96bf81ae2ea5b43d9616b0d8))
-* The rest of the settings reorganization, and WireGuard settings in search ([8c3fae1](https://github.com/oneulddu/Retrine/commit/8c3fae11b051d8e77307eb09f97b4bffc60cb0f6))
-* The motion cover stays after switching apps, and the blur reaches the right edge ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([2078066](https://github.com/oneulddu/Retrine/commit/207806683be0f5fae2071569d6d6876b58d2e51f))
-* The audio quality popover follows the glass settings ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([74d6a58](https://github.com/oneulddu/Retrine/commit/74d6a581a35177ff39e636564911bd47fc4c64ce))
-* Follow the cover also colors the shuffle, repeat, Connect and queue icons ([#85](https://github.com/oneulddu/Retrine/issues/85)) ([957ec24](https://github.com/oneulddu/Retrine/commit/957ec2465303020e36397cdcde4ab5d3ef49d729))
-* The first tap works again after pushing the player up past the top ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([446121e](https://github.com/oneulddu/Retrine/commit/446121e5a638840a895148144a50acc1c495ef4f))
-* English release notes on screens in languages other than Korean ([4220569](https://github.com/oneulddu/Retrine/commit/422056955ab963d44afa1ef079a98cdf8b26430b))
+* 新增 Nebula 可视化强度调节 ([#88](https://github.com/oneulddu/Retrine/issues/88)) ([20e0d07](https://github.com/oneulddu/Retrine/commit/20e0d07e2db437e89d1c441f2eb5f9622cdf5c02))
+* 队列移歌后卡顿的诊断日志 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([d2d447b](https://github.com/oneulddu/Retrine/commit/d2d447b4d9dcd3f25547a505867bec768c775528))
+* 拖动队列手柄不再关闭播放器 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([768fb7b](https://github.com/oneulddu/Retrine/commit/768fb7b0080cb24fbbb1bba3ca79342a420d84e0))
+* 重新设计中可选择限制级徽章样式，Live Activity 中新增 E 徽章 ([#84](https://github.com/oneulddu/Retrine/issues/84)) ([113ca2e](https://github.com/oneulddu/Retrine/commit/113ca2e91175e2ab96bf81ae2ea5b43d9616b0d8))
+* 设置改版的收尾整理，WireGuard 设置加入搜索 ([8c3fae1](https://github.com/oneulddu/Retrine/commit/8c3fae11b051d8e77307eb09f97b4bffc60cb0f6))
+* 切换应用后动态封面保持播放，模糊延伸至右边缘 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([2078066](https://github.com/oneulddu/Retrine/commit/207806683be0f5fae2071569d6d6876b58d2e51f))
+* 音质详情弹窗跟随玻璃设置 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([74d6a58](https://github.com/oneulddu/Retrine/commit/74d6a581a35177ff39e636564911bd47fc4c64ce))
+* 跟随封面取色也应用于随机、循环、Connect 与队列图标 ([#85](https://github.com/oneulddu/Retrine/issues/85)) ([957ec24](https://github.com/oneulddu/Retrine/commit/957ec2465303020e36397cdcde4ab5d3ef49d729))
+* 播放器上滑到顶后首次点按恢复响应 ([#89](https://github.com/oneulddu/Retrine/issues/89)) ([446121e](https://github.com/oneulddu/Retrine/commit/446121e5a638840a895148144a50acc1c495ef4f))
+* 非韩语界面显示英文更新日志 ([4220569](https://github.com/oneulddu/Retrine/commit/422056955ab963d44afa1ef079a98cdf8b26430b))
 
 ## [1.0.1-beta.8](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.7...v1.0.1-beta.8) (2026-11-28)
 
