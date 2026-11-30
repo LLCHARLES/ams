@@ -37,6 +37,7 @@ typedef struct {
 } SGRParamSpec;
 
 static const SGRParamSpec kParams[] = {
+    {SGRVisualiserNebulaID, SGRVisualiserIntensity, SGRParamNumber, 1, 2, 0.05, 1},
     {SGRVisualiserPosterID, SGRVisualiserHalftone, SGRParamSwitch, 0, 1, 1, 1},
     {SGRVisualiserPosterID, SGRVisualiserInk, SGRParamColour, 0, 0xFFFFFF, 1, 0xF4EFE6},
     {SGRVisualiserPosterID, SGRVisualiserBackdrop, SGRParamNumber, 0, 1, 0.05, 0.6},

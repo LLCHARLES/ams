@@ -22,7 +22,7 @@ static const CGFloat kPanelWidth = 280, kPanelMargin = 16, kPanelRowGap = 10;
 // The redesign's summary: the glyph over the tier, its rate under it, then the sentence and the footnote.
 static const CGFloat kSummaryGlyphSize = 28, kSummaryMarginX = 20, kSummaryMarginY = 18;
 static const CGFloat kSummaryGlyphGap = 8, kSummaryRateGap = 2, kSummaryTextGap = 12, kSummaryFootGap = 10;
-// The redesign's details on iOS 26 sit on clear Liquid Glass of their own, tinted black so their white text reads
+// With Clear glass and no chosen tint, the redesign's details are tinted black so their white text reads
 // (issues #82, #83): more over a backdrop this light or lighter (0 black, 1 white), more again under Increase Contrast.
 // The system's popover glass, tried light over a light cover, came out an opaque white card. Over a white wall (0.92)
 // clear glass alone lifts it to 255 of 255 and 0.48 brings it to about 145, under which the bold white title keeps
@@ -164,8 +164,15 @@ static CGFloat panelTint(CGFloat lightness, BOOL contrast) {
 
 // The tint for the details being presented: the popover makes its background view itself, so it is handed over here.
 static CGFloat sg_panelTint = kPanelTintDark;
+static UIVisualEffect *(*sg_makePanelGlass)(void);
+static BOOL sg_clearMaterial;
 
-// The redesign's details on clear Liquid Glass, rounded and with no arrow, dark whatever the system's style. The
+void SGAudioQualitySetRedesignedGlass(UIVisualEffect *(*makeEffect)(void), BOOL clearMaterial) {
+    sg_makePanelGlass = makeEffect;
+    sg_clearMaterial = clearMaterial;
+}
+
+// The redesign's details on the listener's glass, rounded and with no arrow, dark whatever the system's style. The
 // system's popover draws its chrome as a SwiftUI host (_UIPopoverGlassBackground) a background view of the
 // mod's replaces. The popover's shadows, which clear glass would show as a black smudge across its middle, are taken
 // off (iOS 26.5 simulator).
@@ -199,9 +206,9 @@ static CGFloat sg_panelTint = kPanelTintDark;
     self.backgroundColor = UIColor.clearColor;
     UIVisualEffect *effect = nil;
     if (@available(iOS 26.0, *)) {
-        UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleClear];
+        UIGlassEffect *glass = (UIGlassEffect *)sg_makePanelGlass();
         glass.interactive = NO;
-        glass.tintColor = [UIColor colorWithWhite:0 alpha:sg_panelTint];
+        if (sg_clearMaterial && !glass.tintColor) glass.tintColor = [UIColor colorWithWhite:0 alpha:sg_panelTint];
         effect = glass;
     }
     _glass = [[UIVisualEffectView alloc] initWithEffect:effect];
@@ -589,8 +596,7 @@ static void checkDetails(void) {
     sg_panel = panel;
     SGPresentPopover(panel, self);
     // The popover is dark (SGPresentDark) and presented on the next turn, so this is in time for it. The system's
-    // dark glass over a light cover is a flat gray slab (issue #82), its light one an opaque white card (issue #83):
-    // the redesign's details sit on clear glass of their own instead, unless Reduce Transparency asks for none.
+    // popover keeps its own background under Reduce Transparency.
     if (_redesigned && SGAudioQualityGlassBackground.available && !UIAccessibilityIsReduceTransparencyEnabled()) {
         sg_panelTint = panelTint(_backdropLightness, UIAccessibilityDarkerSystemColorsEnabled());
         UIPopoverPresentationController *popover = panel.popoverPresentationController;

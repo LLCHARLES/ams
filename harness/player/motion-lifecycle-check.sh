@@ -56,9 +56,11 @@ kinds = one(r"^typedef NS_ENUM\(NSInteger, SGRPlayerBackgroundKind\) \{\n.*?^\};
 (out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure).replace(STATE, "harnessAppState"))
 
 parts = []
+parts.append(one(r"^static BOOL sg_stageTakesCover;.*?^BOOL SGRPlayerCoverHidden\(void\) \{\n.*?^\}\n",
+                 motion, "cover visibility policy"))
 for pattern, what in (
         (r"^static BOOL consumerVisible\(void\) \{\n.*?^\}\n", "consumerVisible"),
-        (r"^static BOOL brieflyUnseen\(NSNotificationName name\) \{\n.*?^\}\n", "brieflyUnseen"),
+        (r"^static BOOL brieflyUnseen\(void\) \{\n.*?^\}\n", "brieflyUnseen"),
         (r"^static BOOL alreadyShowing\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "alreadyShowing"),
         (r"^static void show\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "show"),
         (r"^static void lifecycleChanged\(NSNotificationName name\) \{\n.*?^\}\n", "lifecycleChanged"),

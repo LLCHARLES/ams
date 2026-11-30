@@ -1058,7 +1058,7 @@ SGModRow *SGRVisualiserStyleRow(void) {
     });
 }
 
-// A Poster or Cut parameter's rows (PlayerLyricStages.m), shown only while that style is chosen. The switches keep
+// Per-style parameter rows (PlayerLyricStages.m), shown only while that style is chosen. The switches keep
 // their value in the parameters' dictionary, so the search remembers them by the entry they store.
 static SGModRow *visualiserSwitch(NSString *title, NSString *style, NSString *param) {
     SGModRow *row = SGBlockSwitchRow(title, nil, ^BOOL { return SGRVisualiserParam(style, param) != 0; },
@@ -1090,6 +1090,7 @@ static SGModRow *visualiserColour(NSString *title, NSString *style, NSString *pa
 
 UIViewController *SGRVisualiserSettingsPage(void) {
     NSString *ink = SGL(@"settings.visualizer.ink.title", @"Type color");
+    SGModRow *intensity = visualiserSlider(SGL(@"settings.visualizer.intensity.title", @"Intensity"), SGRVisualiserNebulaID, SGRVisualiserIntensity);
     NSArray<SGModRow *> *poster = @[
         visualiserSwitch(SGL(@"settings.visualizer.halftone.title", @"Halftone"), SGRVisualiserPosterID, SGRVisualiserHalftone),
         visualiserColour(ink, SGRVisualiserPosterID, SGRVisualiserInk),
@@ -1121,6 +1122,7 @@ UIViewController *SGRVisualiserSettingsPage(void) {
              @"Nebula: slow clouds in the cover's colors. Halo: a dim turning cover with a spectrum ring. Lyrics: the sung line, large, "
              @"over quieter hills. Poster: the line filled in word by word as a type poster over a print of the cover. Cut: one word "
              @"at a time over the cover, cut to the singing. The last three need synced lyrics.")),
+                   SGSection(SGL(@"settings.visualizer.style.choice.nebula", @"Nebula"), @[intensity]),
                    SGNotedSection(SGL(@"settings.visualizer.style.choice.poster", @"Poster"), poster,
                                   SGL(@"settings.visualizer.poster.note", @"The sung line set word by word as a type poster over a print of the cover. Needs synced lyrics.")),
                    SGNotedSection(SGL(@"settings.visualizer.style.choice.cut", @"Cut"), cut,

@@ -59,6 +59,7 @@
 #import <CoreImage/CoreImage.h>
 #import <OSLog/OSLog.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import "Redesigned/Kit/SGRGlass.h"
 #import <UIKit/UIKit.h>
 #import "../reduce-motion-fixture.h"
 #import <dlfcn.h>
@@ -2387,7 +2388,7 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
         self->_units = [self->_units arrayByAddingObject:self->_background];
         [self layOut];
     });
-    when(PLAYER_GATE(mirrorOnly ? [[motionView() valueForKey:@"_softClip"] isReadyForDisplay] :
+    when(PLAYER_GATE(mirrorOnly ? (fieldCovered() && [[motionView() valueForKey:@"_softClip"] isReadyForDisplay]) :
                     (motionView() && fieldCovered() && [[motionView() valueForKey:@"_clip"] superlayer].contents)), ^{
         UIView *motion = motionView();
         CALayer *foot = [motion valueForKey:@"_foot"], *clip = [motion valueForKey:@"_clip"];
@@ -2402,11 +2403,20 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
                 CATransform3DGetAffineTransform(soft.instanceTransform)), 0, anchorY);
             CALayer *window = self.window.layer;
             mirrored = [soft convertRect:mirrored toLayer:window];
-            CGFloat edge = CGRectGetMaxY([clip convertRect:clip.bounds toLayer:window]), bottom = CGRectGetMaxY(window.bounds);
-            if (fabs(source.size.height * 3 / 4 - source.size.width) > 1 || edge >= bottom ||
+            CGRect sharp = [clip convertRect:clip.bounds toLayer:window];
+            CGFloat edge = CGRectGetMaxY(sharp), bottom = CGRectGetMaxY(window.bounds);
+            if (fabs(sharp.size.height * 3 / 4 - sharp.size.width) > 1 || edge >= bottom ||
                 fabs(CGRectGetMinY(mirrored) - edge) > 1 || CGRectGetMaxY(mirrored) < bottom)
                 HARNESS_FAIL(@"mirror %@ does not span %.0f to %.0f", NSStringFromCGRect(mirrored), edge, bottom);
             NSLog(@"[harness] mirror %@ spans %.0f to %.0f", NSStringFromCGRect(mirrored), edge, bottom);
+            const char *capture = getenv("HARNESS_MIRROR_SHOT");
+            if (capture) {
+                NSString *path = @(capture);
+                CGFloat row = edge + (bottom - edge) / 6;
+                NSLog(@"[harness] mirror sample row %ld", lround(row * self.window.screen.scale));
+                HarnessWhen(@"composited mirror capture", ^BOOL{ return [NSFileManager.defaultManager fileExistsAtPath:path]; }, ^{ exit(0); });
+                return;
+            }
             if (!getenv("HARNESS_MOTION_SCREENSHOT")) exit(0);
             [video.player pause];
             [video.player seekToTime:CMTimeMake(736, 1000) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
@@ -5240,13 +5250,13 @@ static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
         return;
     }
 
-    // The redesign's details on iOS 26 (issues #82, #83): a background view of the mod's, clear glass not interactive,
-    // tinted black by how light the backdrop is (0.48 over a light one, 0.22 otherwise), no shadow behind it to show
-    // through as a smudge, and with no arrow standing off the badge. Below 26 or with Reduce Transparency, the system's.
+    // Launch defaults select the material and tint; only Clear with None adapts to the backdrop.
+    BOOL clear = [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyGlassMaterial] == SGRGlassMaterialClear;
+    NSInteger choice = [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyGlassTint];
     static const CGFloat kTintDark = 0.22, kTintLight = 0.48;
     __block UIView *native = nil;
-    BOOL clearGlass = NSClassFromString(@"UIGlassEffect") && !UIAccessibilityIsReduceTransparencyEnabled();
-    if (clearGlass && !sg_glassEffectWithStyle) {
+    BOOL customGlass = NSClassFromString(@"UIGlassEffect") && !UIAccessibilityIsReduceTransparencyEnabled();
+    if (customGlass && !sg_glassEffectWithStyle) {
         Method method = class_getClassMethod(NSClassFromString(@"UIGlassEffect"), @selector(effectWithStyle:));
         if (method) sg_glassEffectWithStyle = method_setImplementation(method, (IMP)recordGlassStyle);
     }
@@ -5261,8 +5271,8 @@ static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
             else if ([NSStringFromClass(sub.class) containsString:@"Shadow"] && sub.alpha > 0) [shadows addObject:NSStringFromClass(sub.class)];
         }
         Class backgroundClass = panel.popoverPresentationController.popoverBackgroundViewClass;
-        if (!clearGlass) {
-            [self expect:!backgroundClass && !background step:[NSString stringWithFormat:@"%@, the system's popover (no clear glass here)", when]
+        if (!customGlass) {
+            [self expect:!backgroundClass && !background step:[NSString stringWithFormat:@"%@, the system's popover", when]
                   detail:NSStringFromClass(backgroundClass) ?: @"system's"];
             return;
         }
@@ -5271,21 +5281,25 @@ static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
         id effect = glass.effect;
         BOOL isGlass = [effect isKindOfClass:NSClassFromString(@"UIGlassEffect")];
         // The effect a view hands back has lost its style (UIGlassEffectStyleRegular whatever was given), so the style is the one asked for.
-        BOOL clearAsked = NO;
-        if (@available(iOS 26.0, *)) clearAsked = [sg_glassStylesAsked containsObject:@(UIGlassEffectStyleClear)];
+        BOOL materialAsked = NO;
+        if (@available(iOS 26.0, *)) materialAsked = [sg_glassStylesAsked containsObject:@(clear ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular)];
         sg_glassStylesAsked = [NSMutableArray array];
         BOOL interactive = isGlass && [[effect valueForKey:@"interactive"] boolValue];
         CGFloat white = 1, alpha = 0;
-        [(UIColor *)(isGlass ? [effect valueForKey:@"tintColor"] : nil) getWhite:&white alpha:&alpha];
+        UIColor *color = isGlass ? [effect valueForKey:@"tintColor"] : nil;
+        BOOL hasWhite = [color getWhite:&white alpha:&alpha];
+        CGFloat expectedAlpha = choice == SGRGlassTintLight ? 0.30 : choice == SGRGlassTintDark ? 0.45 : tint;
+        BOOL tintMatches = !clear && choice == SGRGlassTintNone ? !color :
+            hasWhite && fabs(white - (choice == SGRGlassTintLight ? 1 : 0)) < 0.01 && fabs(alpha - expectedAlpha) < 0.005;
         CGRect badgeFrame = [badge convertRect:badge.bounds toView:nil], popoverFrame = [popover convertRect:popover.bounds toView:nil];
         CGFloat gap = fmax(CGRectGetMinY(badgeFrame) - CGRectGetMaxY(popoverFrame), CGRectGetMinY(popoverFrame) - CGRectGetMaxY(badgeFrame));
         [self expect:backgroundClass == NSClassFromString(@"SGAudioQualityGlassBackground") && background && glass
-                     && clearAsked && !interactive && white < 0.01 && fabs(alpha - tint) < 0.005
+                     && isGlass && materialAsked && !interactive && tintMatches
                      && background.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
                      && background.layer.shadowOpacity == 0 && !shadows.count && gap >= 4
-                step:[NSString stringWithFormat:@"%@, clear glass tinted %.2f", when, tint]
+                step:[NSString stringWithFormat:@"%@, %@ glass, tint choice %ld", when, clear ? @"Clear" : @"Regular", (long)choice]
               detail:[NSString stringWithFormat:@"background %@, effect %@%@%@, tint white %.2f alpha %.2f, style %ld, shadow %.2f%@, %.1f pt off the badge",
-                      NSStringFromClass(backgroundClass), NSStringFromClass([effect class]), clearAsked ? @" clear" : @" (no clear glass asked for)",
+                      NSStringFromClass(backgroundClass), NSStringFromClass([effect class]), materialAsked ? @"" : @" (material not requested)",
                       interactive ? @" interactive" : @"", white, alpha,
                       (long)background.traitCollection.userInterfaceStyle, background.layer.shadowOpacity,
                       shadows.count ? [@" showing " stringByAppendingString:[shadows componentsJoinedByString:@","]] : @"", gap]];
@@ -5325,7 +5339,7 @@ static id recordGlassStyle(id self, SEL _cmd, NSInteger style) {
         [panel dismissViewControllerAnimated:NO completion:nil];
     }],
     // Issues #82 and #83: the system's dark glass over a light cover was a flat gray slab, and its light glass an
-    // opaque white card. The details stay dark, on clear glass tinted darker over a light backdrop.
+    // opaque white card. Clear glass without a chosen tint gets a darker tint over a light backdrop.
     @[PLAYER_GATE(!self.window.rootViewController.presentedViewController), ^{
         SGAudioQualitySetRedesignedBackdrop(unit, 0.8);
         [badge accessibilityActivate];

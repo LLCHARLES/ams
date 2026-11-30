@@ -427,6 +427,7 @@ CGFloat SGRPlayerImageBrightEnd(CGImageRef image);
 
 // Compatibility exception to the redesign-only prefix: 0.51.0 stores these exact string IDs here.
 #define SGRKeyVisualiserStyle @"spotifyglass.visualizer.shader"
+#define SGRVisualiserNebulaID @"builtin:nebula"
 // The two lyric styles after Lyrics, drawn by PlayerLyricStages.m.
 #define SGRVisualiserPosterID @"builtin:poster"
 #define SGRVisualiserCutID @"builtin:cut"
@@ -450,11 +451,12 @@ void SGRVisualiserShuffleChanged(void);
 BOOL SGRVisualiserStandsDownFor(NSProcessInfoThermalState state);
 // The switch changed: the Visualizer on screen takes it up now rather than at its next check.
 void SGRVisualiserIgnoreHeatChanged(void);
-// Poster's and Cut's parameters (PlayerLyricStages.m), in one dictionary: style id -> { parameter id -> value }.
+// Per-style parameters (PlayerLyricStages.m), in one dictionary: style id -> { parameter id -> value }.
 // A switch is stored as a boolean, a color as "#RRGGBB", a number as itself. A missing or malformed entry reads
 // as its default and a number out of range is clamped; storing a parameter's default removes it, and a style left
 // with none is removed, so no empty dictionary stays behind.
 #define SGRKeyVisualiserParams @"spotifyglass.visualizer.params"
+#define SGRVisualiserIntensity @"intensity"
 #define SGRVisualiserHalftone @"halftone"   // Poster: switch, on
 #define SGRVisualiserInk @"ink"             // Poster: #F4EFE6, Cut: #FFFFFF
 #define SGRVisualiserBackdrop @"backdrop"   // Poster's print strength: 0 to 1, 0.6

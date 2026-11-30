@@ -1,7 +1,7 @@
 // The player clip's lifecycle (issue #82), with production code from PlayerField.x and PlayerMotion.x pasted in by
 // motion-lifecycle-check.sh. A drag that closes the player a little and is let go back, and Notification Center
-// pulled over the player, keep the clip on screen (no clear, no walk, no copy faded in); the background, a close
-// that ends and a player that is really gone still let it go at once. The field goes on drawing through a close that
+// pulled over the player, keep the clip on screen. Switching apps keeps it too, without walking in the background;
+// a memory warning, a close that ends and a player that is really gone let it go. The field goes on drawing through a close that
 // is dragged; a song without a clip keeps its Still or Colors field while it is walked again; and the field is Fluid
 // under the Visualizer and the full-screen cover, whatever was stored before them. Fails through harness-fail.h.
 #import <UIKit/UIKit.h>
@@ -65,12 +65,13 @@ static BOOL beginTrack(NSString *track);
 @interface FollowerDouble : NSObject
 @property (nonatomic) int restarts;
 @property (nonatomic) BOOL walks;
+@property (nonatomic) BOOL lookup;
 - (void)restart;
 @end
 @implementation FollowerDouble
 - (void)restart {
     self.restarts++;
-    if (self.walks && harnessPlayingURI) beginTrack(harnessPlayingURI);
+    if (self.walks && harnessPlayingURI) self.lookup = beginTrack(harnessPlayingURI);
 }
 @end
 
@@ -359,17 +360,43 @@ static void notificationCenter(SGRPlayerMotionView *(^put)(void)) {
     HARNESS_CHECK(posterReads == 0 && rebuilds == 0 && (sg_motion == clip || sg_coverClip == clip));
 }
 
-static void background(UIApplicationState stateAtPost) {
-    seat();
+static void background(UIApplicationState stateAtPost, BOOL square) {
+    SGRPlayerMotionView *clip = seat();
+    if (square) {
+        sg_coverClip = clip;
+        sg_motion = nil;
+    }
+    harnessPlayingURI = kTrack;
+    sg_follower.walks = sg_follower.lookup = YES;
     post(UIApplicationWillResignActiveNotification);
-    HARNESS_CHECK(clears == 0 && sg_motion);
     harnessAppState = stateAtPost;
     post(UIApplicationDidEnterBackgroundNotification);
-    HARNESS_CHECK(clears == 1 && !lastClearAnimated && !sg_motion && !sg_coverClip);
+    HARNESS_CHECK((square ? sg_coverClip : sg_motion) == clip && clears == 0);
+    HARNESS_CHECK(!sg_follower.lookup);
+    HARNESS_CHECK(square || SGRPlayerCoverHidden());
+    motion_found(kTrack, fileB);
+    HARNESS_CHECK(posterReads == 0 && rebuilds == 0);
     harnessAppState = UIApplicationStateActive;
-    int restarts = sg_follower.restarts;
     post(UIApplicationDidBecomeActiveNotification);
-    HARNESS_CHECK(clears == 1 && sg_follower.restarts == restarts + 1);   // walked again for the clip to come back
+    HARNESS_CHECK(sg_follower.lookup && (square || SGRPlayerCoverHidden()));
+    motion_found(kTrack, fileA);
+    HARNESS_CHECK((square ? sg_coverClip : sg_motion) == clip && clears == 0 && posterReads == 0 && rebuilds == 0);
+    sg_follower.walks = NO;
+    harnessPlayingURI = nil;
+    forget();
+}
+
+static void backgroundMemoryWarning(void) {
+    seat();
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    HARNESS_CHECK(SGRPlayerCoverHidden());
+    post(UIApplicationDidReceiveMemoryWarningNotification);
+    HARNESS_CHECK(!sg_motion && !sg_coverClip && !SGRPlayerCoverHidden() && !lastClearAnimated);
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    puts("motion lifecycle: a memory warning releases the held clip and uncovers the cover");
 }
 
 static void inactiveOverHiddenPlayer(void) {
@@ -421,9 +448,10 @@ int main(void) { @autoreleasepool {
         return square;
     });
     puts("motion lifecycle: Notification Center pulled over the player pauses the clip and goes on with it");
-    background(UIApplicationStateBackground);
-    background(UIApplicationStateInactive);
-    puts("motion lifecycle: the background lets the clip go");
+    background(UIApplicationStateBackground, NO);
+    background(UIApplicationStateInactive, YES);
+    puts("motion lifecycle: switching apps keeps the same clip without revealing the cover");
+    backgroundMemoryWarning();
     inactiveOverHiddenPlayer();
     inactiveWithoutClip();
     fieldThroughDrag();

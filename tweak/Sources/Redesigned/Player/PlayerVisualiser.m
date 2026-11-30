@@ -66,7 +66,7 @@
 NSNotificationName const SGRVisualiserStyleDidChangeNotification = @"spotifyglass.visualizer.styleDidChange";
 
 NSArray<NSString *> *SGRVisualiserStyleNames(void) { return @[SGL(@"settings.visualizer.style.choice.hills", @"Hills"), SGL(@"settings.visualizer.style.choice.bars", @"Bars"), SGL(@"settings.visualizer.style.choice.nebula", @"Nebula"), SGL(@"settings.visualizer.style.choice.halo", @"Halo"), SGL(@"settings.visualizer.style.choice.lyrics", @"Lyrics"), SGL(@"settings.visualizer.style.choice.poster", @"Poster"), SGL(@"settings.visualizer.style.choice.cut", @"Cut")]; }
-NSArray<NSString *> *SGRVisualiserStyleIDs(void) { return @[@"builtin:hills", @"builtin:bars", @"builtin:nebula", @"builtin:halo", @"builtin:lyrics", SGRVisualiserPosterID, SGRVisualiserCutID]; }
+NSArray<NSString *> *SGRVisualiserStyleIDs(void) { return @[@"builtin:hills", @"builtin:bars", SGRVisualiserNebulaID, @"builtin:halo", @"builtin:lyrics", SGRVisualiserPosterID, SGRVisualiserCutID]; }
 
 NSString *SGRVisualiserStyle(void) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyVisualiserStyle];
@@ -225,6 +225,7 @@ static NSDictionary *noActions(void) {
     CAGradientLayer *_styleFill, *_reflection;
     CAShapeLayer *_styleShape, *_reflectionShape, *_waveShape;
     NSArray<CAGradientLayer *> *_clouds;
+    CGFloat _nebulaIntensity;
     NSArray<UIColor *> *_colors;
     float _wave[SGRSpectrumWaveformSamples];
     double _phase;
@@ -264,12 +265,12 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 static CGFloat toLinear(CGFloat c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 static CGFloat toEncoded(CGFloat c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055; }
 
-// `color` in its own hue at the relative luminance `luminance`, with its saturation lifted to kGlowSaturation
+// `color` in its own hue at the relative luminance `luminance`, with its saturation lifted to the given floor
 // so a dark red cover's glow is warm and not silver; black, near-black and gray come out gray.
-static UIColor *lit(UIColor *color, CGFloat luminance) {
+static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) {
     CGFloat h = 0, s = 0, v = 0, r = 0, g = 0, b = 0, a = 1;
     [color getHue:&h saturation:&s brightness:&v alpha:&a];
-    if (s > kGrayBelow) color = [UIColor colorWithHue:h saturation:MAX(s, kGlowSaturation) brightness:v alpha:1];
+    if (s > kGrayBelow) color = [UIColor colorWithHue:h saturation:MAX(s, saturationFloor) brightness:v alpha:1];
     [color getRed:&r green:&g blue:&b alpha:&a];
     CGFloat lr = toLinear(r), lg = toLinear(g), lb = toLinear(b);
     CGFloat have = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
@@ -344,6 +345,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance) {
     [center addObserver:self selector:@selector(becomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGRVisualiserStyleDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(nebulaParamsChanged) name:SGRVisualiserParamsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(lyricsKept:) name:SGKaraokeLinesKeptNotification object:nil];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
@@ -379,16 +381,31 @@ static UIColor *lit(UIColor *color, CGFloat luminance) {
 - (void)applyColors:(NSArray<UIColor *> *)colors {
     if (colors.count < 5) return;
     _colors = colors;
-    _frontFill.colors = @[(id)lit(colors[2], kGlow).CGColor, (id)lit(colors[4], kGlow).CGColor, (id)lit(colors[3], kGlow).CGColor];
-    _backFill.colors = @[(id)lit(colors[0], kGlow).CGColor, (id)lit(colors[1], kGlow).CGColor];
+    _frontFill.colors = @[(id)lit(colors[2], kGlow, kGlowSaturation).CGColor, (id)lit(colors[4], kGlow, kGlowSaturation).CGColor, (id)lit(colors[3], kGlow, kGlowSaturation).CGColor];
+    _backFill.colors = @[(id)lit(colors[0], kGlow, kGlowSaturation).CGColor, (id)lit(colors[1], kGlow, kGlowSaturation).CGColor];
     _styleFill.colors = _frontFill.colors;
     _reflection.colors = _frontFill.colors;
-    _waveShape.strokeColor = lit(colors[4], kGlow).CGColor;
+    _waveShape.strokeColor = lit(colors[4], kGlow, kGlowSaturation).CGColor;
+    if (_clouds) [self applyCloudColors];
+    [_stage setColours:colors];
+}
+
+- (void)applyCloudColors {
+    CGFloat luminance = kGlow * 0.65 * _nebulaIntensity * _nebulaIntensity;
+    CGFloat saturation = kGlowSaturation + (1 - kGlowSaturation) * (_nebulaIntensity - 1);
     for (NSUInteger i = 0; i < _clouds.count; i++) {
-        UIColor *color = lit(colors[i], kGlow * 0.65);
+        UIColor *color = lit(_colors[i], luminance, saturation);
         _clouds[i].colors = @[(id)color.CGColor, (id)[color colorWithAlphaComponent:0].CGColor];
     }
-    [_stage setColours:colors];
+}
+
+- (void)nebulaParamsChanged {
+    if (!_clouds) return;
+    CGFloat intensity = SGRVisualiserParam(SGRVisualiserNebulaID, SGRVisualiserIntensity);
+    if (_nebulaIntensity == intensity) return;
+    _nebulaIntensity = intensity;
+    [self applyCloudColors];
+    [self draw];
 }
 
 - (void)artworkChanged {
@@ -473,6 +490,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance) {
         _styleLayer.masksToBounds = YES;
         [_content.layer addSublayer:_styleLayer];
         if (next == SGRNebula) {
+            _nebulaIntensity = SGRVisualiserParam(SGRVisualiserNebulaID, SGRVisualiserIntensity);
             NSMutableArray *clouds = [NSMutableArray array];
             for (int i = 0; i < 3; i++) {
                 CAGradientLayer *cloud = [CAGradientLayer layer];
@@ -1099,7 +1117,7 @@ static void shape(CAShapeLayer *layer, const float *bands, CGFloat width, CGFloa
             CGFloat x = width * (0.5 + 0.22 * cos(angle));
             CGFloat y = MIN(height, baseline) * (0.58 + 0.12 * sin(angle));
             _clouds[i].frame = CGRectMake(x - size / 2, y - size / 2, size, size);
-            _clouds[i].opacity = 0.25 + 0.25 * _back[kFirst + i] + 0.08 * _pulse;
+            _clouds[i].opacity = 0.25 + 0.25 * _back[kFirst + i] + 0.08 * _pulse + 0.4 * (_nebulaIntensity - 1);
         }
         return;
     }

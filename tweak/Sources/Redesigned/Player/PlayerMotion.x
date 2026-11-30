@@ -886,15 +886,17 @@ static CAReplicatorLayer *softCopy(void) {
     if (_softClip.player != (shown ? _player : nil)) _softClip.player = shown ? _player : nil;
     [self updateDim];
     if (!shown) return;
-    _soft.frame = CGRectMake(0, 0, width, total);
+    // Keep a whole raster texel beyond each edge so the blur never samples the underlayer on screen.
+    CGFloat softWidth = (ceil(width * kSoftScale) + 2) / kSoftScale;
+    _soft.frame = CGRectMake((width - softWidth) / 2, 0, softWidth, total);
     _soft.mask.frame = _soft.bounds;
-    _softPicture.frame = CGRectMake(0, 0, width, height);
+    _softPicture.frame = CGRectMake(0, 0, softWidth, height);
     _softClip.frame = _softPicture.bounds;
     CATransform3D mirror = CATransform3DMakeTranslation(0, height * (1 + kMirrorStretch), 0);
     _soft.instanceTransform = CATransform3DScale(mirror, 1, -kMirrorStretch, 1);
     NSNumber *(^at)(CGFloat) = ^NSNumber *(CGFloat y) { return @(MIN(1, MAX(0, y / total))); };
     CGFloat screen = _screenHeight > 0 ? MIN(_screenHeight, total) : total, adjustFrom = screen * kAdjustFrom;
-    arcRamp((CAGradientLayer *)_soft.mask, width, total, height * kSoftFrom, height * kSoftWhole);
+    arcRamp((CAGradientLayer *)_soft.mask, softWidth, total, height * kSoftFrom, height * kSoftWhole);
     NSMutableArray *adjustAt = [NSMutableArray arrayWithCapacity:1 + kAdjustSteps];
     for (int j = 0; j <= kAdjustSteps; j++) [adjustAt addObject:at(adjustFrom + (screen - adjustFrom) * j / kAdjustSteps)];
     for (CAGradientLayer *layer in @[_adjust, _adjustLift]) {
@@ -1583,15 +1585,10 @@ static BOOL consumerVisible(void) {
     return !sg_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && SGRPlayerIsVisible();
 }
 
-// The player out of sight only for a moment (issue #82): Notification or Control Center pulled over it, which leaves
-// the app inactive but not in the background and the player on screen under them, or a close begun and not over, a
-// drag that may yet be let go (SGRPlayerClosePending). The clip on screen stays through it, paused by its own view
-// (mayPlay) on its last frame, so coming back goes on from there instead of showing the cover while the clip is looked
-// up and faded in again. The background, or a close that ended, lets it go as before.
-static BOOL brieflyUnseen(NSNotificationName name) {
+// An open player under Notification Center or another app, or a close the user may still cancel.
+// Its view holds its frame (mayPlay); retaining the view does not require keeping the follower's tickets.
+static BOOL brieflyUnseen(void) {
     if (!sg_motion && !sg_coverClip) return NO;
-    if ([name isEqualToString:UIApplicationDidEnterBackgroundNotification] ||
-        UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return NO;
     return SGRPlayerClosePending() || (sg_inactive && SGRPlayerIsVisible());
 }
 
@@ -1799,7 +1796,9 @@ static void videoSurface(id unit, BOOL attached) {
 static BOOL beginTrack(NSString *track) {
     sg_track = track;
     sg_begun++;
-    BOOL wanted = consumerVisible() && clipWanted();
+    BOOL visible = consumerVisible();
+    if (!visible && sg_motionFile && [track isEqualToString:sg_shown] && brieflyUnseen() && clipWanted()) return NO;
+    BOOL wanted = visible && clipWanted();
     // The same track walked again (Notification Center, the player seen again, a setting) keeps its answer until the
     // walk gives a new one (`found`), so Still or Colors, the full-screen cover or the Visualizer stay up instead of
     // Fluid showing and the blur and palette being read again in between. Another track has no answer yet, and the
@@ -1857,15 +1856,19 @@ void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
 }
 
 static void lifecycleChanged(NSNotificationName name) {
-    if ([name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
+    BOOL background = [name isEqualToString:UIApplicationDidEnterBackgroundNotification];
+    if (background || [name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
     else if ([name isEqualToString:UIApplicationDidBecomeActiveNotification]) sg_inactive = NO;
-    // Invalidate posters as well as both tickets, including when no player state is available.
     sg_begun++;
-    if (!consumerVisible()) {
-        // Held: no walk is begun, which would take the clip away for a player that cannot be seen (beginTrack).
-        if (brieflyUnseen(name)) return;
-        clear(NO);
+    if ([name isEqualToString:UIApplicationDidReceiveMemoryWarningNotification]) {
+        if (sg_motion || sg_coverClip) clear(NO);
+        return;
     }
+    if (!consumerVisible()) {
+        if (!brieflyUnseen() || (background && !sg_motionFile)) clear(NO);
+        else if (!background) return;
+    }
+    // In the background, restart cancels both tickets; beginTrack keeps the current clip but declines the lookup.
     [sg_follower restart];
 }
 
@@ -1946,7 +1949,8 @@ static void lifecycleChanged(NSNotificationName name) {
         SGRPlayerVisualiserUpdate();
     }];
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification,
-                                      UIApplicationDidEnterBackgroundNotification, SGRPlayerVisibilityDidChangeNotification]) {
+                                      UIApplicationDidEnterBackgroundNotification, UIApplicationDidReceiveMemoryWarningNotification,
+                                      SGRPlayerVisibilityDidChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             lifecycleChanged(note.name);
         }];

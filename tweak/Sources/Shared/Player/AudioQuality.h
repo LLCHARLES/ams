@@ -40,7 +40,9 @@ void SGAudioQualityPlaceRedesignedBadge(UIView *unitView, CGFloat timesDrop);
 // plusL carries them (NO: they are plain colors already worked out for what is behind, in its hue). Redrawn when they
 // change; no badge, no effect.
 void SGAudioQualitySetRedesignedInk(UIView *unitView, UIColor *ink, UIColor *fill, BOOL plusL);
-// How light the backdrop behind the redesign's badge is, which picks the glass of its details popover.
+// Supplies a fresh effect for each details background. Only untinted Clear glass needs the backdrop tint.
+void SGAudioQualitySetRedesignedGlass(UIVisualEffect *(*makeEffect)(void), BOOL clearMaterial);
+// How light the backdrop behind the redesign's badge is, for that fallback tint.
 void SGAudioQualitySetRedesignedBackdrop(UIView *unitView, CGFloat lightness);
 // The ink and fill the redesign's badge has over a dark backdrop, which a light one raises.
 CGFloat SGAudioQualityStandardInk(void);
