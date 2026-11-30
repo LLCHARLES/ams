@@ -131,6 +131,44 @@
 "settings.album.artist_picture.title" = "艺人图片";
 "settings.album.artwork_background.title" = "封面背景";
 "settings.album.cover.header" = "封面";
+
+"settings.album.cover_choice.action" = "选择封面";
+
+"settings.album.cover_choice.automatic" = "自动";
+
+"settings.album.cover_choice.editions" = "其他版本…";
+
+"settings.album.cover_choice.editions.empty" = "没有其他版本";
+
+"settings.album.cover_choice.editions.empty.hint" = "Apple Music 上没有带动态封面的该专辑其他版本。";
+
+"settings.album.cover_choice.editions.failed" = "未能查到版本";
+
+"settings.album.cover_choice.editions.failed.hint" = "请检查网络连接。";
+
+"settings.album.cover_choice.editions.footer" = "同一艺人在 Apple Music 上发行的同名专辑中，带有动态封面的版本。";
+
+"settings.album.cover_choice.editions.found" = "%lu 个版本";
+
+"settings.album.cover_choice.editions.found_one" = "1 个版本";
+
+"settings.album.cover_choice.editions.loading" = "正在查找版本…";
+
+"settings.album.cover_choice.editions.retry" = "重试";
+
+"settings.album.cover_choice.editions.title" = "其他版本";
+
+"settings.album.cover_choice.failed" = "封面未更换";
+
+"settings.album.cover_choice.photos" = "从照片中选择…";
+
+"settings.album.cover_choice.preparing" = "正在准备封面…";
+
+"settings.album.cover_choice.remove" = "清除我的选择";
+
+"settings.album.cover_choice.unavailable" = "目前无法播放该版本的动态封面。";
+
+"settings.album.cover_choice.unsupported" = "请选择图片或视频。";
 "settings.album.cover_layout" = "封面布局";
 "settings.album.cover_viewer.cover" = "专辑封面";
 "settings.album.header" = "页头";
@@ -336,6 +374,16 @@
 "settings.audioeffects.autoeq.error.github_status" = "GitHub 返回 %ld";
 "settings.audioeffects.autoeq.error.invalid_format" = "该文件不是 GraphicEQ 行";
 "settings.audioeffects.autoeq.error.invalid_url" = "无法生成其地址。";
+
+"settings.audioeffects.balance.center" = "居中";
+
+"settings.audioeffects.balance.left" = "左 %.0f%%";
+
+"settings.audioeffects.balance.reset" = "恢复居中";
+
+"settings.audioeffects.balance.right" = "右 %.0f%%";
+
+"settings.audioeffects.balance.title" = "声道平衡";
 "settings.audioeffects.bassboost.subtitle" = "提升低频";
 "settings.audioeffects.bassboost.title" = "低音增强";
 "settings.audioeffects.compander.subtitle" = "让动态更平稳或更鲜明";
@@ -1756,6 +1804,14 @@
 "settings.mod.share_diagnostics.title" = "分享诊断信息";
 "settings.mod.spotify_version.likely_works" = "，可能可用";
 "settings.mod.spotify_version.made_for" = "%@，适用于 %@";
+
+"settings.mod.storage.covers" = "自选专辑封面";
+
+"settings.mod.storage.covers.confirm" = "要清除全部专辑封面选择（包括已选版本）吗？专辑封面将恢复自动选择。";
+
+"settings.mod.storage.covers.remove" = "全部清除";
+
+"settings.mod.storage.covers.usage" = "%lu 张专辑 · %@";
 "settings.mod.storage.footer" = "Spotify 会将缓存裁剪为你选择的大小，并保留已下载内容。缓存较小时，Pixie 可能需要先下载在线歌曲才能导出。";
 "settings.mod.storage.limit" = "显示缓存大小限制";
 "settings.mod.storage.open" = "打开 Spotify 存储设置";
@@ -1765,6 +1821,18 @@
 "settings.mod.tour.title" = "欢迎引导";
 "settings.mod.update.all_releases.subtitle" = "所有版本，包括当前及更早的版本";
 "settings.mod.update.all_releases.title" = "所有版本";
+
+"settings.mod.update.app_source.copy" = "复制地址";
+
+"settings.mod.update.app_source.not_opened.alert.message" = "未能打开 %@。请把已复制的地址作为源，添加到用于签名的应用中。";
+
+"settings.mod.update.app_source.not_opened.alert.title" = "地址已复制";
+
+"settings.mod.update.app_source.sheet.message" = "添加后，用于签名的应用会把新构建显示为更新。";
+
+"settings.mod.update.app_source.subtitle" = "在 SideStore、AltStore、Feather 或 RyukSign 中接收更新";
+
+"settings.mod.update.app_source.title" = "添加应用源";
 "settings.mod.update.auto_check.title" = "自动检查更新";
 "settings.mod.update.beta.subtitle" = "测试版，.deb 文件在 GitHub 上提供";
 "settings.mod.update.came_out_on" = " 发布于 ";
@@ -1795,6 +1863,14 @@
 "settings.mod.updates.title" = "更新";
 "settings.mod.version.title" = "版本";
 "settings.mod.whats_new.title" = "新功能";
+
+"settings.nowplayingbar.artists.all" = "全部";
+
+"settings.nowplayingbar.artists.main" = "主艺人";
+
+"settings.nowplayingbar.artists.none" = "无";
+
+"settings.nowplayingbar.artists.title" = "艺人";
 
 "settings.nowplayingbar.artwork_shape.circle" = "圆形";
 "settings.nowplayingbar.artwork_shape.rounded_square" = "圆角方形";
