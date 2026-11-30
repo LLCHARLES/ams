@@ -273,6 +273,7 @@
 "settings.artist.hide.videos.subtitle" = "在音乐列表中，以及视频标签内";
 "settings.artist.hide.videos.title" = "视频";
 "settings.artist.hide_in_header.header" = "在顶部隐藏";
+"settings.artist.hide_on_page.footer" = "视频和各标签页默认隐藏；关闭对应开关即可显示。其余项目默认显示。";
 "settings.artist.hide_on_page.header" = "在艺人页中隐藏";
 "settings.artist.hide_on_page.note" = "仅适用于英文版 Spotify。";
 "settings.artist.listeners_in_about.subtitle" = "Spotify 的“关于”会显示该数字。隐藏“关于”可将其保留在艺人姓名下方。";
@@ -3561,6 +3562,7 @@
 "settings.visualizer.ghost.title" = "提前显示的歌词";
 "settings.visualizer.halftone.title" = "半色调";
 "settings.visualizer.ink.title" = "文字颜色";
+"settings.visualizer.intensity.title" = "强度";
 "settings.visualizer.motion.title" = "动态效果";
 "settings.visualizer.poster.note" = "将唱出的歌词逐字排版为文字海报，叠加在封面图像上。需要同步歌词。";
 "settings.visualizer.shade.title" = "背景";
