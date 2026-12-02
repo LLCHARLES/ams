@@ -90,6 +90,8 @@
 "settings.addtab.action.use_link" = "使用链接";
 "settings.addtab.add_tab.title" = "添加标签";
 "settings.addtab.all_glyphs.header" = "所有图标";
+"settings.addtab.automatic" = "自动";
+"settings.addtab.automatic_icon" = "使用自动图标";
 "settings.addtab.choose_icon.title" = "选取图标";
 "settings.addtab.choose_link.title" = "选取链接";
 "settings.addtab.current_icon.subtitle" = "当前图标";
@@ -111,6 +113,7 @@
 "settings.addtab.name.placeholder" = "名称";
 "settings.addtab.no_encore_glyphs.footer" = "此版本的 Spotify 没有可用的字形。SF Symbols 仍然可用。";
 "settings.addtab.no_icons_found.footer" = "没有名称中包含该文字的图标。";
+"settings.addtab.placement" = "位置";
 "settings.addtab.remove.alert.action" = "移除标签页";
 "settings.addtab.remove.alert.message" = "从标签栏移除 %@？";
 "settings.addtab.remove_tab.title" = "移除标签";
@@ -121,6 +124,7 @@
 "settings.addtab.symbols_loading.footer" = "仍在读取 SF Symbols 列表…";
 "settings.addtab.this_tab.default_name" = "此标签页";
 
+"settings.addtab.visible" = "在栏上显示";
 "settings.album.adaptive_cover.footer" = "从封面取色作为页面颜色，并让其在标题下保持清晰。";
 "settings.album.adaptive_cover.title" = "智能识别封面";
 "settings.album.animated_covers.subtitle" = "在专辑页顶部显示，每张约 5 MB";
@@ -231,6 +235,8 @@
 "settings.appearance.accent_preset.title" = "强调色预设";
 "settings.appearance.accent_recent.header" = "最近使用的颜色";
 "settings.appearance.amoled_background.title" = "AMOLED 纯黑背景";
+"settings.appearance.animated_covers.subtitle" = "一次播放一个可用的封面。不会下载视频。";
+"settings.appearance.animated_covers.title" = "在播放栏和列表中播放动态封面";
 "settings.appearance.explicit_badge.19" = "19";
 "settings.appearance.explicit_badge.e" = "E";
 "settings.appearance.explicit_badge.hidden" = "隐藏";
@@ -259,6 +265,8 @@
 "settings.appearance.pages.header" = "页面与徽章";
 "settings.appearance.play_page_color.subtitle" = "播放按钮的图标和文字采用页面颜色。关闭时采用强调色";
 "settings.appearance.play_page_color.title" = "播放页采用页面颜色";
+"settings.appearance.playing_bars.subtitle" = "在队列、歌单、艺人页和专辑中用律动条标记当前歌曲";
+"settings.appearance.playing_bars.title" = "列表播放律动条";
 "settings.appearance.round_artist_play.subtitle" = "在艺人页面，播放按钮为圆形，仅显示图标";
 "settings.appearance.round_artist_play.title" = "艺人页圆形播放键";
 "settings.appearance.saved_mark.dot" = "圆点";
@@ -316,6 +324,26 @@
 "settings.artist.hide_on_page.note" = "仅适用于英文版 Spotify。";
 "settings.artist.listeners_in_about.subtitle" = "Spotify 的“关于”会显示该数字。隐藏“关于”可将其保留在艺人姓名下方。";
 "settings.artist.listeners_in_about.title" = "在“关于”中显示月听众数";
+"settings.artist.logo.accent" = "强调色";
+"settings.artist.logo.automatic" = "使用自动";
+"settings.artist.logo.choose" = "选择 Logo";
+"settings.artist.logo.edit" = "编辑 Logo";
+"settings.artist.logo.failed" = "Logo 未更改";
+"settings.artist.logo.files" = "从文件选择";
+"settings.artist.logo.image_error" = "无法打开这张图片。请重试或选择其他图片。";
+"settings.artist.logo.loading" = "正在加载图片…";
+"settings.artist.logo.offset" = "垂直偏移";
+"settings.artist.logo.original" = "原始";
+"settings.artist.logo.percent" = "%.0f%";
+"settings.artist.logo.photos" = "从照片选择";
+"settings.artist.logo.points" = "%.1f 点";
+"settings.artist.logo.scale" = "缩放";
+"settings.artist.logo.stale" = "已保存的选择已变更。请关闭此面板后重新选择。";
+"settings.artist.logo.tint" = "着色";
+"settings.artist.logo.trim" = "裁剪透明边缘";
+"settings.artist.logo.unavailable" = "自定义 Logo 存储不可用。";
+"settings.artist.logo.white" = "白色";
+"settings.artist.logo.write_error" = "无法更新已保存的 Logo 选择。请检查存储空间后重试。";
 "settings.artist.logos.subtitle" = "取代艺人页上的名称";
 "settings.artist.logos.title" = "艺人标志";
 "settings.artist.more_in_nav.title" = "导航栏中的更多选项";
@@ -327,6 +355,7 @@
 "settings.artist.photo_fade.title" = "渐隐为模糊效果";
 "settings.artist.play.header" = "播放";
 "settings.artist.preview.a11y" = "艺人预览";
+"settings.artist.preview.logos" = "艺人 Logo";
 "settings.artist.share_in_header.title" = "页头中的分享按钮";
 "settings.artist.spotify_own.header" = "Spotify 自带";
 "settings.artist.tabs.header" = "标签";
@@ -1814,6 +1843,12 @@
 "settings.mod.storage.covers.usage" = "%lu 张专辑 · %@";
 "settings.mod.storage.footer" = "Spotify 会将缓存裁剪为你选择的大小，并保留已下载内容。缓存较小时，Pixie 可能需要先下载在线歌曲才能导出。";
 "settings.mod.storage.limit" = "显示缓存大小限制";
+"settings.mod.storage.logos" = "自定义艺人 Logo";
+"settings.mod.storage.logos.complete" = "已移除全部自定义艺人 Logo。";
+"settings.mod.storage.logos.confirm" = "移除全部自定义艺人 Logo？艺人将恢复使用自动 Logo 或名称。";
+"settings.mod.storage.logos.failed" = "无法移除自定义 Logo。你的选择未更改。";
+"settings.mod.storage.logos.incomplete" = "Logo 选择已移除，但仍有部分文件残留。请再次使用「全部移除」完成清理。";
+"settings.mod.storage.logos.usage" = "艺人：%lu · %@";
 "settings.mod.storage.open" = "打开 Spotify 存储设置";
 "settings.mod.storage.title" = "存储";
 "settings.mod.support" = "支持与诊断";
@@ -2705,8 +2740,10 @@
 "settings.player.audio_quality.title" = "音质";
 "settings.player.background.a11y" = "背景";
 "settings.player.background.animated" = "动态";
+"settings.player.background.black" = "纯黑";
 "settings.player.background.colors" = "颜色";
 "settings.player.background.fluid" = "流体";
+"settings.player.background.sheet" = "背景与可视化";
 "settings.player.background.still" = "静态";
 "settings.player.background.visualizer" = "可视化效果";
 "settings.player.behind.artwork" = "封面";
@@ -2731,6 +2768,8 @@
 "settings.player.connect_sheet_switcher.title" = "从视频切换器打开 Connect 面板";
 "settings.player.controls.footer" = "音量：在此 iPhone 上于控件下方显示滑块；当 Spotify 在其他设备上播放时，则显示扬声器的滑块。跟随封面：以正在播放歌曲的颜色为喜欢、随机播放和循环按钮着色。";
 "settings.player.controls.header" = "控制";
+"settings.player.cover_cd.subtitle" = "在专辑封面旁旋转的 CD";
+"settings.player.cover_cd.title" = "带 CD";
 "settings.player.disable_canvas.title" = "禁用 Canvas";
 "settings.player.expand_sticky_header.title" = "轻点展开固定页头";
 "settings.player.fluid.blur" = "模糊";
@@ -2813,6 +2852,7 @@
 "settings.player.no_clip.footer" = "全屏封面会用专辑封面铺满屏幕。在低电量模式或减弱动态效果时，封面背景保持静止。";
 "settings.player.no_clip.full_screen" = "全屏封面";
 "settings.player.no_clip.hold" = "保持背景静止";
+"settings.player.no_clip.sheet_note" = "这些设置仅在歌曲没有短片时生效。";
 "settings.player.no_clip.title" = "无片段的歌曲";
 "settings.player.not_playing" = "未播放";
 "settings.player.now_playing_bar.title" = "正在播放栏";
@@ -3315,8 +3355,10 @@
 "settings.tabbar.custom_bar.title" = "自定义标签栏";
 "settings.tabbar.custom_off.footer" = "关闭时，标签栏按 Spotify 自身的顺序显示其原有标签。你的列表会保留，以便再次开启时使用。";
 "settings.tabbar.custom_on.footer" = "拖动标签可移动位置。点按你添加的标签可重命名或更换图标，点按 Spotify 自带的标签可将其隐藏。";
+"settings.tabbar.drop" = "将标签拖到此处";
 "settings.tabbar.fade.subtitle" = "页面朝屏幕底部逐渐变暗，位于标签栏和正在播放栏后方";
 "settings.tabbar.fade.title" = "在标签栏下方渐隐";
+"settings.tabbar.fallback" = "当前没有可见的标签。在你显示某个标签之前，栏上会显示可用的默认标签。";
 "settings.tabbar.intro" = "拖移可重新排序，轻点可显示或隐藏。";
 "settings.tabbar.item.hidden.a11y" = "已隐藏";
 "settings.tabbar.item.hint_edit" = "打开该标签以进行编辑";
@@ -3326,7 +3368,9 @@
 "settings.tabbar.labels.icons_and_names" = "图标和名称";
 "settings.tabbar.labels.icons_only" = "仅图标";
 "settings.tabbar.minimized.hint" = "显示所有标签";
+"settings.tabbar.organize" = "拖动可移动标签。点按名称可编辑，点按勾选按钮可显示或隐藏。";
 "settings.tabbar.placement.apart" = "分开，位于右侧";
+"settings.tabbar.placement.main" = "主栏";
 "settings.tabbar.preset.albums" = "专辑";
 "settings.tabbar.preset.artists" = "艺人";
 "settings.tabbar.preset.audiobooks" = "有声书";
