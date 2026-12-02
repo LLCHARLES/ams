@@ -268,9 +268,23 @@ static UIButton *lyricsMenuIn(UIView *stage) {
             CGRect thumbnail = [drawn convertRect:drawn.bounds toLayer:host];
             UIView *header = self->_units[0].view;
             CGRect headerFrame = [header convertRect:header.bounds toView:self->_host];
-            if (CGRectGetMinY(thumbnail) < CGRectGetMaxY(headerFrame))
-                HARNESS_FAIL(@"compact lyrics thumbnail %@ overlaps header %@", NSStringFromCGRect(thumbnail), NSStringFromCGRect(headerFrame));
-            NSLog(@"[harness] rendered compact lyrics thumbnail %@ below header %@", NSStringFromCGRect(thumbnail), NSStringFromCGRect(headerFrame));
+            if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+                // A phone's header row is put away for the grabber: the thumbnail stands 22 pt under the grabber, as
+                // the Music app's collapsed artwork does (issue #95), over the band behind the row. Drawn, it is within
+                // the half point the thumbnail's transform rounds its move to.
+                UIView *pill = [firstOfClass(self->_host, @"SGRPlayerGrabber") valueForKey:@"pill"];
+                HARNESS_CHECK(pill.window);
+                CGRect grabber = [pill convertRect:pill.bounds toView:self->_host];
+                if (fabs(CGRectGetMinY(thumbnail) - CGRectGetMaxY(grabber) - 22) > 0.5)
+                    HARNESS_FAIL(@"compact lyrics thumbnail %@ is %.1f pt under the grabber %@, expected 22", NSStringFromCGRect(thumbnail),
+                                 CGRectGetMinY(thumbnail) - CGRectGetMaxY(grabber), NSStringFromCGRect(grabber));
+                NSLog(@"[harness] rendered compact lyrics thumbnail %@ 22 pt under the grabber %@", NSStringFromCGRect(thumbnail),
+                      NSStringFromCGRect(grabber));
+            } else {
+                if (CGRectGetMinY(thumbnail) < CGRectGetMaxY(headerFrame))
+                    HARNESS_FAIL(@"compact lyrics thumbnail %@ overlaps header %@", NSStringFromCGRect(thumbnail), NSStringFromCGRect(headerFrame));
+                NSLog(@"[harness] rendered compact lyrics thumbnail %@ below header %@", NSStringFromCGRect(thumbnail), NSStringFromCGRect(headerFrame));
+            }
             if (expandHolder) {
                 SGRPlayerToggleQueuePage();
                 UITableView *list = (id)SGRFindByIdentifier(compactOverlay, @"retrine.queue", NULL);

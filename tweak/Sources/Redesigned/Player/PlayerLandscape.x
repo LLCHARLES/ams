@@ -14,6 +14,7 @@
 // turn while the window is up. Spotify's own windows never turn.
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -21,6 +22,7 @@
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
+#import "PlayerCoverCD.h"
 
 static const CGFloat kSide = 32, kCoverGap = 16, kControlSide = 44, kColumnShare = 0.38;
 // The title and the controls beside the cover of a track without lines.
@@ -53,6 +55,7 @@ static __weak UIViewController *sg_player;
 @implementation SGRLandscapeLyricsController {
     SGRArtworkField *_field;
     UIImageView *_cover;
+    SGRPlayerCoverCDView *_cd;
     SGMarqueeLabel *_title, *_artist;
     UIStackView *_controls;
     UIButton *_play, *_close;
@@ -117,6 +120,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     [self.view addSubview:_field];
 
     _cover = [UIImageView new];
+    SGAlbumCoverMarkOwnedImageView(_cover);
     _cover.contentMode = UIViewContentModeScaleAspectFill;
     _cover.clipsToBounds = YES;
     _cover.layer.cornerRadius = SGRRadiusArtwork;
@@ -203,6 +207,11 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     CGFloat linesLeft = left + side + kSide;
     _stage.frame = CGRectMake(linesLeft, CGRectGetMinY(safe), CGRectGetMaxX(safe) - linesLeft, safe.size.height);
     _lyrics.frame = _stage.bounds;
+    BOOL decorate = _bare && SGFlag(SGRKeyPlayerCoverCD, NO);
+    if (!decorate && _cd) {
+        [_cd removeFromSuperview];
+        _cd = nil;
+    }
     if (!_bare) return;
 
     // The cover at the screen's height and the title and controls beside it, the two centered as one. The
@@ -211,6 +220,16 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     CGFloat info = MIN(kBareInfoWidth, safe.size.width - 3 * kSide - side);
     CGFloat x = CGRectGetMidX(safe) - (side + kSide + info) / 2;
     _cover.frame = CGRectMake(x, CGRectGetMidY(safe) - side / 2, side, side);
+    if (decorate) {
+        if (!_cd) {
+            _cd = [SGRPlayerCoverCDView new];
+            [self.view insertSubview:_cd belowSubview:_cover];
+        }
+        [_cd placeBehindSleeve:_cover inSlot:_cover.frame];
+        _cd.artwork = _cover.image;
+        SPTPlayerState *state = SGPlayerState();
+        _cd.playbackVisible = state.isPlaying && !state.isPaused;
+    }
     CGFloat infoLeft = x + side + kSide;
     textTop = CGRectGetMidY(safe) - (textHeight + kCoverGap + controlsHeight) / 2;
     _close.frame = CGRectMake(infoLeft + info - kControlSide + 12, textTop + (textHeight - kControlSide) / 2, kControlSide, kControlSide);
@@ -239,7 +258,12 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)artworkChanged {
     NSString *identity = nil;
     UIImage *art = SGRNowPlayingArtwork(NULL, &identity);
-    if (!art) return;
+    _cd.artwork = art;
+    if (!art) {
+        _cover.image = nil;
+        [_field clearArtwork];
+        return;
+    }
     // On the field's clock, so the cover and the colors behind it change as one.
     UIImageView *cover = _cover;
     [UIView transitionWithView:cover duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
@@ -298,6 +322,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)titleSettingsChanged:(NSNotification *)note { [self updateTitleForState:SGPlayerState()]; }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    if (_cd) _cd.playbackVisible = SGFlag(SGRKeyPlayerCoverCD, NO) && state.isPlaying && !state.isPaused;
     if (!state) return;
     [self updateBare:NO];
     [self updateTitleForState:state];
@@ -432,6 +457,12 @@ static void requestOrientations(UIWindowScene *scene, UIInterfaceOrientationMask
 void SGRPlayerLandscapeLinesChanged(void) {
     id screen = sg_window.rootViewController;
     if ([screen isKindOfClass:SGRLandscapeLyricsController.class]) [screen updateBare:YES];
+}
+
+void SGRPlayerLandscapeCoverStyleChanged(void) {
+    UIView *screen = sg_window.rootViewController.viewIfLoaded;
+    [screen setNeedsLayout];
+    [screen layoutIfNeeded];
 }
 
 // The scene of the player on screen; nil while it is closed, or opening or closing.

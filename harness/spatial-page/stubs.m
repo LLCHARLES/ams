@@ -2,6 +2,7 @@
 // a model on the phone and Sing off, and Shared/HeadGestures' motion, played from a script of the head's yaw
 // at 25 motions a second, as AirPods send them, while the preview listens.
 #import <CoreMotion/CoreMotion.h>
+#import "../album-covers/automatic-stills.h"
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Sing/Sing.h"

@@ -2,6 +2,8 @@
 // palette rendering and unused animation layers are doubles.
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
+#import "../album-covers/automatic-stills.h"
+#import "../harness-wait.h"
 #import "Core/SGCore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerEvents.h"
@@ -48,6 +50,7 @@ void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     [observers addObject:observer];
 }
 BOOL SGRedesignedUI(void) { return YES; }
+BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 void SGRequireClasses(NSArray<NSString *> *names) {
     for (NSString *name in names) CHECK(NSClassFromString(name));
 }
@@ -182,7 +185,11 @@ static void checkArtworkResume(UIImage *red, UIImage *blue) {
     CHECK(SGRNowPlayingArtwork(NULL, NULL) == current);
     method_setImplementation(method, original);
     imp_removeBlock(replacement);
-    [NSFileManager.defaultManager removeItemAtPath:pathA error:nil];
+    CHECK([NSFileManager.defaultManager removeItemAtPath:pathA error:nil]);
+    b.metadata = a.metadata;
+    state.track = b;
+    reportTrack();
+    CHECK(SGRNowPlayingArtwork(&uri, NULL) == current && [uri isEqual:b.URI.absoluteString]);
     [NSFileManager.defaultManager removeItemAtPath:pathB error:nil];
     puts("PASS: inactive A -> B -> A defers cover reads, resumes once and rejects the old A");
 }
@@ -205,6 +212,7 @@ static void checkBarArtworkResume(void) {
     state.track = a;
     UIImage *previous = square(UIColor.yellowColor), *current = square(UIColor.greenColor);
     imageView.image = previous;
+    SGRSetNowPlayingArtwork(previous, a.URI.absoluteString, SGRArtworkQualityLow);
     [bar viewDidLayoutSubviews];
     CHECK(SGRNowPlayingArtwork(NULL, NULL) == previous);
     reportTrack();
@@ -214,36 +222,14 @@ static void checkBarArtworkResume(void) {
     reportTrack();
     barReads = 0;
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-    // Wait for the first read while the bar still shows A, then install B without a layout or report.
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
-    while (barReads == 0 && deadline.timeIntervalSinceNow > 0)
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-    CHECK(barReads > 0 && SGRNowPlayingArtwork(NULL, NULL) == previous);
+    CHECK(SGRNowPlayingArtwork(NULL, NULL) == previous);
     imageView.image = current;
-    deadline = [NSDate dateWithTimeIntervalSinceNow:5];
-    while (SGRNowPlayingArtwork(NULL, NULL) != current && deadline.timeIntervalSinceNow > 0)
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
     NSString *uri = nil;
+    CHECK(SGRNowPlayingArtwork(&uri, NULL) == previous && [uri isEqual:a.URI.absoluteString]);
+    SGRSetNowPlayingArtwork(current, b.URI.absoluteString, SGRArtworkQualityLow);
     CHECK(SGRNowPlayingArtwork(&uri, NULL) == current && [uri isEqual:b.URI.absoluteString]);
 
-    // Schedule a fresh set for B before locking. When B is still current on activation, only the
-    // four new reads should run. The URI and foreground checks alone would let the old set run too.
-    state.track = a;
-    reportTrack();
-    state.track = b;
-    reportTrack();
-    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-    barReads = 0;
-    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-    __block BOOL drained = NO;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        drained = YES;
-    });
-    deadline = [NSDate dateWithTimeIntervalSinceNow:10];
-    while (!drained && deadline.timeIntervalSinceNow > 0)
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    CHECK(drained && barReads == 4 && SGRNowPlayingArtwork(&uri, NULL) == current && [uri isEqual:b.URI.absoluteString]);
-    puts("PASS: retry reads late bar artwork without layout and only the current activation's four reads run");
+    puts("PASS: activation preserves the displayed owner until a track-bound delivery");
 }
 
 int main(void) { @autoreleasepool {
@@ -315,6 +301,75 @@ int main(void) { @autoreleasepool {
     CHECK([retainedIdentity isEqual:exactIdentity] && fieldIs(field, 0, 1));
     checkArtworkResume(red, blue);
     checkBarArtworkResume();
+    // The replacement can be absent or unreadable; neither keeps a removed choice published.
+    __block BOOL clearedNotice = NO;
+    id clearToken = [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (!SGRNowPlayingArtwork(NULL, NULL)) clearedNotice = YES;
+        }];
+    SGFixtureAlbum = @"spotify:album:0000000000000000000009";
+    state.track = [BridgeTrack new];
+    for (NSDictionary *metadata in @[@{@"album_uri":SGFixtureAlbum},
+                                      @{@"album_uri":SGFixtureAlbum, @"image_url":@"https://127.0.0.1:0/image/offline"}]) {
+        clearedNotice = NO;
+        SGFixtureStill = [NSURL fileURLWithPath:path];
+        state.track.URI = [NSURL URLWithString:metadata[@"image_url"] ? @"spotify:track:offline" : @"spotify:track:noart1"];
+        state.track.metadata = metadata;
+        reportTrack();
+        NSDate *stillDeadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        NSString *choiceURI = nil;
+        while ((!SGRNowPlayingArtwork(&choiceURI, NULL) || ![choiceURI isEqual:state.track.URI.absoluteString]) && stillDeadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        CHECK(SGRNowPlayingArtwork(&choiceURI, NULL) != nil && [choiceURI isEqual:state.track.URI.absoluteString]);
+        SGFixtureStill = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:SGFixtureAlbum];
+        NSDate *clearDeadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (!clearedNotice && clearDeadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        CHECK(clearedNotice && SGRNowPlayingArtwork(NULL, NULL) == nil);
+    }
+    SGRSetNowPlayingArtwork(red, nil, SGRArtworkQualityLow);
+    CHECK(SGRNowPlayingArtwork(NULL, NULL) == nil);
+    UIView *card = [UIView new], *holder = [UIView new];
+    card.accessibilityIdentifier = @"SPTNowPlayingBar";
+    holder.accessibilityIdentifier = @"Encore.ImageView";
+    [bar.view addSubview:card];
+    [card addSubview:holder];
+    UIImageView *screenCover = [UIImageView new];
+    [holder addSubview:screenCover];
+    for (id albumEvent in @[SGFixtureAlbum, @"replace", NSNull.null]) {
+        SGFixtureStill = [NSURL fileURLWithPath:path];
+        state.track.URI = [NSURL URLWithString:@"spotify:track:chosen"];
+        state.track.metadata = @{@"album_uri":SGFixtureAlbum};
+        reportTrack();
+        screenCover.image = square(UIColor.yellowColor);
+        [bar viewDidLayoutSubviews];
+        __block NSString *chosenURI = nil;
+        HARNESS_AWAIT(SGRNowPlayingArtwork(&chosenURI, NULL) && [chosenURI isEqual:state.track.URI.absoluteString]);
+        UIImage *choice = SGRNowPlayingArtwork(NULL, NULL);
+        state.track.URI = [NSURL URLWithString:@"spotify:track:awaiting"];
+        state.track.metadata = @{};
+        if (albumEvent == NSNull.null) state.track = nil;
+        reportTrack();
+        [bar viewDidLayoutSubviews];
+        CHECK(SGRNowPlayingArtwork(NULL, NULL) == choice);
+        SGFixtureStill = [albumEvent isEqual:@"replace"] ? [NSURL fileURLWithPath:[path stringByAppendingString:@".replacement"]] : nil;
+        clearedNotice = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:albumEvent == NSNull.null ? nil : SGFixtureAlbum
+            userInfo:@{SGAlbumCoverChangedURIsKey:@[SGFixtureAlbum]}];
+        __block BOOL delivered = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ delivered = YES; });
+        HARNESS_AWAIT(delivered);
+        CHECK(clearedNotice && !SGRNowPlayingArtwork(NULL, NULL));
+        if (!state.track) break;
+        screenCover.image = square(UIColor.greenColor);
+        [bar viewDidLayoutSubviews];
+        SGRSetNowPlayingArtwork(screenCover.image, state.track.URI.absoluteString, SGRArtworkQualityLow);
+        NSString *publishedURI = nil;
+        CHECK(SGRNowPlayingArtwork(&publishedURI, NULL) == screenCover.image && [publishedURI isEqual:state.track.URI.absoluteString]);
+    }
+    SGFixtureAlbum = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:clearToken];
     [NSNotificationCenter.defaultCenter removeObserver:token];
     method_setImplementation(getter, original);
     imp_removeBlock(replacement);

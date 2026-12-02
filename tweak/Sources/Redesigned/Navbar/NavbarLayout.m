@@ -15,61 +15,91 @@ static NSString *const kNavbarSplit = @"spotifyglass.redesign.navbar.apart";
 static NSString *const kNavbarSplitWas = @"spotifyglass.redesign.navbar.split";
 
 // Only property list types go in, so a corrupt read cannot be anything but an array of dictionaries.
-static NSArray *listOfKind(NSString *key, Class kind) {
-    NSArray *list = [NSUserDefaults.standardUserDefaults arrayForKey:key];
+static NSArray *listOfKind(NSUserDefaults *store, NSString *key, Class kind) {
+    NSArray *list = [store arrayForKey:key];
     for (id item in list) if (![item isKindOfClass:kind]) return @[];
     return list ?: @[];
 }
 
 NSArray<NSDictionary *> *SGRNavbarLayout(void) {
-    return listOfKind(kNavbarLayout, NSDictionary.class);
+    return listOfKind(NSUserDefaults.standardUserDefaults, kNavbarLayout, NSDictionary.class);
 }
 
 void SGRSetNavbarLayout(NSArray<NSDictionary *> *layout) {
     [NSUserDefaults.standardUserDefaults setObject:layout ?: @[] forKey:kNavbarLayout];
 }
 
-// A tab of the mod's own leaves the bar's list with its entry; one of Spotify's is named by its identity. The bar's order
-// is kept: it was the order on the right. A hidden tab was shown nowhere, set apart or not, and stays where it is,
-// hidden: the split list shows whatever is on it, so the bar looks as it did.
-void SGRMigrateNavbarSplit(void) {
-    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    if (![store objectForKey:kNavbarSplitWas]) return;
-    if ([store objectForKey:kNavbarSplit]) {
-        [store removeObjectForKey:kNavbarSplitWas];
-        return;
-    }
-    NSMutableOrderedSet<NSString *> *split = [NSMutableOrderedSet orderedSetWithArray:listOfKind(kNavbarSplitWas, NSString.class)];
-    NSMutableArray<NSDictionary *> *layout = [NSMutableArray array], *apart = [NSMutableArray array];
-    for (NSDictionary *entry in SGRNavbarLayout()) {
+static NSDictionary *stockEntry(id ident) {
+    return [ident isKindOfClass:NSString.class] ? @{SGRNavbarID:ident, SGRNavbarTitle:ident} : @{SGRNavbarID:ident};
+}
+
+SGRNavbarGroups *SGRReadNavbarGroups(NSUserDefaults *store, NSArray *stock) {
+    NSMutableArray *main = [NSMutableArray array], *apart = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableOrderedSet *legacy = [NSMutableOrderedSet orderedSet];
+    if (![store objectForKey:kNavbarSplit])
+        [legacy addObjectsFromArray:listOfKind(store, kNavbarSplitWas, NSString.class)];
+    for (NSDictionary *entry in listOfKind(store, kNavbarSplit, NSDictionary.class)) {
         NSString *ident = entry[SGRNavbarID];
-        BOOL listed = [ident isKindOfClass:NSString.class] && [split containsObject:ident];
-        if (listed) [split removeObject:ident];
-        if (!listed || [entry[SGRNavbarHidden] boolValue]) {
-            [layout addObject:entry];
-            continue;
-        }
-        if (entry[SGRNavbarURI]) [apart addObject:entry];
-        else {
-            [layout addObject:entry];
-            [apart addObject:@{SGRNavbarID: ident, SGRNavbarTitle: entry[SGRNavbarTitle] ?: ident}];
+        if (![ident isKindOfClass:NSString.class] || [seen containsObject:ident]) continue;
+        [seen addObject:ident];
+        [apart addObject:entry];
+    }
+    for (NSDictionary *entry in listOfKind(store, kNavbarLayout, NSDictionary.class)) {
+        NSString *ident = entry[SGRNavbarID];
+        if (![ident isKindOfClass:NSString.class] || [seen containsObject:ident]) continue;
+        [seen addObject:ident];
+        BOOL moved = [legacy containsObject:ident] && ![entry[SGRNavbarHidden] boolValue];
+        [legacy removeObject:ident];
+        [(moved ? apart : main) addObject:entry];
+    }
+    for (id ident in stock) {
+        if ([seen containsObject:ident]) continue;
+        [seen addObject:ident];
+        [([legacy containsObject:ident] ? apart : main) addObject:stockEntry(ident)];
+        [legacy removeObject:ident];
+    }
+    for (NSString *ident in legacy) [apart addObject:stockEntry(ident)];
+    return @[main, apart];
+}
+
+NSArray<NSArray<NSDictionary *> *> *SGRVisibleNavbarGroups(SGRNavbarGroups *groups, NSArray *stock, BOOL custom, BOOL *fallback) {
+    NSMutableArray *main = [NSMutableArray array], *apart = [NSMutableArray array];
+    if (custom) for (NSUInteger i = 0; i < groups.count; i++) {
+        for (NSDictionary *entry in groups[i]) {
+            if ([entry[SGRNavbarHidden] boolValue] || (!entry[SGRNavbarURI] && ![stock containsObject:entry[SGRNavbarID]])) continue;
+            [(i ? apart : main) addObject:entry];
         }
     }
-    // Spotify's tabs the bar's list never named stood where Spotify put them: in Spotify's order, not the old list's,
-    // which was saved from a set and so in none.
-    NSArray<NSString *> *stock = SGRNavbarStock();
-    NSArray<NSString *> *rest = [split.array sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        NSUInteger ia = [stock indexOfObject:a], ib = [stock indexOfObject:b];
-        return ia < ib ? NSOrderedAscending : ia > ib ? NSOrderedDescending : NSOrderedSame;
-    }];
-    for (NSString *ident in rest) [apart addObject:@{SGRNavbarID: ident, SGRNavbarTitle: ident}];
-    SGRSetNavbarLayout(layout);
-    SGRSetNavbarSplit(apart);
-    [store removeObjectForKey:kNavbarSplitWas];
+    BOOL empty = !main.count && !apart.count;
+    if (fallback) *fallback = custom && empty && stock.count;
+    if (empty) for (id ident in stock) [main addObject:stockEntry(ident)];
+    return @[main, apart];
+}
+
+void SGRSaveNavbarGroups(SGRNavbarGroups *groups) {
+    CFPreferencesSetMultiple((__bridge CFDictionaryRef)@{kNavbarLayout:groups[0], kNavbarSplit:groups[1]},
+                             (__bridge CFArrayRef)@[kNavbarSplitWas], kCFPreferencesCurrentApplication,
+                             kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    SGRRefreshTabBar();
+}
+
+NSString *SGRStockTabTitle(NSString *title) {
+    if (![title isEqual:@"검색하기"]) return title;
+    NSString *uri = SGRNavbarStockURIs()[title];
+    return [uri isEqual:@"spotify:search"] || [uri isEqual:@"spotify:find"] ? @"검색" : title;
+}
+
+NSString *SGRNavbarEntryTitle(NSDictionary *entry) {
+    NSString *title = entry[SGRNavbarTitle], *ident = entry[SGRNavbarID];
+    if (![ident isKindOfClass:NSString.class]) return nil;
+    if (entry[SGRNavbarURI]) return title.length ? title : entry[SGRNavbarURI];
+    if (title.length && ![title isEqual:ident]) return title;
+    return SGRStockTabTitle(ident);
 }
 
 NSArray<NSDictionary *> *SGRNavbarSplit(void) {
-    return listOfKind(kNavbarSplit, NSDictionary.class);
+    return listOfKind(NSUserDefaults.standardUserDefaults, kNavbarSplit, NSDictionary.class);
 }
 
 void SGRSetNavbarSplit(NSArray<NSDictionary *> *split) {
@@ -77,11 +107,32 @@ void SGRSetNavbarSplit(NSArray<NSDictionary *> *split) {
 }
 
 NSArray<NSString *> *SGRNavbarStock(void) {
-    return listOfKind(kNavbarStock, NSString.class);
+    return listOfKind(NSUserDefaults.standardUserDefaults, kNavbarStock, NSString.class);
 }
 
 void SGRSetNavbarStock(NSArray<NSString *> *stock) {
     [NSUserDefaults.standardUserDefaults setObject:stock ?: @[] forKey:kNavbarStock];
+}
+
+NSNotificationName const SGRNavbarStockDidChange = @"SGRNavbarStockDidChange";
+static NSArray *sg_stockSlots, *sg_stockIDs;
+static BOOL sg_fullyLabelled;
+
+void SGRObserveNavbarStock(NSArray *slots, BOOL fullyLabelled) {
+    if ([slots isEqual:sg_stockSlots] && fullyLabelled == sg_fullyLabelled) return;
+    sg_stockSlots = [slots copy];
+    sg_fullyLabelled = fullyLabelled;
+    NSMutableArray *ids = [NSMutableArray array];
+    for (id key in slots) if ([key isKindOfClass:NSString.class]) [ids addObject:key];
+    sg_stockIDs = ids;
+    if (fullyLabelled && slots.count && ![slots isEqual:SGRNavbarStock()]) SGRSetNavbarStock(slots);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNavbarStockDidChange object:nil];
+    });
+}
+
+NSArray *SGRCurrentNavbarStock(BOOL includeAnonymousSlots) {
+    return (includeAnonymousSlots ? sg_stockSlots : sg_stockIDs) ?: SGRNavbarStock();
 }
 
 // Read again from Spotify every launch, so it is not stored. Read and written on the main thread only.

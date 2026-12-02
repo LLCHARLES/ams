@@ -19,6 +19,9 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CommonCrypto/CommonDigest.h>
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#if !SGR_COVER_BASELINE
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#endif
 #import "cover-seams.h"
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
@@ -42,6 +45,12 @@ NSURL *SGDataRoot(NSSearchPathDirectory directory) {
 @implementation _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView @end
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
 @implementation _TtC12Element_List18CollectionViewCell @end
+#if !SGR_COVER_BASELINE
+@interface FixturePresentation : UIImageView <SGAlbumCoverPresentation>
+@end
+@implementation FixturePresentation
+@end
+#endif
 
 static const CGFloat kWidth = 402, kHeroHeight = 430;
 
@@ -825,6 +834,30 @@ static void checkRebuiltUndersized(void) {
     HARNESS_CHECK(picture.image == replacement.image);
     NSLog(@"[harness] PASS rebuilt header: the retired artwork view's late pictures ignored, with the cover element gone for a "
           "pass and back undersized; the replacement followed once sized and filled on its own passes");
+#if !SGR_COVER_BASELINE
+    extern NSString *SGFixtureAlbum;
+    extern NSURL *SGFixtureStill;
+    __attribute__((objc_precise_lifetime)) UIViewController *owner = [UIViewController new];
+    owner.restorationIdentifier = fixtureURI;
+    owner.view = page;
+    SGFixtureAlbum = fixtureURI;
+    SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    UIImage *custom = solidRedCover();
+    HARNESS_CHECK([UIImagePNGRepresentation(custom) writeToURL:SGFixtureStill atomically:YES]);
+    [page setNeedsLayout]; [page layoutIfNeeded];
+    UIImage *original = replacement.image;
+    replacement.image = nil;
+    FixturePresentation *overlay = [[FixturePresentation alloc] initWithFrame:replacement.bounds];
+    overlay.image = custom;
+    [replacement addSubview:overlay];
+    [page setNeedsLayout]; [page layoutIfNeeded];
+    [overlay removeFromSuperview];
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+    SGFixtureStill = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:fixtureURI userInfo:@{SGAlbumCoverChangeKindKey:SGAlbumCoverChangeStill}];
+    HARNESS_CHECK(picture.image == original && [hero valueForKey:@"shownPicture"] == original);
+    SGFixtureAlbum = nil;
+#endif
 }
 
 int main(int argc, char *argv[]) {
@@ -841,6 +874,34 @@ int main(int argc, char *argv[]) {
             HARNESS_CHECK(picture.image == current.image);
             p.source.image = solidLightCover();
             if (picture.image != current.image) HARNESS_FAIL(@"Retired header cover replaced the hero");
+#if !SGR_COVER_BASELINE
+            extern NSString *SGFixtureAlbum;
+            extern NSURL *SGFixtureStill;
+            __attribute__((objc_precise_lifetime)) UIViewController *owner = [UIViewController new];
+            owner.restorationIdentifier = fixtureURI;
+            owner.view = p.page;
+            SGFixtureAlbum = fixtureURI;
+            SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+            HARNESS_CHECK([UIImageJPEGRepresentation(solidLightCover(), 1) writeToURL:SGFixtureStill atomically:YES]);
+            UIImage *original = current.image;
+            [p.hero followCover:current];
+            HARNESS_CHECK(picture.image == original && [p.hero valueForKey:@"shownPicture"] != original);
+            current.image = nil;
+            HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+            SGFixtureStill = nil;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:nil userInfo:@{SGAlbumCoverChangeKindKey:SGAlbumCoverChangeStill}];
+            HARNESS_CHECK([p.hero valueForKey:@"shownPicture"] == original);
+            Page empty = makePage(nil);
+            owner.view = empty.page;
+            SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+            HARNESS_CHECK([UIImageJPEGRepresentation(solidRedCover(), 1) writeToURL:SGFixtureStill atomically:YES]);
+            [empty.hero followCover:empty.source];
+            HARNESS_AWAIT(fieldOf(empty).paletteColor != nil);
+            HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+            SGFixtureStill = nil;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:fixtureURI userInfo:@{SGAlbumCoverChangeKindKey:SGAlbumCoverChangeStill}];
+            HARNESS_CHECK(!fieldOf(empty).paletteColor && ![empty.hero valueForKey:@"shownPicture"]);
+#endif
             checkRebuiltUndersized();
             return 0;
         }

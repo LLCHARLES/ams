@@ -75,6 +75,8 @@
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Player.h"
+#import "PlayerCoverSlot.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "PlayerLyricLine.h"
 
 // Where the clip starts dissolving into its foot, as a share of its height.
@@ -1402,20 +1404,24 @@ static void fadeCoverMask(CALayer *covers, CALayer *mask, float opacity, BOOL an
 // the list by its alpha as they come and go, cannot bring the cover back. Asked again for where it is going,
 // it does nothing, so the field's layout passes do not cut a fade short.
 static void setCoverShown(BOOL shown, BOOL animated) {
+    SGRPlayerRefreshCoverSpin();
     CALayer *covers = shown ? sg_maskedCovers : SGRPlayerCoverList().layer;
     if (!covers) return;
     CALayer *mask = covers.mask;
     BOOL ours = mask && mask == sg_coverMask;
     if (shown) {
-        sg_maskedCovers = nil;
         if (!ours) return;
-        // A newer fade ends this one early, and the mask stays for it.
+        // Keep ownership through the fade: an opaque backdrop may need the cover back before it ends.
+        if (mask.opacity == 1 && SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) return;
         fadeCoverMask(covers, mask, 1, animated, ^{
-            if (covers.mask == mask && sg_maskedCovers != covers) covers.mask = nil;
+            if (covers.mask == mask && mask.opacity == 1) {
+                covers.mask = nil;
+                if (sg_maskedCovers == covers) sg_maskedCovers = nil;
+            }
         });
         return;
     }
-    if (covers == sg_maskedCovers || (mask && !ours)) return;
+    if ((ours && covers == sg_maskedCovers && mask.opacity == 0) || (mask && !ours)) return;
     if (!mask) {
         mask = [CALayer layer];
         mask.backgroundColor = UIColor.blackColor.CGColor;
@@ -1438,10 +1444,15 @@ BOOL SGRPlayerCoverHidden(void) {
     return !coverWanted();
 }
 
+BOOL SGRPlayerMotionOwnsSlot(UIView *slot) {
+    return !coverWanted() || (sg_coverClip && sg_coverClip.superview == slot);
+}
+
 void SGRPlayerLyricStageTakesCover(BOOL takes) {
     if (takes == sg_stageTakesCover) return;
     sg_stageTakesCover = takes;
-    setCoverShown(coverWanted(), YES);
+    SGRPlayerCoverRolesChanged();
+    setCoverShown(coverWanted(), SGRPlayerBackgroundFromArtwork(SGRPlayerBackground()));
 }
 
 void SGRPlayerMotionFieldLaidOut(void) {
@@ -1469,6 +1480,7 @@ static void attachCoverClip(void) {
         UIView *cover = SGRPlayerShowingCover();
         if (!cover) return;
         [cover addSubview:clip];
+        SGRPlayerRefreshCoverSlot(cover, nil);
         holder = cover;
     }
     if (!CGRectEqualToRect(clip.frame, holder.bounds)) clip.frame = holder.bounds;
@@ -1631,6 +1643,7 @@ static void clearForReplacement(BOOL animated, BOOL fieldClipFollows) {
     sg_motion = nil;
     if (old && !fieldClipFollows) SGRPlayerLyricClipChanged();
     sg_coverClip = nil;
+    if (old || inCover) SGRPlayerCoverRolesChanged();
     sg_shown = nil;
     sg_stillOf = nil;
     sg_motionFile = nil;
@@ -1675,6 +1688,7 @@ static void showInCover(NSString *track, NSURL *file, UIImage *poster) {
 // it is seen. `name` is what the log calls it.
 static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMotionView *motion)) {
     sg_motion = [[SGRPlayerMotionView alloc] initWithFrame:CGRectZero];
+    SGRPlayerCoverRolesChanged();
     sg_shown = track;
     SGRPlayerMotionView *motion = sg_motion;
     __weak SGRPlayerMotionView *weakMotion = motion;   // the clip holds the block
@@ -1729,11 +1743,14 @@ BOOL SGRPlayerStillOn(void) {
 // the Kit has is this track's own and at least kStillLeastPixels wide; YES while this track's still shows. The same
 // picture again changes nothing, and another picture of the track is drawn in place.
 static BOOL showStill(void) {
-    if (!consumerVisible() || !SGRPlayerStillOn() || ![sg_noClip isEqualToString:sg_track] || !clipWanted()) return NO;
     NSString *uri = nil, *identity = nil;
     UIImage *picture = SGRNowPlayingArtwork(&uri, &identity);
+    if (!consumerVisible() || !SGRPlayerStillOn() || ![sg_noClip isEqualToString:sg_track] || !clipWanted() ||
+        ![uri isEqualToString:sg_track] || !picture.CGImage || picture.size.width * picture.scale < kStillLeastPixels) {
+        if (sg_stillOf && ![sg_stillOf isEqual:identity]) clear(NO);
+        return NO;
+    }
     BOOL showing = sg_stillOf && [sg_shown isEqualToString:sg_track];
-    if (![uri isEqualToString:sg_track] || !picture.CGImage || picture.size.width * picture.scale < kStillLeastPixels) return showing;
     if (showing) {
         if (![identity isEqualToString:sg_stillOf]) {
             [sg_motion showStill:picture];
@@ -1786,14 +1803,16 @@ void SGRPlayerMotionLyricsChanged(void) {
 }
 
 static void videoSurface(id unit, BOOL attached) {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_block_t update = ^{
         BOOL was = videoShowing();
         if (attached) [sg_videos addObject:unit];
         else [sg_videos removeObject:unit];
         if (videoShowing() == was) return;
         SGLog(@"redesign player: Spotify's video %@", was ? @"gone, the clip looked up again" : @"showing, the clip away");
-        [sg_follower restart];
-    });
+        // Track the surface now, but never take a clip view down inside Spotify's callback.
+        dispatch_async(dispatch_get_main_queue(), ^{ [sg_follower restart]; });
+    };
+    if (NSThread.isMainThread) update(); else dispatch_async(dispatch_get_main_queue(), update);
 }
 
 // A skip on screen leaves the last clip a moment for the next one's to cross over, and the same track
@@ -1817,6 +1836,7 @@ static BOOL beginTrack(NSString *track) {
     // The Visualizer standing in for the last track's missing clip goes with the lookup this walk starts.
     SGRPlayerVisualiserUpdate();
     if (wanted && [track isEqualToString:sg_shown]) return YES;
+    if (!wanted && !sg_motion && !sg_coverClip) return NO;
     // The clip on screen is another track's: it waits kHandOver for the next one to cross over it, but its
     // recovery stops here, at once, so a failure during the handover is not played again behind the next track.
     [sg_motion handover];
@@ -1832,16 +1852,13 @@ static BOOL beginTrack(NSString *track) {
 }
 
 void SGRPlayerBackgroundDidChange(void) {
-    // A clip left playing under black or a photo would keep the cover masked until the next track.
-    clear(YES);
+    sg_begun++;
+    sg_noClip = nil;
+    if (sg_motion || sg_coverClip) clear(SGRPlayerBackgroundFromArtwork(SGRPlayerBackground()));
     [sg_follower restart];
-    SGRPlayerVisualiserUpdate();
 }
 
-#pragma mark - the ⋯ menu's switch (Shared/Player/SpeedPitch.h)
-
-// Fluid, Animated and the Visualizer share the field, so the menu moves between them without a restart. The
-// other backgrounds are a field of another kind, chosen on the Player page (PlayerSettings.m).
+#pragma mark - the sound panel's artwork switch (Shared/Player/SpeedPitch.h)
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) {
     SGRPlayerBackgroundKind kind = SGRPlayerBackground();
     return sg_follower && kind >= SGRPlayerBackgroundFluid && SGRPlayerBackgroundFromArtwork(kind);
@@ -1852,14 +1869,12 @@ BOOL SGPlayerMenuAnimatedArtwork(void) {
 }
 
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
-    if (!SGPlayerMenuOffersAnimatedArtwork() || on == SGPlayerMenuAnimatedArtwork()) return;
-    SGRSetPlayerBackground(on ? SGRPlayerBackgroundAnimated : SGRPlayerBackgroundFluid);
-    SGLog(@"redesign player: animated artwork switched %@ from the menu", on ? @"on" : @"off");
-    // The playing track is let go, and looked up again when switched on.
-    clear(YES);
-    [sg_follower restart];
-    // From the Visualizer, whose hills go.
-    SGRPlayerVisualiserUpdate();
+    if (!SGPlayerMenuOffersAnimatedArtwork()) return;
+    SGRPlayerBackgroundKind current = SGRPlayerBackground();
+    SGRPlayerBackgroundKind choice = on ? SGRPlayerBackgroundAnimated :
+        (current == SGRPlayerBackgroundAnimated ? SGRPlayerBackgroundFluid : current);
+    SGRSelectPlayerBackground(choice, nil, nil);
+    if (choice != current) SGLog(@"redesign player: animated artwork switched %@ from the menu", on ? @"on" : @"off");
 }
 
 static void lifecycleChanged(NSNotificationName name) {
@@ -1917,9 +1932,6 @@ static void lifecycleChanged(NSNotificationName name) {
 %ctor {
     if (!SGRedesignedUI()) return;
     SGRPlayerReconcileFallbackSwitches();
-    // The artwork's own choice under black or a photo, so going back to Animated finds the follower ready.
-    SGRPlayerBackgroundKind background = SGRPlayerArtworkBackground();
-    if (background < SGRPlayerBackgroundFluid) return;
     sg_videos = [NSHashTable weakObjectsHashTable];
     // Here rather than on the clip's view, which is gone while they hold it off: the track is walked again
     // as these conditions change. Power and thermal state can be reported off the main thread, which must not wait for main
@@ -1944,6 +1956,8 @@ static void lifecycleChanged(NSNotificationName name) {
         return beginTrack(uri);
     } found:^(NSString *uri, NSURL *file) {
         if (!consumerVisible()) return;
+        if (file && SGFlag(SGRKeyAnimatedCoversEverywhere, NO))
+            [SGRExtraCovers() resolved:file source:sg_follower.foundSource track:uri album:SGTrackAlbumURI(SGPlayerState().track)];
         sg_noClip = file ? nil : uri;
         SGRPlayerHoldField();
         if (file) {

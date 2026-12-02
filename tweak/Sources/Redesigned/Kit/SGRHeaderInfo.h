@@ -16,6 +16,7 @@
 // Ownership: the page that adds it; it keeps only weak references to Spotify's controls.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "Shared/AnimatedArtwork/SGArtistLogos.h"
 
 extern const CGFloat SGRHeaderInfoBottom;     // 14, under the content
 extern const CGFloat SGRHeaderInfoTitleRise;  // 56, of the content over the picture
@@ -80,8 +81,13 @@ BOOL SGRPageFullCover(NSString *key);
 // A picture drawn in the title's place, such as an artist's logo; the title stays its spoken name. nil
 // draws the title again.
 - (void)showTitleImage:(UIImage *)image;
+- (void)showTitleImage:(UIImage *)image trimRect:(CGRect)rect adjustments:(SGArtistLogoAdjustments)a;
+@property (nonatomic, copy) dispatch_block_t chooseLogo;
+@property (nonatomic, copy) dispatch_block_t titleGeometryChanged;
+@property (nonatomic, copy) dispatch_block_t titleOwnerMoved;
 // The height the content wants at `width`, from the top of the title to the bottom of the description.
 - (CGFloat)contentHeightForWidth:(CGFloat)width;
+- (CGFloat)titleHeightForWidth:(CGFloat)width;
 // Where the content starts, from the top; 0 keeps it on the bottom edge. Content that would then run past the
 // bottom goes back on the bottom edge.
 @property (nonatomic) CGFloat pinnedTop;

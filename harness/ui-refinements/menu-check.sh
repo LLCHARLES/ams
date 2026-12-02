@@ -17,6 +17,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -I"$SRC/Redesigned/Album" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/AlbumPlaysMenu.m" "$OUT/AlbumRows.m" "$HERE/menu-check.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
     "$SRC/Redesigned/Album/AlbumSpotifyCounts.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
     "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Album/AlbumPlaysText.m" "$SRC/Core/SGLocalize.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation "$SRC/Core/SGDataRoot.m" -o "$APP/Contents/MacOS/ui-refinements-menu-check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'

@@ -57,7 +57,6 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
-#import "Shared/Player/SpeedPitch.h"
 #import "Player.h"
 #import "PlayerLyricLine.h"
 #import "PlayerLyricStages.h"
@@ -204,7 +203,7 @@ static NSDictionary *noActions(void) {
 - (void)setBlurred:(BOOL)blurred animated:(BOOL)animated;
 - (void)appear:(BOOL)animated;
 - (void)disappear:(void (^)(void))done;
-- (void)stopPreview;
+- (void)stopRendering;
 @end
 
 @implementation SGRVisualiserView {
@@ -215,7 +214,7 @@ static NSDictionary *noActions(void) {
     UIVisualEffectView *_lyricsBlur;
     CADisplayLink *_link;
     NSTimer *_wakeTimer; // no display link while silent; only checks for newly published sound
-    BOOL _reading, _idle, _inactive, _previewStopped;
+    BOOL _reading, _idle, _inactive, _stopped;
     float _front[kBands], _back[kBands], _peak, _pulse;
     uint64_t _generation;
     CFTimeInterval _fresh, _last;
@@ -333,7 +332,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     _lyricFront = lyricLabels.firstObject;
     _lineIndex = -1;
     _words.hidden = YES;
-    [self applyColors:@[UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor]];
+    [self resetColors];
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     for (NSNotificationName name in @[NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
@@ -362,8 +361,8 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     if (_reading) needReader(NO);
 }
 
-- (void)stopPreview {
-    _previewStopped = YES;
+- (void)stopRendering {
+    _stopped = YES;
     _palette++; // invalidate a palette already being computed off the main thread
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
@@ -371,7 +370,6 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [self setMoving:NO];
     [_wakeTimer invalidate];
     _wakeTimer = nil;
-    [self removeFromSuperview];
 }
 
 #pragma mark - color
@@ -388,6 +386,10 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     _waveShape.strokeColor = lit(colors[4], kGlow, kGlowSaturation).CGColor;
     if (_clouds) [self applyCloudColors];
     [_stage setColours:colors];
+}
+
+- (void)resetColors {
+    [self applyColors:@[UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor, UIColor.darkGrayColor]];
 }
 
 - (void)applyCloudColors {
@@ -409,7 +411,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 }
 
 - (void)artworkChanged {
-    if (_previewStopped) return;
+    if (_stopped) return;
     NSUInteger generation = ++_palette; // nil/new-track artwork invalidates an outstanding palette too
     NSString *uri = nil, *identity = nil;
     UIImage *image = SGRNowPlayingArtwork(&uri, &identity);
@@ -423,7 +425,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [_stage setCover:recordImage identity:recordImage ? identity : nil];
     // Hills draws the cover's palette; the lyric styles draw the same hills, so they read the cover too.
     if (_style != SGRHills && !readsLyrics(_style)) image = recordImage;
-    if (!image) return;
+    if (!image) { [self resetColors]; return; }
     SGRPaletteRequest request = {.flow = YES};
     __weak SGRVisualiserView *weakSelf = self;
     [SGRPalette paletteForImage:image request:request completion:^(SGRPalette *palette) {
@@ -790,7 +792,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 #pragma mark - moving
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    if (_previewStopped) return;
+    if (_stopped) return;
     NSString *uri = SGURIString(state.track.URI);
     if (![_trackURI isEqualToString:uri]) {
         _trackURI = [uri copy];
@@ -859,7 +861,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 // stopped. While the player animates, it comes back once the animation is expected to be over.
 - (void)updateMotion {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateMotion) object:nil];
-    if (_previewStopped) return;
+    if (_stopped) return;
     BOOL front = !_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     BOOL may = self.window && !self.hidden && front && !NSProcessInfo.processInfo.lowPowerModeEnabled
         && !SGRVisualiserStandsDownFor(NSProcessInfo.processInfo.thermalState);
@@ -1266,7 +1268,8 @@ static SGRVisualiserShuffle *sg_shuffle;
 static SGRVisualiserView *sg_preview;
 
 void SGRPlayerVisualiserPreviewStop(void) {
-    [sg_preview stopPreview];
+    [sg_preview stopRendering];
+    [sg_preview removeFromSuperview];
     sg_preview = nil;
 }
 
@@ -1300,16 +1303,16 @@ static void layOut(SGRArtworkField *field) {
 void SGRPlayerVisualiserUpdate(void) {
     SGRPlayerReconcileFallbackSwitches();
     SGRArtworkField *field = SGRPlayerField();
+    if (!field.window && !sg_view) return;
     if (!sg_shuffle) sg_shuffle = [SGRVisualiserShuffle new];
     if (SGRPlayerBackground() != SGRPlayerBackgroundAnimated) [sg_shuffle stopWaiting];
-    // Not over an Animated artwork clip still playing: the Player page can change the choice under it, which the
-    // player takes up when it next starts.
-    BOOL wanted = SGRPlayerVisualiserShowing() && field && !SGRPlayerMotionShowing();
+    BOOL wanted = field.window && SGRPlayerVisualiserShowing() && !SGRPlayerMotionShowing();
     if (!wanted) {
         SGRVisualiserView *old = sg_view;
         if (!old) return;
         sg_view = nil;
         old.ownsCover = NO;
+        [old stopRendering];
         if (old.window) [old disappear:^{ [old removeFromSuperview]; }];
         else [old removeFromSuperview];
         // The hills were what held the field still (PlayerField.x).
@@ -1338,18 +1341,4 @@ void SGRVisualiserIgnoreHeatChanged(void) {
     SGRPlayerVisualiserUpdate();
     [sg_view updateMotion];
     [sg_preview updateMotion];
-}
-
-#pragma mark - the ⋯ menu's switch
-
-void SGRPlayerMenuSetBackground(SGRPlayerBackgroundKind kind) {
-    SGRPlayerBackgroundKind current = SGRPlayerBackground();
-    if (!SGPlayerMenuOffersAnimatedArtwork() || kind < SGRPlayerBackgroundFluid || kind == current) return;
-    // Animated's own switch lets the clip go or looks it up, and calls back here.
-    if (kind == SGRPlayerBackgroundAnimated || current == SGRPlayerBackgroundAnimated) SGPlayerMenuSetAnimatedArtwork(kind == SGRPlayerBackgroundAnimated);
-    if (kind != SGRPlayerBackgroundAnimated) SGRSetPlayerBackground(kind);
-    // The log keeps the English names; SGRPlayerBackgroundNames is translated for the page.
-    SGLog(@"redesign player: background switched to %@ from the menu", @[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer"][(NSUInteger)kind]);
-    SGRPlayerHoldField();
-    SGRPlayerVisualiserUpdate();
 }

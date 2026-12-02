@@ -33,6 +33,7 @@
 // the landscape screen of PlayerLandscape.x never goes up (iPhone only), so a turn only lays the columns out again.
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "Core/SGCore.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
@@ -177,6 +178,10 @@ static void reportPlayerGeometry(void) {
           geometryIn(host, play), geometryIn(host, queue), geometryIn(host, volume), geometryIn(host, slider));
 }
 
+BOOL SGRPlayerReplacedCoverList(UIView *list) {
+    return list && list == sg_replacedCoverList;
+}
+
 // Restore the actual list we faded to full visibility, not a transient alpha captured during presentation.
 static void replaceCoverList(BOOL replaced) {
     UIView *list = replaced ? SGRPlayerCoverList() : nil;
@@ -185,6 +190,7 @@ static void replaceCoverList(BOOL replaced) {
         sg_replacedCoverList = list;
     }
     if (list) list.alpha = 0;
+    SGRPlayerRefreshCoverSpin();
 }
 
 #pragma mark - the wide player's control column
@@ -345,6 +351,8 @@ static BOOL keepsTitle(void) {
 @property (nonatomic, readonly) UIImageView *cover;
 @property (nonatomic, readonly) UIView *stage;       // holds the lines' view alone, or the two columns' queue
 @property (nonatomic, readonly) SGRKaraokeView *lyrics;
+// The lines' view, made if need be, wherever it is, without putting it in the stage.
+@property (nonatomic, readonly) SGRKaraokeView *lines;
 // The lines' view if it has been made, wherever it is, without putting it in the stage.
 @property (nonatomic, readonly) SGRKaraokeView *madeLyrics;
 @end
@@ -364,6 +372,7 @@ static BOOL keepsTitle(void) {
     _thumb.accessibilityLabel = SGL(@"settings.player.lyrics.thumb_a11y", @"Show the player");
     _thumb.accessibilityTraits = UIAccessibilityTraitButton;
     _cover = [[UIImageView alloc] initWithFrame:CGRectZero];
+    SGAlbumCoverMarkOwnedImageView(_cover);
     _cover.contentMode = UIViewContentModeScaleAspectFill;
     _cover.clipsToBounds = YES;
     _cover.layer.cornerCurve = kCACornerCurveContinuous;
@@ -439,7 +448,7 @@ static BOOL keepsTitle(void) {
 // Made on the first tap and kept afterward: it measures the song for its width before it can place a
 // line, so a view built again on every tap would show nothing for the first frames. Out of the window
 // it costs nothing -- its display link only runs while it is in one.
-- (SGRKaraokeView *)lyrics {
+- (SGRKaraokeView *)lines {
     if (!_lyrics) {
         _lyrics = [[SGRKaraokeView alloc] initWithFrame:_stage.bounds];
         _lyrics.sizePlace = SGRLyricsPlacePlayer;
@@ -449,9 +458,15 @@ static BOOL keepsTitle(void) {
         _lyrics.keepsSing = YES;
         [self updateRendering];
     }
-    if (_lyrics.superview != _stage) [_stage addSubview:_lyrics];
-    _lyrics.frame = _stage.bounds;
     return _lyrics;
+}
+
+- (SGRKaraokeView *)lyrics {
+    SGRKaraokeView *lines = self.lines;
+    // Sized before it enters the window, so the rows it restores there are placed for the stage it is in.
+    lines.frame = _stage.bounds;
+    if (lines.superview != _stage) [_stage addSubview:lines];
+    return lines;
 }
 
 @end
@@ -506,8 +521,10 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
     UIView *header = sg_header.viewIfLoaded;
     CGFloat contentTop = CGRectGetMinY(area);
     if ([header isDescendantOfView:host]) contentTop = MAX(contentTop, CGRectGetMaxY(SGFrameIn(header, host)));
-    // During a resize the artwork band can extend behind the stationary header.
-    BOOL bandBehindHeader = contentTop > CGRectGetMinY(area);
+    // During an iPad window's resize the artwork band can extend behind the stationary header, which the thumbnail then
+    // stays under. A phone's band reaches behind its header too, but there the row is put away for the grabber, and a
+    // row left showing anything is a live row, which the thumbnail stands under below.
+    BOOL bandBehindHeader = contentTop > CGRectGetMinY(area) && host.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone;
     if (host.window) contentTop = MAX(contentTop, CGRectGetMinY(SGRPlayerVisibleSafeArea(host)));
     CGRect row = untransformed(info, host), bar = untransformed(duration, host);
     if (wide) {
@@ -595,9 +612,32 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
 // moved beside the thumbnail would run into the controls it moved toward, so PlayerTitle.x narrows it by as much.
 // How far the queue page's list has moved from rest (positive up): the thumbnail and the title row ride with it.
 static CGFloat sg_pageShift;
+// Where they are seen as the page turns away from where they are wanted: they keep there until they are hidden
+// (settleRide), whatever the list does meanwhile. NAN when they are where the page wants them.
+static CGFloat sg_heldShift = NAN;
 
 static CGFloat pageShift(void) {
-    return sg_open && sg_queuePage && !sg_wide ? MIN(sg_pageShift, kRideMostUp) : 0;
+    if (!sg_open || sg_wide) return 0;
+    if (!isnan(sg_heldShift)) return sg_heldShift;
+    return sg_queuePage ? MIN(sg_pageShift, kRideMostUp) : 0;
+}
+
+// The page turns to the queue (`queue`; `back`: before it was gone, its list where it was) or to the lines: the
+// thumbnail and the title row hold where they are seen unless that is where the page coming wants them, at rest or
+// riding the list. Whether they have to move.
+static BOOL turnRide(BOOL queue, BOOL back) {
+    CGFloat from = pageShift();
+    if (queue && !back) sg_pageShift = 0;
+    sg_queuePage = queue;
+    sg_heldShift = NAN;
+    CGFloat to = pageShift();
+    sg_heldShift = from != to ? from : NAN;
+    return from != to;
+}
+
+// Hidden, they go where the page wants them.
+static void settleRide(void) {
+    sg_heldShift = NAN;
 }
 
 static void placeTitleRow(SGRLyricsLayout l) {
@@ -794,12 +834,13 @@ static void letLinesSeek(SGRPlayerLyricsOverlay *overlay, BOOL seek) {
 static void setAlone(BOOL alone, BOOL animated);
 
 // Keeping the title, the lines alone rest their sung line where the Music app's does (kAloneLineTop); otherwise at
-// their own share of the height.
+// their own share of the height. Wherever the lines are: a page turn anchors them before they enter the stage.
 static void anchorLines(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
     BOOL fixed = sg_alone && keepsTitle() && !l.wide;
-    UIView *player = overlay.superview ?: overlay.lyrics.window;
-    CGFloat sung = MAX(1, round(player.bounds.size.height * kSungLineShare - overlay.lyrics.lineAscent));
-    overlay.lyrics.anchorTop = fixed ? MAX(1, kAloneLineTop - CGRectGetMinY(l.stage)) : l.wide || sg_alone ? 0 : sung;
+    SGRKaraokeView *lines = overlay.lines;
+    UIView *player = overlay.superview ?: lines.window;
+    CGFloat sung = MAX(1, round(player.bounds.size.height * kSungLineShare - lines.lineAscent));
+    lines.anchorTop = fixed ? MAX(1, kAloneLineTop - CGRectGetMinY(l.stage)) : l.wide || sg_alone ? 0 : sung;
 }
 
 // A sheet, a menu or an alert over the player: the top controller on screen is not one the player is drawn
@@ -1071,43 +1112,122 @@ static UIViewController *queuePageOf(SGRPlayerLyricsOverlay *overlay) {
 // (linesFlicked); once the lines follow the song again, a tap under them can bring the controls back.
 static void armLines(SGRPlayerLyricsOverlay *overlay) {
     sg_flickedAlone = NO;
-    overlay.lyrics.browsingBegan = nil;
-    overlay.lyrics.browsingFlicked = ^(CGFloat velocity) { linesFlicked(velocity); };
-    overlay.lyrics.browsingEnded = ^{ sg_flickedAlone = NO; };
+    SGRKaraokeView *lines = overlay.lines;
+    lines.browsingBegan = nil;
+    lines.browsingFlicked = ^(CGFloat velocity) { linesFlicked(velocity); };
+    lines.browsingEnded = ^{ sg_flickedAlone = NO; };
 }
 
-// The one column's stage shows the lines or the queue page, crossfading when animated. The one going leaves the stage,
-// so the lines' display link stops while the queue shows and the queue's list stops asking for covers.
-static void fillStage(SGRPlayerLyricsOverlay *overlay, BOOL queue, BOOL animated) {
-    // Made the first time the queue is asked for; the lines alone never make it.
-    UIView *page = queue ? queuePageOf(overlay).view : ((UIViewController *)objc_getAssociatedObject(overlay, &kQueuePageKey)).viewIfLoaded;
-    UIView *lines = overlay.madeLyrics;
-    BOOL wasIn = queue ? page.superview == overlay.stage : lines.superview == overlay.stage;
-    UIView *going = queue ? lines : page;
-    BOOL fades = animated && going.superview == overlay.stage;
-    UIView *showing = queue ? page : overlay.lyrics;   // the lines' getter puts them in the stage
-    if (queue && !wasIn) [overlay.stage addSubview:page];
-    if (!wasIn) showing.alpha = fades ? 0 : 1;
-    showing.frame = overlay.stage.bounds;
-    showing.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    if (!queue) armLines(overlay);
-    void (^swap)(void) = ^{
-        showing.alpha = 1;
-        going.alpha = 0;
-    };
-    void (^gone)(BOOL) = ^(BOOL finished) {
-        // The lines faded back in by their alpha: their corner buttons' glass drawn again (SGRRefreshGlass).
-        if (fades && !queue && sg_open && !sg_queuePage) [overlay.madeLyrics refreshGlass];
-        // Shown again before the fade ended: it stays.
-        if (sg_open && !sg_wide && sg_queuePage == (going == page)) return;
-        if (going.superview == overlay.stage) [going removeFromSuperview];
+// The latest turn of the one column's stage: a turn asked for before the last one ended takes over from it, and the
+// last one's completions do nothing more.
+static NSUInteger sg_stageTurn;
+
+// Another owner takes the stage (the page opening or closing, the two columns' side column): the turn running gives it
+// up, and none of its completions touches the stage, its pages or what it carried again.
+static void abandonStageTurn(void);
+
+// The stage's fade outs still running, whichever turn began them, and what they fade: on screen until they end, though
+// its alpha already reads 0. Once the last one ends, what the latest turn waits for them to hide goes on.
+static NSUInteger sg_fadesOut;
+static NSCountedSet<UIView *> *sg_fadingOut;
+static void (^sg_afterFadesOut)(void);
+
+static BOOL onScreen(UIView *view) {
+    return view.alpha > 0 || [sg_fadingOut containsObject:view];
+}
+
+static void fadeOut(NSArray<UIView *> *views) {
+    if (!sg_fadingOut) sg_fadingOut = [NSCountedSet set];
+    for (UIView *view in views) [sg_fadingOut addObject:view];
+    sg_fadesOut++;
+    SGRAnimate(SGRMotionFade, ^{
+        for (UIView *view in views) view.alpha = 0;
+    }, ^(BOOL finished) {
+        for (UIView *view in views) [sg_fadingOut removeObject:view];
+        if (--sg_fadesOut) return;
+        void (^next)(void) = sg_afterFadesOut;
+        sg_afterFadesOut = nil;
+        if (next) next();
+    });
+}
+
+static void abandonStageTurn(void) {
+    sg_stageTurn++;
+    sg_afterFadesOut = nil;
+}
+
+// One turn of the stage from `going` to `coming`.
+typedef struct {
+    UIView *stage, *coming, *going;
+    BOOL comingIn;                // `coming` was in the stage before this turn
+    BOOL animated;
+    void (^place)(void);          // lays the stage out for `coming`
+    void (^prepare)(void);        // readies `coming` at its place, before it is laid out
+    NSArray<UIView *> *carried;   // what stands over the stage with the page (the thumbnail, the title row)
+    void (^settle)(void);         // moves `carried` while it is hidden; nil when it stays where it is
+    void (^arrive)(void);         // `carried`'s alpha with `coming`, faded in with it
+    void (^shown)(void);          // once `coming` has faded in
+} SGRStageTurn;
+
+// The stage turns as the Music app turns its lyrics and its queue: `going` fades out whole where it stands, as the
+// stage is laid out for `coming` under it, and only then does `coming` fade in, laid out where it stays before it is
+// seen, so the two are never drawn together and nothing moves under the eye. What is carried and has to move goes out
+// with `going` and moves while hidden. Turned again before that ended, each fades from the alpha on screen, and a page
+// coming back before it was gone is not readied again: it is still as it was drawn. `going` leaves the stage once
+// gone, its alpha given back for its next turn in.
+static void turnStage(SGRStageTurn t) {
+    NSUInteger turn = ++sg_stageTurn;
+    UIView *stage = t.stage, *coming = t.coming, *going = t.going;
+    // Where `going` stands, in the outermost view holding the stage (the window), which laying the stage out leaves be.
+    UIView *outer = stage;
+    while (outer.superview) outer = outer.superview;
+    BOOL held = going && going.superview == stage;
+    CGRect stood = [stage convertRect:going.frame toView:outer];
+    if (t.place) t.place();
+    if (held) going.frame = [stage convertRect:stood fromView:outer];
+    BOOL back = t.animated && t.comingIn;
+    // Sized and readied before it enters the stage (and the window), so what it places on entering is placed for here.
+    [UIView performWithoutAnimation:^{
+        coming.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        coming.frame = stage.bounds;
+        if (t.prepare && !back) t.prepare();
+        if (!t.comingIn) coming.alpha = 0;
+        if (coming.superview != stage) [stage addSubview:coming];
+        [coming layoutIfNeeded];
+    }];
+    void (^fadeIn)(void) = ^{
+        if (going.superview == stage) [going removeFromSuperview];
         going.alpha = 1;
+        if (t.settle) [UIView performWithoutAnimation:t.settle];
+        void (^arrival)(void) = ^{
+            coming.alpha = 1;
+            if (t.arrive) t.arrive();
+        };
+        if (!t.animated) {
+            arrival();
+            return;
+        }
+        SGRAnimate(SGRMotionFade, arrival, ^(BOOL finished) {
+            if (finished && turn == sg_stageTurn && t.shown) t.shown();
+        });
     };
-    if (fades) SGRAnimate(SGRMotionFade, swap, gone);
-    else {
-        swap();
-        gone(YES);
+    // `going`, and what is carried when it has to move, wait until they are off the screen: until they fade out now, or
+    // until a fade out a turn before this one began has ended, which removing or moving them now would show. Nothing to
+    // hide, the turn goes on at once, taking over whatever was fading out from where it is drawn.
+    NSMutableArray<UIView *> *hiding = [NSMutableArray array];
+    if (held && onScreen(going)) [hiding addObject:going];
+    if (t.settle) for (UIView *view in t.carried) if (onScreen(view)) [hiding addObject:view];
+    if (!t.animated || !hiding.count) {
+        sg_afterFadesOut = nil;
+        fadeIn();
+        return;
     }
+    sg_afterFadesOut = ^{
+        if (turn == sg_stageTurn) fadeIn();
+    };
+    NSMutableArray<UIView *> *fading = [NSMutableArray array];
+    for (UIView *view in hiding) if (view.alpha > 0) [fading addObject:view];
+    if (fading.count) fadeOut(fading);
 }
 
 // The layout the queue page was last placed with, for moving the thumbnail and the title row as its list scrolls.
@@ -1116,7 +1236,8 @@ static SGRLyricsLayout sg_pageLayout;
 static void ridePage(void) {
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
     SGRLyricsLayout l = sg_pageLayout;
-    if (!overlay.superview || sg_moving || !l.ok || !sg_open || !sg_queuePage) return;
+    // Held through a turn, they wait until they are hidden to ride again.
+    if (!overlay.superview || sg_moving || !l.ok || !sg_open || !sg_queuePage || !isnan(sg_heldShift)) return;
     overlay.thumb.transform = pageThumbTransform(l);
     placeTitleRow(l);
     CGFloat alpha = pageRideAlpha(l);
@@ -1139,10 +1260,39 @@ static void configurePage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
 // Back to rest, the thumbnail and the title row seen whole.
 static void stopRiding(void) {
     sg_pageShift = 0;
+    sg_heldShift = NAN;
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
     if (overlay.thumb.alpha < 1 && !sg_alone) overlay.thumb.alpha = 1;
     UIView *info = sg_info.viewIfLoaded;
     if (info && info.alpha < 1 && !sg_alone) info.alpha = 1;
+}
+
+// The one column's stage shows the lines or the queue page. The one going leaves the stage, so the lines' display link
+// stops while the queue shows and the queue's list stops asking for covers. `turn` brings what the caller moves with
+// the page (its place, what it carries); the pages are filled in here, the queue readied with the room over its toggles
+// in `l`.
+static void fillStage(SGRPlayerLyricsOverlay *overlay, BOOL queue, SGRLyricsLayout l, SGRStageTurn turn) {
+    // Made the first time the queue is asked for; the lines alone never make it.
+    UIView *page = queue ? queuePageOf(overlay).view : ((UIViewController *)objc_getAssociatedObject(overlay, &kQueuePageKey)).viewIfLoaded;
+    UIView *lines = overlay.madeLyrics;
+    UIView *coming = queue ? page : lines;
+    turn.stage = overlay.stage;
+    turn.going = queue ? lines : page;
+    turn.comingIn = coming && coming.superview == overlay.stage;
+    if (!queue) {
+        // Made if need be, and put in the stage by the turn only once sized and anchored for it.
+        coming = overlay.lines;
+        armLines(overlay);
+        if (l.ok) turn.prepare = ^{ anchorLines(overlay, l); };
+        turn.shown = ^{
+            // The lines faded back in by their alpha: their corner buttons' glass drawn again (SGRRefreshGlass).
+            if (sg_open && !sg_queuePage) [overlay.madeLyrics refreshGlass];
+        };
+    } else if (l.ok) {
+        turn.prepare = ^{ configurePage(overlay, l); };
+    }
+    turn.coming = coming;
+    turnStage(turn);
 }
 
 // The open page turns from the lines to the queue or back, the thumbnail and the title row staying where they are.
@@ -1150,22 +1300,43 @@ static void switchPage(BOOL queue) {
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(sg_host, &kOverlayKey);
     if (!sg_open || sg_wide || sg_queuePage == queue || !overlay.superview) return;
     setAlone(NO, NO);
-    stopRiding();
-    sg_queuePage = queue;
+    UIView *page = ((UIViewController *)objc_getAssociatedObject(overlay, &kQueuePageKey)).viewIfLoaded;
+    // Turned back to the queue before it was gone, its list is where it was and the thumbnail and title row ride on it
+    // again; otherwise they stand at rest. Until they are hidden they stay where they are seen.
+    BOOL back = queue && page.superview == overlay.stage;
+    BOOL moves = turnRide(queue, back);
     // The queue's stage starts at the thumbnail's top, the lines' under the title row.
     SGRLyricsLayout l = layoutIn(sg_host, NO);
-    if (l.ok) {
-        place(overlay, sg_host, l);
-        overlay.thumb.transform = thumbTransform(l);
-        placeTitleRow(l);
+    SGRStageTurn turn = {.animated = YES};
+    if (!l.ok) {
+        // Nothing to measure them by (the cover's cell built again): seen whole at rest, for the next layout pass to place.
+        stopRiding();
+    } else {
+        UIView *info = sg_info.viewIfLoaded;
+        NSArray<UIView *> *carried = info ? @[overlay.thumb, info] : @[overlay.thumb];
+        void (^pose)(void) = ^{
+            overlay.thumb.transform = pageThumbTransform(l);
+            placeTitleRow(l);
+        };
+        turn.place = ^{
+            place(overlay, sg_host, l);
+            pose();
+        };
+        turn.carried = carried;
+        if (moves) turn.settle = ^{
+            settleRide();
+            pose();
+        };
+        turn.arrive = ^{
+            CGFloat alpha = sg_queuePage ? pageRideAlpha(l) : 1;
+            for (UIView *view in carried) view.alpha = alpha;
+        };
     }
-    fillStage(overlay, queue, YES);
-    if (queue && l.ok) configurePage(overlay, l);
+    fillStage(overlay, queue, l, turn);
     if (queue) {
         [sg_rest invalidate];
         sg_rest = nil;
     } else {
-        if (l.ok) anchorLines(overlay, l);
         restartRest();
     }
     SGRPlayerLyricsChanged();
@@ -1192,6 +1363,7 @@ static void setOpen(BOOL open, BOOL animated) {
         return;
     }
     NSUInteger generation = ++sg_openGeneration;
+    abandonStageTurn();
     if (!open) setAlone(NO, NO);
     // Closing from a scrolled queue page, the thumbnail flies home from where the list carried it.
     CGFloat riding = pageShift();
@@ -1216,8 +1388,7 @@ static void setOpen(BOOL open, BOOL animated) {
         overlay.cover.image = SGRNowPlayingArtwork(NULL, NULL);
         overlay.stage.alpha = 0;
         overlay.stage.transform = entering;
-        fillStage(overlay, sg_queuePage, NO);
-        if (sg_queuePage) configurePage(overlay, l);
+        fillStage(overlay, sg_queuePage, l, (SGRStageTurn){.animated = NO});
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -1320,6 +1491,7 @@ static UIViewController *queueListOf(SGRPlayerLyricsOverlay *overlay) {
 // The side column shows the lines or the queue, crossfading when animated; the one going leaves the column, so the
 // lines' display link stops while the queue shows.
 static void showSide(SGRPlayerLyricsOverlay *overlay, BOOL lyrics, BOOL animated) {
+    abandonStageTurn();
     UIView *queue = queueListOf(overlay).view;
     UIView *showing = lyrics ? overlay.lyrics : queue, *going = lyrics ? queue : overlay.madeLyrics;
     if (showing.superview != overlay.stage) {
@@ -1383,6 +1555,7 @@ static void orderForVoiceOver(UIView *host, UIView *overlay) {
 
 static void leaveWide(UIView *host) {
     if (!sg_wide) return;
+    abandonStageTurn();
     sg_wide = NO;
     sg_open = NO;
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);

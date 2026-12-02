@@ -43,13 +43,24 @@ void SGAlbumQueueMarkSource(UIView *view) {}
 // Redesigned/Album/AlbumPlaysMenu.x: a track's plays in its ⋯ menu belong to the native menu, not to the page.
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {}
 #import "Redesigned/Album/AlbumSpotifyCounts.h"
+#import "Core/SGPrefs.h"
+#import "../harness-fail.h"
 #import "../motion/no-recording-lookup.h"
 void SGRAlbumPlaysMarkSpotifyMenu(NSString *trackURI, SGRAlbumCountPage *page) {}
+dispatch_block_t barsIndexReply;
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"] && !body) {
-        NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track": @[
-            @{@"uri": @"spotify:track:5673WA8EEUSPx1ir26lhGW"}]}]} options:0 error:nil];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ done(json, 200, nil); });
+        BOOL bars = [NSProcessInfo.processInfo.arguments containsObject:@"playing-bars"];
+        if (bars && !SGFlag(@"spotifyglass.redesign.album.trackNumbers", NO)) HARNESS_FAIL(@"bars requested album metadata with numbers off");
+        NSMutableArray *tracks = [NSMutableArray array];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"two-digits"]) for (int i = 1; i <= 9; i++)
+            [tracks addObject:@{@"uri": [NSString stringWithFormat:@"spotify:track:%022d", i]}];
+        [tracks addObject:@{@"uri": @"spotify:track:5673WA8EEUSPx1ir26lhGW"}];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"duplicate-uri"]) [tracks addObject:tracks.lastObject];
+        if (bars) [tracks addObject:@{@"uri": @"spotify:track:000000000000000000000x"}];
+        NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track": tracks}]} options:0 error:nil];
+        if (bars) dispatch_async(dispatch_get_main_queue(), ^{ barsIndexReply = ^{ done(json, 200, nil); }; });
+        else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ done(json, 200, nil); });
         return ^{};
     }
     NSLog(@"[harness] unexpected Spotify network request");

@@ -271,7 +271,6 @@ int main(void) {
         rgb(0xFFFFFF, @"late A color cannot repaint B");
 
         trackURI = @"spotify:track:one";
-        [observer playerStateDidChange:SGPlayerState()];
         coverTrack = trackURI; cover = [UIImage new];
         [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
         deliver(0, UIColor.cyanColor);
@@ -282,13 +281,25 @@ int main(void) {
         show(b);
         rgb(0xFFFFFF, @"player close restores page");
         show(player);
+        UIImage *replacement = [UIImage new];
+        cover = replacement;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+        cover = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+        rgb(0x123456, @"clearing the playing artwork restores the picked accent");
+        deliver(0, UIColor.yellowColor);
+        rgb(0x123456, @"a cleared cover's late palette cannot recolor the same track");
+        cover = replacement;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+        deliver(0, UIColor.cyanColor);
+        rgb(0x00FFFF, @"the same image can supply an accent again after a clear");
         trackURI = @"spotify:track:two";
-        [observer playerStateDidChange:SGPlayerState()];
-        rgb(0x123456, @"new track without cover falls back to pick");
+        rgb(0x00FFFF, @"playback can advance while the same displayed cover supplies the accent");
         coverTrack = trackURI; cover = [UIImage new];
         [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
         trackURI = @"spotify:track:three";
-        [observer playerStateDidChange:SGPlayerState()];
+        cover = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
         deliver(0, UIColor.yellowColor);
         rgb(0x123456, @"late previous track palette ignored");
 

@@ -11,15 +11,16 @@
 - (UIWindow *)window { return self.spotify.window; }
 @end
 static SGRMenuItems menuItems;
+static TestMenuButton *button;
 static SGRMenuKind menuKind;
 UIButton *SGRSystemMenuButtonIn(UIView *host, UIView *spotify, SGRMenuItems lead, SGRMenuItems items, SGRMenuKind kind) {
-    static TestMenuButton *button;
     if (!button) button = [TestMenuButton buttonWithType:UIButtonTypeSystem];
     button.spotify = spotify;
     menuItems = [items copy]; menuKind = [kind copy];
     return button;
 }
 NSString *SGRFireControl(UIControl *control) { return @"not fired"; }
+void SGRShowLyricsSync(NSString *track) {}
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *key) { return nil; }
 UIColor *SGRPrimary(void) { return UIColor.labelColor; }
 BOOL SGRStarAddOn(void) { return NO; }
@@ -28,7 +29,7 @@ UIAction *SGRLyricsSearchAction(NSString *track) {
 }
 // LyricsStyle.m and PlayerQueue.m: the lyrics style submenu and Playing Next, whose own items are not under test.
 UIMenu *SGRLyricsStyleMenu(NSString *title) { return [UIMenu menuWithTitle:title children:@[]]; }
-void SGRPlayerShowQueue(UIView *from) {}
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 // Audio effects owns its settings sheet; this lane exercises the lyrics menu.
 void SGDSPShowSettingsSheet(UIView *from) {}
 NSString *SGDSPSummary(void) { return @"Off"; }
@@ -47,8 +48,13 @@ NSArray *SGLyricsOrder(void) { return @[]; }
 SGLyricsProvider *SGLyricsProviderFor(NSString *key) { return nil; }
 NSNotificationName const SGLyricsOffersDidChangeNotification = @"harness.offers";
 void SGPresentPopover(UIViewController *panel, UIView *from) {}
-SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundFluid; }
-void SGRPlayerMenuSetBackground(SGRPlayerBackgroundKind kind) {}
+static SGRPlayerBackgroundKind background;
+SGRPlayerBackgroundKind SGRPlayerBackground(void) { return background; }
+NSArray *SGRPlayerPrimaryBackgroundNames(void) { return @[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer", @"Pure Black", @"Your Photo"]; }
+NSArray *SGRVisualiserStyleIDs(void) { return @[@"builtin:cut"]; }
+NSArray *SGRVisualiserStyleNames(void) { return @[@"Cut"]; }
+NSString *SGRVisualiserStyle(void) { return @"builtin:cut"; }
+dispatch_block_t SGRPlayerBackgroundPresentation(UIView *source, BOOL (^current)(UIView *)) { return ^{}; }
 
 static void tap(UIAction *action) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -65,15 +71,18 @@ void SGTestRedesignMenu(void) {
     SGRPlayerMenuInTitleRow(title);
     SGTestAssert(menuItems != nil, @"redesign ⋯ is put in the title row with the player's items");
     SGTestPiPState(NO, NO, NO);
-    NSArray *items = menuItems();
-    // Sound, Audio effects, the song's card and block, PiP, Playing Next, Search Lyrics, Lyrics Style, then the two backgrounds the
-    // player is not showing.
-    SGTestAssert(items.count == 11 && [((UIAction *)items.lastObject).title isEqual:@"Lyrics Source"] && [((UIAction *)items[0]).title isEqual:@"Speed, Pitch & Reverb"]
+    NSArray *items = menuItems(button);
+    SGTestAssert(items.count == 10 && [((UIAction *)items.lastObject).title isEqual:@"Lyrics Source"] && [((UIAction *)items[0]).title isEqual:@"Speed, Pitch & Reverb"]
         && [((UIAction *)items[1]).title isEqual:@"Audio effects"]
         && [((UIAction *)items[2]).title isEqual:@"Share Song Card"] && [((UIAction *)items[5]).title isEqual:@"Playing Next"]
         && [((UIAction *)items[6]).title isEqual:@"Search Lyrics"] && [items[7] isKindOfClass:UIMenu.class]
         && [menuKind() isEqual:@"track"],
-        @"redesign preserves sound, queue, lyric search, lyric style and alternate artwork items");
+        @"redesign preserves sound, queue, lyric search, lyric style and background items");
+    for (NSString *subtitle in @[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer · Cut", @"Pure Black", @"Your Photo"]) {
+        UIAction *item = (UIAction *)menuItems(button)[8];
+        SGTestAssert([item.title isEqual:@"Background"] && [item.subtitle isEqual:subtitle], @"live background choice when rebuilding the song menu");
+        if (background != SGRPlayerBackgroundPhoto) background++;
+    }
     UIAction *pip = items[4];
     SGTestAssert([pip.title isEqual:@"Open lyrics Picture in Picture"] && !(pip.attributes & UIMenuElementAttributesDisabled),
         @"redesign exposes enabled action even when launch flag is off");
@@ -81,15 +90,17 @@ void SGTestRedesignMenu(void) {
     tap(pip);
     SGTestAssert(SGTestDisabledAlerts() == alerts + 1, @"redesign disabled entry explains activation");
     SGTestPiPState(YES, NO, NO);
-    tap(menuItems()[4]);
+    tap((UIAction *)menuItems(button)[4]);
     SGTestAssert(SGLyricsPiPStarting(), @"redesign open invokes user-started shared engine");
-    pip = menuItems()[4];
+    pip = (UIAction *)menuItems(button)[4];
     SGTestAssert([pip.title isEqual:@"Close lyrics Picture in Picture"], @"redesign rebuild labels pending start as close");
     tap(pip);
     SGTestAssert(!SGLyricsPiPStarting(), @"redesign close cancels starting session");
     SGTestPiPState(YES, YES, NO);
-    SGTestAssert([((UIAction *)menuItems()[4]).title isEqual:@"Close lyrics Picture in Picture"], @"redesign active entry is close");
+    SGTestAssert([((UIAction *)menuItems(button)[4]).title isEqual:@"Close lyrics Picture in Picture"], @"redesign active entry is close");
     SGTestSetTrack(@"spotify:episode:episode", nil);
-    SGTestAssert(menuItems().count == 6 && [menuKind() isEqual:@"episode"], @"podcast keeps PiP and Playing Next, and still excludes lyric search and style");
+    items = menuItems(button);
+    SGTestAssert(items.count == 5 && [menuKind() isEqual:@"episode"] && [((UIAction *)items[4]).title isEqual:@"Background"] &&
+        [((UIAction *)items[4]).subtitle isEqual:@"Your Photo"], @"podcast keeps PiP, Playing Next and Background, and excludes lyric search and style");
     SGTestPiPState(NO, NO, NO);
 }

@@ -1,5 +1,6 @@
 #import "LyricsPiPBackground.h"
 #import "LyricsPiPFrame.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/LyricsBackground/LyricsBackground.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Player/PlayerState.h"
@@ -23,7 +24,7 @@
 
 static NSArray *sourceFor(NSString *track, SGShownTrack *shown) {
     // Never use SGLastTrack's persisted last-song fallback, even while the player is loading.
-    NSString *url = shown.current && [shown.uri isEqual:track] ? shown.artworkURL.absoluteString : nil;
+    NSString *url = shown.current && [shown.uri isEqual:track] ? (SGAlbumCoverStillURL(shown.albumURI) ?: shown.artworkURL).absoluteString : nil;
     return @[track ?: @"", url ?: @""];
 }
 

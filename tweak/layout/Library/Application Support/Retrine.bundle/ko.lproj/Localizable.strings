@@ -90,7 +90,7 @@
 "settings.onboarding.look.redesigned.untested" = "Apple Music과 비슷한 모양입니다. iOS %@에서는 테스트되지 않았습니다.";
 "settings.onboarding.report_bug" = "버그 신고";
 "settings.onboarding.restart" = "Spotify 다시 시작";
-"settings.onboarding.split_tabs.subtitle" = "원하는 탭(예: 대기열)을 오른쪽 끝에 별도의 막대로 분리해 둘 수 있습니다.\n모양 및 탐색 › 탭 막대 › 탭 분리";
+"settings.onboarding.split_tabs.subtitle" = "탭을 ‘오른쪽에 따로 분리’로 옮기면 별도의 막대에 표시됩니다.\n모양 및 탐색 › 탭 막대";
 "settings.onboarding.start" = "듣기 시작";
 "settings.onboarding.tips.airpods.text" = "고개를 두 번 끄덕이거나 가로저어 신호음과 함께 음악을 제어할 수 있습니다. 어느 모양에서든 사용할 수 있습니다.\nSpotify 외부 및 기기 › AirPods 제스처";
 "settings.onboarding.tips.airpods.text_live" = "고개를 두 번 끄덕이거나 가로저어 신호음과 함께 음악을 제어하고, 잠금 화면에서 현재 곡을 확인할 수 있습니다. 어느 모양에서든 사용할 수 있습니다.\nSpotify 외부 및 기기 › AirPods 제스처, 실시간 현황";
@@ -100,9 +100,6 @@
 "settings.onboarding.tips.lyrics.redesigned" = "모양을 실시간으로 미리 보고, 가사 출처를 직접 선택할 수 있으며, Spotify에 가사가 없는 곡도 가사를 볼 수 있습니다.\n화면 › 가사";
 "settings.player.landscape.pause" = "일시 정지";
 "settings.player.landscape.play" = "재생";
-"settings.player.menu.show_animated" = "움직이는 아트워크 표시";
-"settings.player.menu.show_fluid" = "플루이드 아트워크 표시";
-"settings.player.menu.show_visualizer" = "비주얼라이저 표시";
 "settings.tabbar.minimized.hint" = "모든 탭 보기";
 "settings.whatsnew.continue" = "계속";
 "settings.whatsnew.kind.features" = "새 기능";
@@ -204,6 +201,10 @@
 
 "settings.addtab.action.use_link" = "링크 사용";
 "settings.addtab.add_tab.title" = "탭 추가";
+"settings.addtab.automatic" = "자동";
+"settings.addtab.automatic_icon" = "자동 아이콘 사용";
+"settings.addtab.placement" = "배치";
+"settings.addtab.visible" = "막대에 표시";
 "settings.addtab.all_glyphs.header" = "모든 글리프";
 "settings.addtab.choose_icon.title" = "아이콘 선택";
 "settings.addtab.choose_link.title" = "링크 선택";
@@ -349,6 +350,10 @@
 "settings.appearance.saved_mark.title" = "저장 표시";
 "settings.appearance.play_page_color.subtitle" = "재생 버튼의 기호와 글자가 페이지 색상을 따릅니다. 끄면 강조 색상을 따릅니다";
 "settings.appearance.play_page_color.title" = "페이지 색상의 재생 버튼";
+"settings.appearance.playing_bars.subtitle" = "대기열, 플레이리스트, 아티스트 페이지와 앨범에서 현재 곡을 움직이는 막대로 표시합니다";
+"settings.appearance.animated_covers.subtitle" = "저장된 커버만 한 번에 하나씩 재생합니다. 동영상은 다운로드하지 않습니다.";
+"settings.appearance.animated_covers.title" = "재생 바와 목록에서 움직이는 커버 재생";
+"settings.appearance.playing_bars.title" = "목록에 재생 막대 표시";
 "settings.appearance.round_artist_play.subtitle" = "아티스트 페이지에서 재생 버튼이 기호만 있는 원형 버튼으로 표시됩니다";
 "settings.appearance.round_artist_play.title" = "둥근 아티스트 재생 버튼";
 "settings.appearance.scroll_veil.subtitle" = "앨범, 플레이리스트, 아티스트 사진이 스크롤할수록 흐려지며 페이지 색상으로 어두워지고, 제목은 상단 막대 아래에서 잘립니다";
@@ -402,8 +407,35 @@
 "settings.artist.hide_on_page.note" = "Spotify가 영어로 설정되어 있을 때만 작동합니다.";
 "settings.artist.listeners_in_about.subtitle" = "월별 리스너 수는 Spotify의 정보 섹션에 표시됩니다. 정보 섹션을 숨기면 아티스트 이름 아래에 그대로 표시됩니다.";
 "settings.artist.listeners_in_about.title" = "정보에 월별 청취자 표시";
-"settings.artist.logos.subtitle" = "아티스트 페이지에서 이름 대신 표시";
-"settings.artist.logos.title" = "아티스트 로고";
+"settings.artist.logos.subtitle" = "아티스트의 이름이나 로고를 길게 눌러 원하는 로고를 선택하세요.";
+"settings.artist.logos.title" = "Apple Music 로고 사용";
+"settings.artist.preview.logos" = "아티스트 로고";
+"settings.artist.logo.choose" = "로고 선택";
+"settings.artist.logo.edit" = "로고 편집";
+"settings.artist.logo.automatic" = "자동 선택 사용";
+"settings.artist.logo.photos" = "사진에서 선택";
+"settings.artist.logo.files" = "파일에서 선택";
+"settings.artist.logo.loading" = "이미지 불러오는 중…";
+"settings.artist.logo.trim" = "투명한 여백 자르기";
+"settings.artist.logo.scale" = "크기";
+"settings.artist.logo.offset" = "세로 위치";
+"settings.artist.logo.tint" = "색상";
+"settings.artist.logo.original" = "원본";
+"settings.artist.logo.white" = "흰색";
+"settings.artist.logo.accent" = "강조색";
+"settings.artist.logo.percent" = "%.0f퍼센트";
+"settings.artist.logo.points" = "%.1f포인트";
+"settings.artist.logo.failed" = "로고를 변경하지 못했습니다";
+"settings.artist.logo.unavailable" = "사용자 지정 로고 저장 공간을 사용할 수 없습니다.";
+"settings.artist.logo.write_error" = "저장된 로고 설정을 변경하지 못했습니다. 저장 공간을 확인한 후 다시 시도하세요.";
+"settings.artist.logo.image_error" = "이미지를 열지 못했습니다. 다시 시도하거나 다른 이미지를 선택하세요.";
+"settings.artist.logo.stale" = "저장된 선택 사항이 변경되었습니다. 이 화면을 닫고 다시 선택하세요.";
+"settings.mod.storage.logos" = "사용자 지정 아티스트 로고";
+"settings.mod.storage.logos.usage" = "아티스트 %lu명 · %@";
+"settings.mod.storage.logos.confirm" = "사용자 지정 아티스트 로고를 모두 지울까요? 아티스트의 자동 로고나 이름이 다시 표시됩니다.";
+"settings.mod.storage.logos.failed" = "사용자 지정 로고를 지우지 못했습니다. 기존 선택 사항은 그대로 유지됩니다.";
+"settings.mod.storage.logos.incomplete" = "로고 선택 사항은 지웠지만 일부 파일이 남았습니다. ‘모두 지우기’를 다시 눌러 정리를 마치세요.";
+"settings.mod.storage.logos.complete" = "사용자 지정 아티스트 로고를 모두 지웠습니다.";
 "settings.artist.more_in_nav.title" = "내비게이션 막대의 추가 옵션";
 "settings.artist.motion.title" = "움직이는 아티스트 아트워크";
 "settings.artist.native.hide.music_videos.title" = "뮤직비디오";
@@ -1926,7 +1958,7 @@
 "settings.onboarding.look.native" = "네이티브";
 "settings.onboarding.look.redesigned_only" = "Apple Music 스타일 가사, 재설계 플레이어와 유리 탭 막대는 재설계에서만 사용할 수 있습니다.";
 "settings.onboarding.settings_hint" = "홈을 길게 눌러 설정을 여세요.";
-"settings.onboarding.split_tabs.title" = "분리된 탭";
+"settings.onboarding.split_tabs.title" = "탭 정리";
 "settings.onboarding.tips.heading" = "알아두면 좋은 기능";
 
 "settings.page.info.a11y" = "이 설정 정보";
@@ -2645,15 +2677,17 @@
 "settings.player.audio_quality.title" = "오디오 품질";
 "settings.player.background.a11y" = "배경";
 "settings.player.background.animated" = "움직임";
+"settings.player.background.black" = "완전한 검정";
 "settings.player.background.colors" = "색상";
 "settings.player.background.fluid" = "플루이드";
+"settings.player.background.sheet" = "배경 및 비주얼라이저";
 "settings.player.background.still" = "정지";
 "settings.player.background.visualizer" = "비주얼라이저";
 "settings.player.behind.artwork" = "아트워크";
 "settings.player.behind.black" = "검정";
 "settings.player.behind.photo" = "내 사진";
 "settings.player.behind.title" = "플레이어 뒤";
-"settings.player.bg_desc.animated" = "노래에 Canvas나 움직이는 앨범 커버가 있으면 재생합니다. 플레이어의 ⋯ 메뉴에서 배경을 플루이드나 비주얼라이저로 전환할 수 있습니다.";
+"settings.player.bg_desc.animated" = "노래에 Canvas나 움직이는 앨범 커버가 있으면 재생합니다.";
 "settings.player.bg_desc.black" = "커버 없이 완전한 검정입니다.";
 "settings.player.bg_desc.colors" = "커버의 색상이 천천히 움직입니다.";
 "settings.player.bg_desc.fluid" = "커버 자체가 흐리게 처리되어 천천히 회전합니다. 노래가 일시 정지되면 멈춥니다.";
@@ -2671,6 +2705,8 @@
 "settings.player.connect_sheet_switcher.title" = "비디오 전환기에서 연결 시트 열기";
 "settings.player.controls.footer" = "음량 설정은 이 iPhone의 음량 슬라이더를 컨트롤 아래에 추가하고, 다른 기기에서 재생 중일 때는 스피커 음량 슬라이더를 추가합니다. '커버 색상 따르기'를 켜면 좋아요, 셔플, 반복 버튼이 재생 중인 노래의 색상으로 표시됩니다. 모든 컨트롤 변경 사항을 적용하려면 Spotify를 다시 시작하세요.";
 "settings.player.controls.header" = "컨트롤";
+"settings.player.cover_cd.subtitle" = "앨범 커버 옆에 회전하는 CD를 표시합니다";
+"settings.player.cover_cd.title" = "CD와 함께";
 "settings.player.disable_canvas.title" = "Canvas 비활성화";
 "settings.player.expand_sticky_header.title" = "탭하여 고정 헤더 펼치기";
 "settings.player.fluid.blur" = "흐림";
@@ -2684,7 +2720,7 @@
 "settings.player.fluid.speed" = "속도";
 "settings.player.fluid.warp" = "왜곡";
 "settings.player.follows_cover.title" = "커버 색상 따르기";
-"settings.player.footer.v2" = "플루이드, 움직임, 비주얼라이저는 다음 노래부터 바뀝니다. 정지와 색상은 Spotify를 다시 시작한 후에 적용됩니다.";
+"settings.player.footer.v2" = "배경은 즉시 바뀝니다. 플레이어의 ⋯ 메뉴에서도 배경을 선택할 수 있습니다.";
 "settings.player.full_screen_cover.subtitle" = "커버를 탭하면 커버만 크게 보여 줍니다. 제스처가 켜져 있으면 작동하지 않습니다.";
 "settings.player.full_screen_cover.title" = "커버를 탭해 전체 화면으로 보기";
 "settings.player.gestures.title" = "제스처";
@@ -2730,7 +2766,7 @@
 "settings.player.lyric_line.size" = "가사 줄 크기";
 "settings.player.lyric_line.size_17" = "17 pt";
 "settings.player.lyric_line.size_19" = "19 pt";
-"settings.player.music_close.subtitle" = "미니 플레이어로 단계적으로 접히며 닫힙니다. Spotify를 다시 시작하면 적용됩니다.";
+"settings.player.music_close.subtitle" = "탭해서 닫으면 플레이어가 단계적으로 접혀 미니 플레이어로 바뀝니다. 아래로 끌면 손가락을 따라 움직입니다. Spotify를 다시 시작하면 적용됩니다.";
 "settings.player.music_close.title" = "음악 앱처럼 플레이어 닫기";
 "settings.player.lyrics.thumb_a11y" = "플레이어 표시";
 "settings.player.lyrics_line.choice.original" = "원문";
@@ -2745,6 +2781,7 @@
 "settings.player.music_icons.title" = "음악 앱 아이콘";
 "settings.player.new_slider.title" = "새로운 진행 슬라이더";
 "settings.player.no_clip.hold" = "배경 움직임 멈추기";
+"settings.player.no_clip.sheet_note" = "이 설정은 클립이 없는 노래에만 적용됩니다.";
 "settings.player.no_clip.footer" = "전체 화면 커버는 앨범 커버로 화면을 가득 채웁니다. 저전력 모드나 동작 줄이기를 켜면 배경이 움직이지 않습니다.";
 "settings.player.no_clip.full_screen" = "전체 화면 커버";
 "settings.player.no_clip.title" = "클립이 없는 노래";
@@ -3192,7 +3229,6 @@
 "settings.tabbar.custom_bar.subtitle" = "직접 설정한 순서, 숨겨진 탭 및 직접 추가한 탭";
 "settings.tabbar.custom_bar.title" = "사용자 지정 탭 막대";
 "settings.tabbar.custom_off.footer" = "끄면 막대에 Spotify 고유 탭이 원래 순서대로 표시됩니다. 직접 구성한 목록은 다시 켤 때를 위해 유지됩니다.";
-"settings.tabbar.custom_on.footer" = "탭을 드래그하여 이동할 수 있습니다. 추가한 탭을 탭하여 이름을 바꾸거나 아이콘을 변경하고, Spotify의 탭을 탭하여 숨길 수 있습니다.";
 "settings.tabbar.fade.subtitle" = "화면 하단으로 갈수록 탭 막대와 지금 재생 중 막대 뒤의 페이지가 어두워집니다";
 "settings.tabbar.fade.title" = "막대 아래 페이드 효과";
 "settings.tabbar.intro" = "드래그하여 순서를 변경하고, 탭하여 표시하거나 숨깁니다.";
@@ -3204,6 +3240,10 @@
 "settings.tabbar.labels.icons_and_names" = "아이콘 및 이름";
 "settings.tabbar.labels.icons_only" = "아이콘만";
 "settings.tabbar.placement.apart" = "오른쪽에 따로 분리";
+"settings.tabbar.placement.main" = "기본 막대";
+"settings.tabbar.organize" = "탭을 드래그하여 옮기세요. 이름을 탭하면 편집하고, 체크 버튼을 누르면 표시하거나 숨깁니다.";
+"settings.tabbar.drop" = "탭을 여기에 놓으세요";
+"settings.tabbar.fallback" = "표시된 탭이 없습니다. 탭을 다시 표시할 때까지 사용 가능한 기본 탭이 막대에 나타납니다.";
 "settings.tabbar.preset.albums" = "앨범";
 "settings.tabbar.preset.artists" = "아티스트";
 "settings.tabbar.preset.audiobooks" = "오디오북";
@@ -3234,12 +3274,6 @@
 "settings.tabbar.split.title" = "탭 분리";
 "settings.tabbar.split_row.subtitle" = "선택한 탭을 오른쪽에 분리하여 배치";
 "settings.tabbar.split_row.title" = "탭 분리";
-"settings.tabbar.split_tabs.cell_subtitle" = "선택한 탭을 오른쪽에 따로 배치";
-"settings.tabbar.split_tabs.cell_title" = "탭 분리";
-"settings.tabbar.split_tabs.list_intro" = "여기 있는 탭은 음악 앱이 검색 탭을 따로 두는 것처럼 막대 오른쪽 끝에 떨어져 표시됩니다. 막대의 기본 목록에는 들어가지 않습니다.";
-"settings.tabbar.split_tabs.move_hint" = "탭을 막대 오른쪽 끝으로 옮깁니다";
-"settings.tabbar.split_tabs.stock_header" = "Spotify 탭";
-"settings.tabbar.split_tabs.title" = "탭 분리";
 "settings.tabbar.status.hidden" = "숨김";
 "settings.tabbar.status.stock_tab" = "Spotify 기본 탭";
 "settings.tabbar.symbols.subtitle" = "Spotify 탭을 SF Symbols로 표시하며, 직접 추가한 탭은 지정한 아이콘을 유지합니다";
@@ -3262,7 +3296,6 @@
 "settings.tabbar.tab.search" = "검색";
 "settings.tabbar.tab.your_episodes" = "내 에피소드";
 "settings.tabbar.tabs.header" = "탭";
-"settings.tabbar.tabs_section.header" = "탭";
 "settings.tabbar.title" = "탭 막대";
 "settings.tabbar.use_spotify_tabs.title" = "Spotify 탭 사용";
 

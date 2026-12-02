@@ -132,6 +132,31 @@ int main(int argc, const char **argv) {
         CHECK(!SGMotionHeaderMayPlay(NO, YES, NO, NO, YES));
         CHECK(!SGMotionHeaderMayPlay(YES, NO, NO, NO, YES));
         CHECK(!SGMotionHeaderMayPlay(YES, YES, NO, NO, NO));
+        __block NSUInteger answers = 0;
+        CatalogStatus = 503;
+        SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+            CHECK(!logo && !definitive); answers++;
+        });
+        CatalogWait(^BOOL { return answers == 1; });
+        CatalogStatus = 200;
+        for (NSString *body in @[@"{\"results\":", @"[]"]) {
+            CatalogFixture = @{@"searchResponseBody": body};
+            __block BOOL delivered = NO;
+            SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+                CHECK(!logo && !definitive);
+                delivered = YES;
+            });
+            CatalogWait(^BOOL { return delivered; });
+        }
+        CatalogFixture = @{@"results": @{@"artists": @{@"data": @[]}}};
+        for (NSUInteger i = 0; i < 2; i++) SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+            CHECK(!logo && definitive); answers++;
+        });
+        CatalogWait(^BOOL { return answers == 3; });
+        SGMotionArtistLogoLookup(@"No artist by this name", 720, ^(UIImage *logo, BOOL definitive) {
+            CHECK(!logo && definitive); answers++;
+        });
+        CHECK(answers == 4);
         CatalogFinish();
         puts("artist artwork: namesakes, insufficient/tied evidence, motion/still independence, shared logo query, Low Data requests and playback gates passed");
     }

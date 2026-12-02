@@ -77,6 +77,10 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     }
     return nil;
 }
+UIColor *SGRAccent(void) { return UIColor.greenColor; }
+CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"FixturePlayerVisibility";
+BOOL SGRReduceMotion(void) { return NO; }
 BOOL SGRCreditRepeatsAlbum(NSString *albumArtist, NSString *rowArtist, NSString *title) { return NO; }
 UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) { return [UIFont preferredFontForTextStyle:style]; }
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }

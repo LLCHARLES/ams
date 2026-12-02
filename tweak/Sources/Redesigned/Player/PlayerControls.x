@@ -498,7 +498,7 @@ static CGFloat thumbCentre(UISlider *slider, float value) {
 // either end of the bar is the song's start or end exactly.
 CGFloat SGRSeekShareAt(UISlider *slider, CGPoint point) {
     CGFloat start = thumbCentre(slider, slider.minimumValue), end = thumbCentre(slider, slider.maximumValue);
-    if (end - start < 1) return NAN;
+    if (fabs(end - start) < 1) return NAN;
     return MIN(1, MAX(0, (point.x - start) / (end - start)));
 }
 
@@ -764,7 +764,7 @@ CGFloat SGRPlayerBarDragHeight(CGFloat height) {
     return round(height * kBarDragGrow);
 }
 
-static char kBarKey, kBarMinKey, kBarMaxKey, kHeldKey, kBarInkKey;
+static char kBarKey, kHeldKey, kMinimumStatesKey, kMaximumStatesKey;
 static char kLayoutKey;
 static BOOL sg_mixProgress;
 static NSUInteger sg_mixRevision = 1;
@@ -791,11 +791,45 @@ static CGFloat sg_scrubHeight;
 // went up and down a few points with it (issue #82).
 static CGFloat sg_scrubMiddle;
 
-// The sibling escapes the slider's highlighted opacity. Only the two native track images give
-// way: PlayerMix's bands are still behind the translucent rail, in their original slider.
+@interface SGRBarRail : UIView
+@property (nonatomic, readonly) CALayer *fill, *remaining;
+- (void)splitForSlider:(UISlider *)slider size:(CGSize)size;
+@end
+@implementation SGRBarRail
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.userInteractionEnabled = NO;
+    self.accessibilityElementsHidden = YES;
+    self.clipsToBounds = YES;
+    _fill = [CALayer layer];
+    _remaining = [CALayer layer];
+    [self.layer addSublayer:_fill];
+    [self.layer addSublayer:_remaining];
+    return self;
+}
+- (void)splitForSlider:(UISlider *)slider size:(CGSize)size {
+    BOOL rtl = thumbCentre(slider, slider.minimumValue) > thumbCentre(slider, slider.maximumValue);
+    CGFloat range = slider.maximumValue - slider.minimumValue;
+    CGFloat share = range > 0 ? (slider.value - slider.minimumValue) / range : 0;
+    CGFloat width = size.width * share, remaining = size.width - width;
+    _fill.frame = CGRectMake(rtl ? remaining : 0, 0, width, size.height);
+    _remaining.frame = CGRectMake(rtl ? 0 : width, 0, remaining, size.height);
+}
+@end
+
+static void placeRestingRail(UISlider *slider, SGRBarRail *rail) {
+    CGRect track = [slider trackRectForBounds:slider.bounds];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    rail.frame = track;
+    rail.layer.cornerRadius = track.size.height / 2;
+    [rail splitForSlider:slider size:track.size];
+    [CATransaction commit];
+}
+
+// Only the held/releasing rail escapes the slider's highlighted opacity.
 @interface SGRHeldBar : UIView
-@property (nonatomic, strong) UIView *rail;
-@property (nonatomic, strong) CALayer *fill, *remaining;
+@property (nonatomic, strong) SGRBarRail *rail;
 @property (nonatomic, strong) NSHashTable<UIImageView *> *tracks;
 @property (nonatomic) CGFloat restHeight, heldHeight;
 // The middle of the rail from the middle of the slider's bounds, kept from when it was made.
@@ -814,18 +848,13 @@ static void updateHeldBar(UISlider *slider) {
     // A slider MPVolumeView has just let go, before the row's layout drops its rail: nothing to place it against.
     if (!bar || !slider.superview) return;
     CGRect bounds = slider.bounds, rect = [slider trackRectForBounds:bounds];
-    BOOL rtl = thumbCentre(slider, slider.minimumValue) > thumbCentre(slider, slider.maximumValue);
-    CGFloat range = slider.maximumValue - slider.minimumValue;
-    CGFloat share = range > 0 ? (slider.value - slider.minimumValue) / range : 0;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     // Across, the track's ends; up and down, the place kept when the rail was made, whatever the track's is now.
     rect = [slider convertRect:CGRectMake(rect.origin.x, CGRectGetMidY(bounds) + bar.middle - bar.heldHeight/2, rect.size.width, bar.heldHeight)
                         toView:slider.superview];
     bar.frame = CGRectMake(rect.origin.x, CGRectGetMidY(rect)-bar.heldHeight/2, rect.size.width, bar.heldHeight);
-    CGFloat width = rect.size.width * share, remaining = rect.size.width-width;
-    bar.fill.frame = CGRectMake(rtl ? remaining : 0, 0, width, bar.heldHeight);
-    bar.remaining.frame = CGRectMake(rtl ? 0 : width, 0, remaining, bar.heldHeight);
+    [bar.rail splitForSlider:slider size:bar.bounds.size];
     [CATransaction commit];
 }
 
@@ -847,14 +876,19 @@ static void removeHeldBar(UISlider *slider) {
     SGRHeldBar *bar = objc_getAssociatedObject(slider, &kHeldKey);
     if (!bar) return;
     for (UIImageView *image in bar.tracks) image.hidden = NO;
+    SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+    if (rest) {
+        placeRestingRail(slider, rest);
+        rest.hidden = NO;
+    }
     [bar removeFromSuperview];
     objc_setAssociatedObject(slider, &kHeldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // The rail's fill in `color`: opaque in its hue, at its alpha through the layer's opacity, which animates with the rail.
 static void paintHeldFill(SGRHeldBar *bar, UIColor *color) {
-    bar.fill.backgroundColor = [color colorWithAlphaComponent:1].CGColor;
-    bar.fill.opacity = CGColorGetAlpha(color.CGColor);
+    bar.rail.fill.backgroundColor = [color colorWithAlphaComponent:1].CGColor;
+    bar.rail.fill.opacity = CGColorGetAlpha(color.CGColor);
 }
 
 static void setHeldBar(UISlider *slider, BOOL on, BOOL volume) {
@@ -864,27 +898,29 @@ static void setHeldBar(UISlider *slider, BOOL on, BOOL volume) {
         bar = [SGRHeldBar new];
         bar.userInteractionEnabled = NO;
         bar.accessibilityElementsHidden = YES;
-        bar.tracks = [NSHashTable weakObjectsHashTable];
         bar.volume = volume;
         bar.restHeight = [slider maximumTrackImageForState:UIControlStateNormal].size.height ?: SGRPlayerBarHeight;
         bar.heldHeight = volume ? SGRPlayerBarDragHeight(bar.restHeight) : sg_scrubHeight;
         bar.middle = CGRectGetMidY([slider trackRectForBounds:slider.bounds]) - CGRectGetMidY(slider.bounds);
-        bar.rail = [UIView new];
-        bar.rail.clipsToBounds = YES;
+        bar.rail = [SGRBarRail new];
         bar.rail.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [bar addSubview:bar.rail];
-        bar.fill = [CALayer layer];
-        bar.remaining = [CALayer layer];
-        bar.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
-        [bar.rail.layer addSublayer:bar.fill];
-        [bar.rail.layer addSublayer:bar.remaining];
+        bar.rail.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
         [slider.superview insertSubview:bar aboveSubview:slider];
         objc_setAssociatedObject(slider, &kHeldKey, bar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         updateHeldBar(slider);
         bar.rail.frame = CGRectInset(bar.bounds, 0, (bar.heldHeight-bar.restHeight)/2);
         bar.rail.layer.cornerRadius = bar.restHeight/2;
         paintHeldFill(bar, SGRPlayerBarFillOver(slider, NO, volume));
-        hideTrackImages(slider, bar);
+        if (volume) {
+            bar.tracks = [NSHashTable weakObjectsHashTable];
+            hideTrackImages(slider, bar);
+        } else {
+            SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+            rest.hidden = YES;
+        }
+    } else if (!volume) {
+        updateHeldBar(slider);
     }
     NSUInteger generation = ++bar.generation;
     bar.held = on;
@@ -939,66 +975,21 @@ void SGRPlayerRepaintHeldVolumeBar(UISlider *slider) {
     if (!bar) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    bar.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
+    bar.rail.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
     if (bar.held) paintHeldFill(bar, SGRPlayerBarFillOver(slider, YES, bar.volume));
     [CATransaction commit];
     [slider layoutIfNeeded];
     SGRPlayerHeldVolumeBarMoved(slider);
 }
 
-// What a track of the bar shows: Spotify's image (`spotify`), the one drawn from it (`drawn`) and its color.
-@interface SGRBarTrack : NSObject
-@property (nonatomic, strong) UIImage *spotify, *drawn;
-@property (nonatomic, strong) UIColor *color;
-@end
-@implementation SGRBarTrack
-@end
-
-// Spotify draws its bar with track images (01.txt:1907, 7x7 each); a new image of Spotify's is drawn again in the
-// bar's color, and one already drawn only when the color changes. A bar with no image takes the color as its tint.
-static void colorTrack(UISlider *slider, BOOL minimum, UIColor *color) {
-    const void *key = minimum ? &kBarMinKey : &kBarMaxKey;
-    UIControlState state = UIControlStateNormal;
-    UIImage *shown = minimum ? [slider minimumTrackImageForState:state] : [slider maximumTrackImageForState:state];
-    SGRBarTrack *track = objc_getAssociatedObject(slider, key);
-    if (!shown) {
-        UIColor *tint = minimum ? slider.minimumTrackTintColor : slider.maximumTrackTintColor;
-        if ([tint isEqual:color]) return;
-        if (minimum) slider.minimumTrackTintColor = color;
-        else slider.maximumTrackTintColor = color;
-        return;
-    }
-    if (!track) {
-        track = [SGRBarTrack new];
-        objc_setAssociatedObject(slider, key, track, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (shown == track.drawn && [track.color isEqual:color]) return;
-    if (shown != track.drawn) track.spotify = shown;
-    track.color = color;
-    UIImage *image = SGRPlayerBarImage(color, track.spotify.size.height);
-    if (minimum) [slider setMinimumTrackImage:image forState:state];
-    else [slider setMaximumTrackImage:image forState:state];
-    track.drawn = minimum ? [slider minimumTrackImageForState:state] : [slider maximumTrackImageForState:state];
-}
-
 static void colorBar(UISlider *slider) {
-    if (slider == sg_scrubSlider || !objc_getAssociatedObject(slider, &kBarKey)) return;
-    // Over a light backdrop the bar is drawn at the alpha the Music app's added white comes to there; a new reading of
-    // the backdrop colors it again, at once and without a layout: readings come every 0.125 s through a cover's
-    // crossfade, and one that leaves the bar's colors as they were (colorTrack) must cost nothing. The next layout
-    // still checks the colors.
-    if (!objc_getAssociatedObject(slider, &kBarInkKey)) {
-        objc_setAssociatedObject(slider, &kBarInkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        __weak UISlider *weak = slider;
-        SGRBackdropInkObserve(slider, ^{
-            UISlider *shown = weak;
-            if (!shown) return;
-            invalidateColor(shown);
-            colorBar(shown);
-        });
-    }
-    colorTrack(slider, YES, SGRPlayerBarFillOver(slider, NO, NO));
-    colorTrack(slider, NO, SGRPlayerBarTrackOver(slider));
+    SGRBarRail *rail = objc_getAssociatedObject(slider, &kBarKey);
+    if (!rail) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    rail.fill.backgroundColor = SGRPlayerBarFillOver(slider, NO, NO).CGColor;
+    rail.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
+    [CATransaction commit];
 }
 
 static void brightenTimes(UIView *unit, BOOL on, BOOL animated) {
@@ -1083,22 +1074,54 @@ static BOOL sameBarPixel(UISlider *slider, float value) {
     return NO;
 }
 
+// The state getters resolve fallbacks. Only setters tell us which non-normal states Spotify actually configured.
+static UIImage *progressTrackImage(UISlider *slider, UIImage *image, UIControlState state, const void *key) {
+    if (objc_getAssociatedObject(slider, &kBarKey))
+        return [image imageWithTintColor:UIColor.clearColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (state != UIControlStateNormal) {
+        NSMutableIndexSet *states = objc_getAssociatedObject(slider, key);
+        if (image) {
+            if (!states) {
+                states = [NSMutableIndexSet indexSet];
+                objc_setAssociatedObject(slider, key, states, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            [states addIndex:state];
+        } else {
+            [states removeIndex:state];
+        }
+    }
+    return image;
+}
+
+static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
+    const void *key = minimum ? &kMinimumStatesKey : &kMaximumStatesKey;
+    NSMutableIndexSet *states = objc_getAssociatedObject(slider, key) ?: [NSMutableIndexSet indexSet];
+    [states addIndex:UIControlStateNormal];
+    [states enumerateIndexesUsingBlock:^(NSUInteger state, BOOL *stop) {
+        if (minimum) [slider setMinimumTrackImage:[slider minimumTrackImageForState:state] forState:state];
+        else [slider setMaximumTrackImage:[slider maximumTrackImageForState:state] forState:state];
+    }];
+    objc_setAssociatedObject(slider, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 %hook _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 - (void)setMinimumTrackImage:(UIImage *)image forState:(UIControlState)state {
-    %orig;
-    invalidateColor((UISlider *)self);
+    %orig(progressTrackImage((UISlider *)self, image, state, &kMinimumStatesKey), state);
+    if (!image && state == UIControlStateNormal && objc_getAssociatedObject(self, &kBarKey))
+        ((UISlider *)self).minimumTrackTintColor = UIColor.clearColor;
 }
 - (void)setMaximumTrackImage:(UIImage *)image forState:(UIControlState)state {
-    %orig;
-    invalidateColor((UISlider *)self);
+    %orig(progressTrackImage((UISlider *)self, image, state, &kMaximumStatesKey), state);
+    if (!image && state == UIControlStateNormal && objc_getAssociatedObject(self, &kBarKey))
+        ((UISlider *)self).maximumTrackTintColor = UIColor.clearColor;
 }
 - (void)setMinimumTrackTintColor:(UIColor *)color {
+    if (objc_getAssociatedObject(self, &kBarKey)) color = UIColor.clearColor;
     %orig;
-    invalidateColor((UISlider *)self);
 }
 - (void)setMaximumTrackTintColor:(UIColor *)color {
+    if (objc_getAssociatedObject(self, &kBarKey)) color = UIColor.clearColor;
     %orig;
-    invalidateColor((UISlider *)self);
 }
 - (void)setAccessibilityIdentifier:(NSString *)identifier {
     %orig;
@@ -1113,10 +1136,25 @@ static BOOL sameBarPixel(UISlider *slider, float value) {
         if (step) step->width = 0;
     } else if (sameBarPixel(slider, value)) return;
     %orig;
+    if (objc_getAssociatedObject(slider, &kBarKey)) [slider setNeedsLayout];
 }
 
 - (BOOL)isTracking {
     return ((UISlider *)self == sg_seekSlider && seekHeld()) || %orig;
+}
+
+- (CGRect)thumbRectForBounds:(CGRect)bounds trackRect:(CGRect)track value:(float)value {
+    CGRect thumb = %orig;
+    UISlider *slider = (UISlider *)self;
+    if (thumb.size.width || !objc_getAssociatedObject(slider, &kBarKey)) return thumb;
+    float minimum = slider.minimumValue, maximum = slider.maximumValue;
+    if (maximum <= minimum) return thumb;
+    // The 9.2.0 rail images span x=3..343 on a 346pt slider: UIKit's track, not the 5..341 thumb travel.
+    CGRect start = %orig(bounds, track, minimum);
+    CGFloat share = MIN(1, MAX(0, (value - minimum) / (maximum - minimum)));
+    if (CGRectGetMidX(start) > CGRectGetMidX(track)) share = 1 - share;
+    thumb.origin.x = CGRectGetMinX(track) + share * track.size.width;
+    return thumb;
 }
 
 - (CGRect)trackRectForBounds:(CGRect)bounds {
@@ -1198,24 +1236,26 @@ static BOOL sameBarPixel(UISlider *slider, float value) {
         if (!layout->colored || layout->contrast != contrast) {
             colorBar(slider);
             layout->contrast = contrast;
-            layout->colored = slider != sg_scrubSlider;
+            layout->colored = YES;
         }
     }
     %orig;
     SGRProgressRailChanged(slider, slider.isTracking || slider == sg_scrubSlider);
+    SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+    if (rest && !rest.hidden) placeRestingRail(slider, rest);
     // At rest neither track color nor a disabled band depends on the value
     // or bounds. UIKit and the tracker still get every layout, including resizes.
     if (layout->idleRevision == sg_mixRevision) return;
     // Register once even when off. When enabled the band's owner also reads its
     // private transition generation, which can change without the slider moving.
     if (sg_mixProgress || layout->mixRevision != sg_mixRevision) {
-        if ([slider.accessibilityIdentifier isEqualToString:kSliderID]) SGRPlayerMixSliderLaidOut(slider);
+        if ([slider.accessibilityIdentifier isEqualToString:kSliderID])
+            SGRPlayerMixSliderLaidOut(slider, objc_getAssociatedObject(slider, &kBarKey) != nil);
         layout->mixRevision = sg_mixRevision;
     }
     SGRHeldBar *bar = objc_getAssociatedObject(slider, &kHeldKey);
     if (bar) {
         updateHeldBar(slider);
-        hideTrackImages(slider, bar);
     } else if (layout->colored && !sg_mixProgress) {
         layout->idleRevision = sg_mixRevision;
     }
@@ -1260,8 +1300,15 @@ static void durationLaidOut(UIViewController *unit) {
     UIView *bar = SGRFindByIdentifier(host, kSliderID, &kSliderKey);
     // The bar the player shows (the mini player's has the same identifier and no times), drawn translucent.
     if ([bar isKindOfClass:UISlider.class] && !objc_getAssociatedObject(bar, &kBarKey)) {
-        objc_setAssociatedObject(bar, &kBarKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        invalidateColor((UISlider *)bar);
+        UISlider *slider = (UISlider *)bar;
+        SGRBarRail *rail = [SGRBarRail new];
+        objc_setAssociatedObject(slider, &kBarKey, rail, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRPlayerInsertRestingRail(slider, rail);
+        silenceConfiguredTrack(slider, YES);
+        silenceConfiguredTrack(slider, NO);
+        __weak UISlider *weak = slider;
+        SGRBackdropInkObserve(slider, ^{ colorBar(weak); });
+        invalidateColor(slider);
         [bar setNeedsLayout];
     }
     while (bar && bar.superview != host) bar = bar.superview;

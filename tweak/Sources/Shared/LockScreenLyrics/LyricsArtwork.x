@@ -102,6 +102,7 @@ static UIImage *sg_cover;      // the cover named by this track's metadata, neve
 static NSURL *sg_coverURL;     // attempted once per track/source, including a failed load
 static NSString *sg_coverKey;  // content identity, including no-cover, in both disk and preview keys
 static NSUInteger sg_coverGeneration, sg_renderGeneration, sg_settingsRevision;
+static BOOL sg_showingMotion;
 static NSUInteger sg_prefetchGeneration = 1; // under sg_lock
 static BOOL sg_settingsPending, sg_widgetCoverChanged;   // main thread
 static NSString *sg_shownID;   // the artwork handed over last, nil for none; read on sg_queue too
@@ -421,6 +422,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
 %end
 
 static void clear(void) {
+    sg_showingMotion = NO;
     invalidateRenders();
     if (!sg_shownID) return;
     setShown(nil);
@@ -489,7 +491,7 @@ static NSString *readingKey(NSString *tag, NSString *track, NSArray<SGKaraokeLin
 static BOOL currentCoverRequest(NSUInteger generation, NSString *trackID, SGShownTrack *track) {
     if (generation != sg_coverGeneration || ![trackID isEqual:SGKaraokePlayingTrack()]) return NO;
     SGShownTrack *now = SGShownTrackNow();
-    return now.current && [now.uri isEqual:track.uri] && [now.artworkURL isEqual:track.artworkURL];
+    return now.current && [now.uri isEqual:track.uri] && [(SGAlbumCoverStillURL(now.albumURI) ?: now.artworkURL) isEqual:sg_coverURL];
 }
 
 void SGLyricsArtworkSetMotion(NSString *uri, NSURL *file) {
@@ -500,7 +502,9 @@ void SGLyricsArtworkSetMotion(NSString *uri, NSURL *file) {
     sg_motion = file;
     NSDictionary *metadata = SGPlayerState().track.metadata;
     sg_motionAlbum = file && [metadata isKindOfClass:NSDictionary.class] ? metadata[@"album_uri"] : nil;
-    tickSoon();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (SGLockArtworkShowsLyrics(SGLockScreenArtwork())) tick();
+    });
 }
 
 static SGLyricsClipFont lyricsFont(void) {
@@ -654,18 +658,19 @@ static NSTimeInterval update(void) {
             style = SGLyricsClipStill;
         }
         SGLyricsClipTextSize textSize = lyricsTextSize();
+        sg_showingMotion = motion != nil;
         SGLyricsClipFont face = lyricsFont();
         NSString *look = SGLyricsClipLookWithFont(motion, style, layout, dimmed, textSize, face);
         // A non-nil MPNowPlaying image is not evidence of a cover: it may be Spotify's
         // placeholder, or the previous same-title track's image. Load the current URI's
         // metadata through the shared loader instead. Until then the renderer gets nil.
         SGShownTrack *shown = SGShownTrackNow();
-        NSURL *url = shown.current && [shown.uri isEqual:SGURIString(state.track.URI)] ? shown.artworkURL : nil;
+        NSURL *url = shown.current && [shown.uri isEqual:SGURIString(state.track.URI)] ? SGAlbumCoverStillURL(shown.albumURI) ?: shown.artworkURL : nil;
         if ((url || sg_coverURL) && ![url isEqual:sg_coverURL]) {
             sg_coverURL = url;
             // A pending URL does not change a coverless frame. Keep its request blocks
             // valid until pixels change; otherwise the unchanged ID keeps a cancelled offer.
-            if (sg_cover) invalidateRenders();
+            if (sg_cover && !motion) invalidateRenders();
             sg_cover = nil;
             sg_coverKey = @"no-cover";
             NSUInteger generation = ++sg_coverGeneration;
@@ -683,8 +688,7 @@ static NSTimeInterval update(void) {
                             if (!currentCoverRequest(generation, trackID, shown)) return;
                             sg_cover = cover;
                             sg_coverKey = key;
-                            invalidateRenders();
-                            tick();
+                            if (!sg_showingMotion) { invalidateRenders(); tick(); }
                         });
                     });
                 });
@@ -700,8 +704,9 @@ static NSTimeInterval update(void) {
             sg_readingKey = key;
         }
         NSString *reading = sg_readingKey;
+        NSString *coverToken = motion ? @"motion" : sg_coverKey;
         NSString *artworkID = [NSString stringWithFormat:@"%@-%ld%@%@%@-%@-%@-%@-%@", trackID, (long)index, resting ? @"r" : @"",
-                               translationTag(translationAt(lines, index, resting)), reading, sg_lyricsKey, sg_coverKey, backgroundID, look];
+                               translationTag(translationAt(lines, index, resting)), reading, sg_lyricsKey, coverToken, backgroundID, look];
         if ([artworkID isEqualToString:sg_shownID] && !sg_widgetCoverChanged) return wait;
         sg_widgetCoverChanged = NO;
         if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: lines offered for %@", trackID);
@@ -713,7 +718,7 @@ static NSTimeInterval update(void) {
                               state.track.trackTitle);
         if (index + 1 < (NSInteger)lines.count) {
             NSString *ahead = [NSString stringWithFormat:@"%@-%ld%@%@-%@-%@-%@-%@", trackID, (long)index + 1,
-                               translationTag(translationAt(lines, index + 1, NO)), reading, sg_lyricsKey, sg_coverKey, backgroundID, look];
+                               translationTag(translationAt(lines, index + 1, NO)), reading, sg_lyricsKey, coverToken, backgroundID, look];
             drawAhead(ahead, lineAt(lines, index + 1, NO, motion, sg_cover, style, layout, textSize, face, dimmed, background, size));
         }
         return wait;
@@ -787,7 +792,11 @@ static void startLyricsArtwork(BOOL replay) {
         sg_failedMotion = [NSMutableOrderedSet orderedSet];
         sg_previews.countLimit = 4;
         [NSNotificationCenter.defaultCenter addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if ([sg_motionAlbum isEqual:note.object]) SGLyricsArtworkSetMotion(nil, nil);
+            if ([note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+            if (sg_showingMotion && [note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeStill]) return;
+            if (SGAlbumCoverMotionChanged(note) && (!note.object || [sg_motionAlbum isEqual:note.object])) SGLyricsArtworkSetMotion(nil, nil);
+            else if (!note.object || [note.object isEqual:SGShownTrackNow().albumURI])
+                dispatch_async(dispatch_get_main_queue(), ^{ if (SGLockArtworkShowsLyrics(SGLockScreenArtwork())) tick(); });
         }];
         sg_previews.totalCostLimit = 16 * 1024 * 1024;
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil

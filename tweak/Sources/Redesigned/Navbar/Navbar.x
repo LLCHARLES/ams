@@ -29,7 +29,15 @@ static const CGFloat kIconSize = 24;
 static const CGFloat kIconTop = 12.5;
 static const CGFloat kLabelTop = 35;
 static const CGFloat kLabelHeight = 14;
-static char kCustomKey, kOrderKey, kApartKey;
+static char kCustomKey, kOrderKey, kApartKey, kPresentationKey, kLastStockIDKey;
+
+NSString *SGRLastStockID(UIView *source) {
+    return objc_getAssociatedObject(source, &kLastStockIDKey);
+}
+
+NSDictionary *SGRTabPresentation(UIView *source) {
+    return objc_getAssociatedObject(source, &kPresentationKey);
+}
 // Between the main group and the split tabs (Split tabs), when both have something on the bar.
 static const CGFloat kSplitGap = 10;
 
@@ -42,9 +50,6 @@ static __weak UIView *sg_navbarRoot;
 // The bar's row of items, given its frames by placeRow after each of its own passes.
 static __weak UIStackView *sg_row;
 static UIFont *sg_tabFont;
-// Spotify's own tabs in Spotify's order, from the first layout pass of this launch, before
-// anything below has moved them.
-static NSMutableArray<NSString *> *sg_stockOrder;
 // How many tabs at the end of the row are split off from the rest, 0 for one group.
 static NSUInteger sg_apartCount;
 
@@ -94,7 +99,14 @@ static UIView *iconView(NSDictionary *entry) {
 }
 
 - (void)applyEntry:(NSDictionary *)entry {
-    self.uri = entry[SGRNavbarURI];
+    if (![self.uri isEqual:entry[SGRNavbarURI]]) {
+        if (sg_tappedTab == self) sg_tappedTab = nil;
+        if (sg_pageTab == self) {
+            sg_pageTab = nil;
+            sg_tabPage = nil;
+        }
+        self.uri = entry[SGRNavbarURI];
+    }
     _title.text = entry[SGRNavbarTitle];
     // The set is part of the name: "star" is a glyph in one and a symbol in the other.
     NSString *name = [NSString stringWithFormat:@"%@ %@", entry[SGRNavbarIconSet] ?: @"encore", entry[SGRNavbarIcon] ?: @"star"];
@@ -196,94 +208,60 @@ void SGRComposeTabBar(UIView *tabBar) {
     if (!stack) return;
     sg_navbarRoot = tabBar;
 
-    NSMutableDictionary<NSString *, UIView *> *stockViews = [NSMutableDictionary dictionary];
+    NSMutableDictionary *stockViews = [NSMutableDictionary dictionary];
     NSMutableArray<UIView *> *stockItems = [NSMutableArray array];
-    NSMutableArray<NSString *> *labels = [NSMutableArray array];
-    for (UIView *item in stack.arrangedSubviews) {
+    NSMutableArray *slots = [NSMutableArray array];
+    BOOL fullyLabelled = YES;
+    NSArray *arranged = stack.arrangedSubviews;
+    for (UIView *item in arranged) {
         if ([item isKindOfClass:SGRTabItemView.class]) continue;
         NSString *ident = stockID(item);
         if (ident) {
-            if (stockViews[ident]) continue;
-            stockViews[ident] = item;
-            [labels addObject:ident];
+            objc_setAssociatedObject(item, &kLastStockIDKey, ident, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        } else {
+            fullyLabelled = NO;
+            ident = SGRLastStockID(item);
         }
+        id key = ident ?: (id)@([arranged indexOfObjectIdenticalTo:item]);
+        if (stockViews[key]) continue;
+        stockViews[key] = item;
+        [slots addObject:key];
         [stockItems addObject:item];
         measureItem(item);
     }
-    // Publish the names in Spotify's order once every item has one. The
-    // partially constructed row still contributes each individual view below.
-    if (labels.count && labels.count == stockItems.count) {
-        if (!sg_stockOrder) sg_stockOrder = [NSMutableArray array];
-        for (NSString *ident in labels) if (![sg_stockOrder containsObject:ident]) [sg_stockOrder addObject:ident];
-        if (![sg_stockOrder isEqualToArray:SGRNavbarStock()]) SGRSetNavbarStock(sg_stockOrder);
-    }
+    SGRObserveNavbarStock(slots, fullyLabelled);
 
     NSMutableDictionary<NSString *, SGRTabItemView *> *custom = customItems(stack);
     NSMutableArray<UIView *> *wanted = [NSMutableArray array];
-    NSMutableSet<NSString *> *placed = [NSMutableSet set];
     NSMutableSet<NSString *> *keep = [NSMutableSet set];
-    NSArray<NSDictionary *> *splitList = SGEnabled(SGRKeyNavbar) ? SGRNavbarSplit() : @[];
-    NSMutableSet<NSString *> *splitStock = [NSMutableSet set];
-    for (NSDictionary *entry in splitList) if (!entry[SGRNavbarURI] && [entry[SGRNavbarID] isKindOfClass:NSString.class]) [splitStock addObject:entry[SGRNavbarID]];
-    NSMutableSet<UIView *> *apart = [NSMutableSet set];
-
-    if (SGEnabled(SGRKeyNavbar)) {
-        for (NSDictionary *entry in SGRNavbarLayout()) {
-            NSString *ident = entry[SGRNavbarID];
-            if (![ident isKindOfClass:NSString.class] || [placed containsObject:ident]) continue;
-            [placed addObject:ident];
-            BOOL hidden = [entry[SGRNavbarHidden] boolValue];
+    BOOL enabled = SGEnabled(SGRKeyNavbar);
+    SGRNavbarGroups *groups = enabled ? SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, slots) : nil;
+    NSArray *visible = SGRVisibleNavbarGroups(groups, slots, enabled, NULL);
+    for (NSUInteger group = 0; group < visible.count; group++) {
+        for (NSDictionary *entry in visible[group]) {
+            id ident = entry[SGRNavbarID];
+            UIView *source = stockViews[ident];
             if (entry[SGRNavbarURI]) {
-                if (hidden) continue;
                 SGRTabItemView *item = custom[ident];
                 if (item) [item applyEntry:entry];
                 else custom[ident] = item = [[SGRTabItemView alloc] initWithEntry:entry];
                 [keep addObject:ident];
-                [wanted addObject:item];
-            } else if (stockViews[ident] && ![splitStock containsObject:ident]) {
-                stockViews[ident].hidden = hidden;
-                [wanted addObject:stockViews[ident]];
+                source = item;
             }
+            objc_setAssociatedObject(source, &kPresentationKey, entry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [wanted addObject:source];
+            objc_setAssociatedObject(source, &kApartKey, group ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
-    // Tabs of Spotify's the list does not name — or named before Spotify had built them — keep
-    // Spotify's own place, at the end, shown.
     for (UIView *item in stockItems) {
-        if ([wanted containsObject:item]) continue;
-        NSString *ident = stockID(item);
-        if (ident && [splitStock containsObject:ident]) continue;
-        item.hidden = NO;
-        [wanted addObject:item];
-    }
-    // The split tabs, from their own list: the mod's own are separate from the bar's, Spotify's are shown.
-    NSMutableSet<NSString *> *placedApart = [NSMutableSet set];
-    for (NSDictionary *entry in splitList) {
-        NSString *ident = entry[SGRNavbarID];
-        if (![ident isKindOfClass:NSString.class] || [placedApart containsObject:ident]) continue;
-        [placedApart addObject:ident];
-        if (entry[SGRNavbarURI]) {
-            SGRTabItemView *item = custom[ident];
-            if (item) [item applyEntry:entry];
-            else custom[ident] = item = [[SGRTabItemView alloc] initWithEntry:entry];
-            [keep addObject:ident];
-            [wanted addObject:item];
-            [apart addObject:item];
-        } else if (stockViews[ident]) {
-            stockViews[ident].hidden = NO;
-            [wanted addObject:stockViews[ident]];
-            [apart addObject:stockViews[ident]];
-        }
+        item.hidden = ![wanted containsObject:item];
+        if (item.hidden) objc_setAssociatedObject(item, &kPresentationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     for (NSString *ident in custom.allKeys) {
         if ([keep containsObject:ident]) continue;
         [custom[ident] removeFromSuperview];
         [custom removeObjectForKey:ident];
     }
-
-    // A bar with nothing on it would strand whoever emptied it, so the last word is Spotify's.
-    BOOL empty = YES;
-    for (UIView *item in wanted) if (!item.hidden) empty = NO;
-    if (empty) for (UIView *item in wanted) item.hidden = NO;
 
     // Items of the mod's own join the stack at the end, where they are past whatever Spotify
     // counts, and Spotify's own keep the places it gave them.
@@ -292,20 +270,11 @@ void SGRComposeTabBar(UIView *tabBar) {
     }
     // Split tabs go to the end, each group in the list's order. With nothing left in the main group they
     // are the bar's one group.
-    NSMutableArray<UIView *> *order = [NSMutableArray array], *trailing = [NSMutableArray array];
-    for (UIView *item in wanted) {
-        if (item.hidden || item.superview != stack) continue;
-        [([apart containsObject:item] ? trailing : order) addObject:item];
-    }
-    NSUInteger apartCount = order.count ? trailing.count : 0;
-    [order addObjectsFromArray:trailing];
-    [order enumerateObjectsUsingBlock:^(UIView *item, NSUInteger i, BOOL *stop) {
-        objc_setAssociatedObject(item, &kApartKey, i + apartCount >= order.count ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }];
+    NSUInteger apartCount = [visible[0] count] ? [visible[1] count] : 0;
     sg_row = stack;
-    if (![order isEqualToArray:objc_getAssociatedObject(stack, &kOrderKey)] || apartCount != sg_apartCount) {
+    if (![wanted isEqualToArray:objc_getAssociatedObject(stack, &kOrderKey)] || apartCount != sg_apartCount) {
         sg_apartCount = apartCount;
-        objc_setAssociatedObject(stack, &kOrderKey, order, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(stack, &kOrderKey, wanted, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [stack setNeedsLayout];
     }
 }
@@ -485,7 +454,6 @@ void SGRRefreshTabBar(void) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    SGRMigrateNavbarSplit();
     %init;
     Class list = NSClassFromString(@"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl");
     if (SGWGMethodMatches(class_getInstanceMethod(list, @selector(items)), "@", @[])) {

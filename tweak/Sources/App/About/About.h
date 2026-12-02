@@ -88,6 +88,7 @@ NSURL *SGWriteDiagnosticsFile(void);
 void SGExportDiagnosticsToURL(NSURL *url, void (^completion)(NSError *error));
 
 UIViewController *SGAboutPage(void);   // the Mod page
+SGModPage *SGStoragePage(void);
 
 // Report.m: "Report a problem". A report is kept in Application Support/Retrine/Reports/<uuid>/ —
 // report.json (created and shared dates, the text, the versions), diagnostics.txt (SGWriteDiagnosticsFile's

@@ -92,6 +92,40 @@ static BOOL setText(UILabel *label, NSString *text) {
 
 // The most a title picture takes: a share of the text's width, and a height near three lines of the title.
 static const CGFloat kLogoWidthShare = 0.8, kLogoMaxHeight = 64;
+static const NSUInteger kMeasuredWidths = 3;
+typedef struct { CGSize slot; CGRect pixels, visible; } LogoLayout;
+static LogoLayout logoLayout(CGSize master, CGRect ink, SGArtistLogoAdjustments a, CGFloat text) {
+    CGRect crop = a.trim ? ink : CGRectMake(0, 0, 1, 1);
+    CGFloat w = master.width * crop.size.width, h = master.height * crop.size.height;
+    CGFloat cap = text * kLogoWidthShare;
+    if (w <= 0 || h <= 0 || cap <= 0) return (LogoLayout){};
+    CGFloat fit = MIN(cap / w, kLogoMaxHeight / h) * a.scale;
+    CGSize slot = CGSizeMake(MIN(cap, ceil(w * fit)), MIN(kLogoMaxHeight, ceil(h * fit + 2 * fabs(a.offsetY))));
+    CGRect pixels = CGRectMake((slot.width - w * fit) / 2 - crop.origin.x * master.width * fit,
+        (slot.height - h * fit) / 2 + a.offsetY - crop.origin.y * master.height * fit,
+        master.width * fit, master.height * fit);
+    CGRect marked = CGRectMake(pixels.origin.x + ink.origin.x * pixels.size.width,
+        pixels.origin.y + ink.origin.y * pixels.size.height, ink.size.width * pixels.size.width, ink.size.height * pixels.size.height);
+    return (LogoLayout){slot, pixels, CGRectIntersection((CGRect){CGPointZero,slot}, marked)};
+}
+
+static BOOL visibleInk(UIImage *image, LogoLayout layout, CGFloat scale) {
+    if (CGRectIsEmpty(layout.visible)) return NO;
+    size_t w = ceil(layout.slot.width * scale), h = ceil(layout.slot.height * scale);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (!ctx) return NO;
+    CGContextClearRect(ctx, CGRectMake(0,0,w,h));
+    CGContextScaleCTM(ctx, scale, scale);
+    CGContextClipToRect(ctx, (CGRect){CGPointZero,layout.slot});
+    CGRect r = layout.pixels;
+    r.origin.y = layout.slot.height - CGRectGetMaxY(r);
+    CGContextDrawImage(ctx, r, image.CGImage);
+    uint8_t *bytes = CGBitmapContextGetData(ctx);
+    BOOL ink = NO;
+    for (size_t i = 0; i < w*h && !ink; i++) ink = bytes[i] != 0;
+    CGContextRelease(ctx);
+    return ink;
+}
 // Between the creator's picture and the name.
 static const CGFloat kPictureGap = 8;
 
@@ -192,9 +226,17 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
     }];
 }
 
+@interface SGRHeaderInfo () <UIGestureRecognizerDelegate>
+@end
+
 @implementation SGRHeaderInfo {
     UILabel *_title, *_creator, *_length, *_about;
-    UIImageView *_logo;
+    UIView *_logo, *_titleTarget;
+    UIImageView *_logoPixels;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_inkAtWidth;
+    BOOL _showingLogo;
+    CGRect _ink;
+    SGArtistLogoAdjustments _adjustments;
     UIImageView *_picture;   // the creator's, round, before the name
     __weak UIImageView *_pictureSource;
     // The creator's faces (-showCreatorFaces:from:), made with the first of them: the circles in a view of their own
@@ -271,11 +313,17 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
+    BOOL scaleChanged = _titleImage && previous.displayScale != self.traitCollection.displayScale;
+    if (scaleChanged) {
+        [_inkAtWidth removeAllObjects];
+        [_lines removeAllObjects];
+    }
     BOOL textSize = ![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory];
     // The fonts are made at the text size they were made at, beside the cover or stacked: made again at the new one.
-    if (textSize) {
-        [self sgr_besideTypography:_besideFonts traits:self.traitCollection];
+    if (textSize) [self sgr_besideTypography:_besideFonts traits:self.traitCollection];
+    if (textSize || scaleChanged) {
         [self setNeedsLayout];
+        if (_titleGeometryChanged) _titleGeometryChanged();
     }
     if (_besideRefresh && (textSize || previous.horizontalSizeClass != self.traitCollection.horizontalSizeClass)) _besideRefresh();
 }
@@ -409,6 +457,8 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
 // pull or a tap through to the page under it.
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
+    if (_titleTarget && hit == _titleTarget && self.layer.mask && self.layer.mask == _barClip &&
+        point.y < CGRectGetMinY(_barClip.frame)) return nil;
     // The creator label is the width of the view, so the label itself answers a touch well away from the
     // name; both it and the view answer only where the name is drawn.
     if (hit == self || hit == _creator) return [self sgr_creatorHit:point];
@@ -419,34 +469,109 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
 // title cross over, and the block makes room for the picture in one move rather than in a frame, the picture
 // growing out of the title's place; out of a window it all happens at once.
 - (void)showTitleImage:(UIImage *)image {
-    if (_titleImage == image) return;
+    [self showTitleImage:image trimRect:CGRectMake(0,0,1,1) adjustments:(SGArtistLogoAdjustments){NO,1,0,SGArtistLogoTintOriginal}];
+}
+
+- (void)setChooseLogo:(dispatch_block_t)choose {
+    _chooseLogo = [choose copy];
+    if (!_titleTarget && choose) {
+        _titleTarget = [UIView new];
+        _titleTarget.isAccessibilityElement = NO;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sgr_logoHold:)];
+        hold.delegate = self;
+        hold.cancelsTouchesInView = NO;
+        [_titleTarget addGestureRecognizer:hold];
+        [self addSubview:_titleTarget];
+    }
+    _titleTarget.hidden = !choose;
+    [self sgr_logoActions];
+    [self setNeedsLayout];
+}
+
+- (void)sgr_logoHold:(UILongPressGestureRecognizer *)hold {
+    if (hold.state == UIGestureRecognizerStateBegan && _chooseLogo) _chooseLogo();
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)hold shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return hold.view == _titleTarget && [other.view isKindOfClass:UIScrollView.class] &&
+        other == ((UIScrollView *)other.view).panGestureRecognizer;
+}
+
+- (BOOL)sgr_chooseLogo:(UIAccessibilityCustomAction *)action {
+    if (!_chooseLogo) return NO;
+    _chooseLogo();
+    return YES;
+}
+
+- (void)sgr_logoActions {
+    if (_chooseLogo) _title.isAccessibilityElement = !_showingLogo;
+    NSArray *actions = _chooseLogo ? @[[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"settings.artist.logo.choose", @"Choose Logo")
+        target:self selector:@selector(sgr_chooseLogo:)]] : nil;
+    _title.accessibilityCustomActions = _showingLogo ? nil : actions;
+    _logo.accessibilityCustomActions = _showingLogo ? actions : nil;
+}
+
+- (BOOL)sgr_logoAt:(CGFloat)text {
+    if (!_titleImage || text <= 0) return NO;
+    NSNumber *cached = _inkAtWidth[@(text)];
+    if (cached) return cached.boolValue;
+    BOOL ink = visibleInk(_titleImage, logoLayout(_titleImage.size, _ink, _adjustments, text), self.traitCollection.displayScale ?: 1);
+    if (_inkAtWidth.count >= kMeasuredWidths) [_inkAtWidth removeAllObjects];
+    _inkAtWidth[@(text)] = @(ink);
+    return ink;
+}
+
+- (void)showTitleImage:(UIImage *)image trimRect:(CGRect)rect adjustments:(SGArtistLogoAdjustments)a {
+    if (_titleImage == image && (!image || (CGRectEqualToRect(rect, _ink) && a.trim == _adjustments.trim &&
+        a.scale == _adjustments.scale && a.offsetY == _adjustments.offsetY && a.tint == _adjustments.tint))) return;
     if (!_logo) {
-        _logo = [UIImageView new];
-        _logo.contentMode = UIViewContentModeScaleAspectFit;
-        _logo.isAccessibilityElement = YES;
+        _logo = [UIView new];
+        _logo.clipsToBounds = YES;
+        _logo.userInteractionEnabled = NO;
+        _logoPixels = [UIImageView new];
+        _logoPixels.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+        [_logo addSubview:_logoPixels];
         _logo.accessibilityTraits = UIAccessibilityTraitHeader;
         _logo.alpha = 0;
+        _logo.hidden = YES;
+        _inkAtWidth = [NSMutableDictionary dictionary];
         [self addSubview:_logo];
     }
     _titleImage = image;
+    _ink = rect;
+    _adjustments = a;
     [_lines removeAllObjects];
-    _title.accessibilityElementsHidden = image != nil;
+    [_inkAtWidth removeAllObjects];
     if (image) {
-        if (!_logo.image) [UIView performWithoutAnimation:^{ self->_logo.frame = self->_title.frame; }];
-        _logo.image = image;
-        _logo.hidden = NO;
-    }
+        if (!_logoPixels.image) [UIView performWithoutAnimation:^{ self->_logo.frame = self->_title.frame; }];
+        _logoPixels.tintColor = a.tint == SGArtistLogoTintWhite ? UIColor.whiteColor : SGRAccent();
+        _logoPixels.image = [image imageWithRenderingMode:a.tint == SGArtistLogoTintOriginal ? UIImageRenderingModeAlwaysOriginal : UIImageRenderingModeAlwaysTemplate];
+    } else if (!_showingLogo) _logoPixels.image = nil;
     [self setNeedsLayout];
+    if (_titleGeometryChanged) _titleGeometryChanged();
+    [self sgr_presentLogo:[self sgr_logoAt:self.bounds.size.width - (_beside ? 0 : 2*kSide)] animated:YES];
+}
+
+- (void)sgr_presentLogo:(BOOL)show animated:(BOOL)animated {
+    if (_showingLogo == show) return;
+    _showingLogo = show;
+    _title.accessibilityElementsHidden = show;
+    _title.isAccessibilityElement = !show;
+    _logo.isAccessibilityElement = show;
+    _logo.accessibilityElementsHidden = !show;
+    _logo.accessibilityLabel = _title.text;
+    [self sgr_logoActions];
+    if (show) _logo.hidden = NO;
     void (^fade)(void) = ^{
-        self->_logo.alpha = image ? 1 : 0;
-        self->_title.alpha = image ? 0 : 1;
+        self->_logo.alpha = show ? 1 : 0;
+        self->_title.alpha = show ? 0 : 1;
     };
     void (^faded)(BOOL) = ^(BOOL finished) {
-        if (self->_titleImage) return;
-        self->_logo.image = nil;
+        if (self->_showingLogo) return;
+        if (!self->_titleImage) self->_logoPixels.image = nil;
         self->_logo.hidden = YES;
     };
-    if (!self.window) {
+    if (!self.window || !UIView.areAnimationsEnabled || !animated) {
         fade();
         faded(YES);
         return;
@@ -456,14 +581,10 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
 }
 
 // The space under a line: a picture needs more room under it than a line of text does.
-- (CGFloat)sgr_gapAfter:(UILabel *)label {
-    if (label == _title && _titleImage) return 8;
+- (CGFloat)sgr_gapAfter:(UILabel *)label text:(CGFloat)text {
+    if (label == _title && [self sgr_logoAt:text]) return 8;
     return label == _creator ? 4 : 2;
 }
-
-// How many text widths the lines are kept measured at: one pass asks at the column beside the cover, the header's
-// width and the info's own; a width past those is one changing, whose earlier ones are not asked at again.
-static const NSUInteger kMeasuredWidths = 3;
 
 // The lines at the text width `text`, in SGRInfoLine order, then the creator's picture: measured once for the width, so
 // a pass that changes none of what they are measured from (a scroll collapsing the header) measures no text. A hidden
@@ -480,12 +601,8 @@ static const NSUInteger kMeasuredWidths = 3;
     for (UILabel *label in @[_title, _creator, _length, _about]) {
         CGSize size = CGSizeZero;
         if (label.hidden) {
-        } else if (label == _title && _titleImage) {
-            CGSize image = _titleImage.size;
-            if (image.width > 0 && image.height > 0) {
-                CGFloat scale = MIN(text * kLogoWidthShare / image.width, kLogoMaxHeight / image.height);
-                size = CGSizeMake(round(image.width * scale), round(image.height * scale));
-            }
+        } else if (label == _title && [self sgr_logoAt:text]) {
+            size = logoLayout(_titleImage.size, _ink, _adjustments, text).slot;
         } else {
             CGFloat across = label == _creator && lead ? MAX(0, text - lead - kPictureGap) : text;
             size = [label sizeThatFits:CGSizeMake(across, CGFLOAT_MAX)];
@@ -825,7 +942,7 @@ static const NSUInteger kMeasuredWidths = 3;
     UILabel *previous = nil;
     for (UILabel *label in @[_title, _creator, _length]) {
         if (label.hidden) continue;
-        if (previous) height += [self sgr_gapAfter:previous];
+        if (previous) height += [self sgr_gapAfter:previous text:text];
         height += ceil([self sgr_sizeOf:label width:text].height);
         previous = label;
     }
@@ -839,6 +956,10 @@ static const NSUInteger kMeasuredWidths = 3;
     return [self sgr_contentHeightForTextWidth:MAX(0, width - 2 * (_beside ? 0 : kSide))];
 }
 
+- (CGFloat)titleHeightForWidth:(CGFloat)width {
+    return ceil([self sgr_sizeOf:_title width:MAX(0, width - 2 * (_beside ? 0 : kSide))].height);
+}
+
 // The first placement, from the zero frame the info is made with, and the first layout of what is in it join no
 // animation running around them: a page laid out inside one as it opens would slide the row in from the corner.
 - (void)setFrame:(CGRect)frame {
@@ -849,6 +970,14 @@ static const NSUInteger kMeasuredWidths = 3;
     [UIView performWithoutAnimation:^{ [super setFrame:frame]; }];
 }
 
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (_titleOwnerMoved) _titleOwnerMoved();
+}
+- (void)didMoveToSuperview {
+    [super didMoveToSuperview];
+    if (_titleOwnerMoved) _titleOwnerMoved();
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_laidOut) {
@@ -866,6 +995,7 @@ static const NSUInteger kMeasuredWidths = 3;
 
 - (void)sgr_layout {
     CGFloat width = self.bounds.size.width, inset = _beside ? 0 : kSide, text = MAX(0, width - 2 * inset);
+    [self sgr_presentLogo:[self sgr_logoAt:text] animated:NO];
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     NSTextAlignment leading = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     // Only the column beside the cover is laid out from the leading edge; stacked, the artist's large name is centred too.
@@ -879,11 +1009,12 @@ static const NSUInteger kMeasuredWidths = 3;
     _picture.hidden = !_picture.image || _creator.hidden;
     BOOL faces = _faceImages.count && !_creator.hidden;
     _faces.hidden = !faces;
+    _titleTarget.frame = CGRectZero;
 
     UILabel *previous = nil;
     for (UILabel *label in @[_title, _creator, _length]) {
         if (label.hidden) continue;
-        if (previous) y += [self sgr_gapAfter:previous];
+        if (previous) y += [self sgr_gapAfter:previous text:text];
         CGSize size = [self sgr_sizeOf:label width:text];
         CGFloat height = ceil(size.height);
         label.textAlignment = atLeading ? leading : NSTextAlignmentCenter;
@@ -908,10 +1039,20 @@ static const NSUInteger kMeasuredWidths = 3;
             }
             label.frame = CGRectMake(rtl ? x : x + picture, y, named, height);
         }
-        if (label == _title && _titleImage) {
+        CGRect visible = CGRectMake((width - size.width) / 2, y, size.width, height);
+        if (label == _title && _showingLogo) {
             CGFloat x = atLeading ? (rtl ? inset + text - size.width : inset) : round((width - size.width) / 2);
             _logo.frame = CGRectMake(x, y, size.width, height);
+            LogoLayout logo = logoLayout(_titleImage.size, _ink, _adjustments, text);
+            _logoPixels.frame = logo.pixels;
             _logo.accessibilityLabel = _title.text;
+            visible = [_logo convertRect:logo.visible toView:self];
+        }
+        if (label == _title && _chooseLogo && !CGRectIsEmpty(visible)) {
+            CGRect target = CGRectInset(visible, MIN(0, (visible.size.width - 44) / 2),
+                MIN(0, (visible.size.height - 44) / 2));
+            target.origin.y = MIN(target.origin.y, y + height - target.size.height);
+            _titleTarget.frame = target;
         }
         y += height;
         previous = label;

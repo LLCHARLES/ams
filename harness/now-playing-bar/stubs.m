@@ -29,7 +29,7 @@ CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 void SGRObserveVisibility(UIView *view, dispatch_block_t changed) {}
 void SGRPlayerShowLyricsOnOpen(void) { sg_harnessLyricsOpened = YES; }
-void SGRPlayerShowQueue(UIView *from) { sg_harnessQueueOpened = YES; }
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) { sg_harnessQueueOpened = fromBar; }
 BOOL SGOpenSpotifyURI(NSURL *uri) { return [uri.absoluteString isEqualToString:@"spotify:now-playing"]; }
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *key) {
     if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;

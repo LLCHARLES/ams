@@ -2,6 +2,7 @@
 // History played again, Spotify's own History rewound or begun anew, and the motion of a pick. The production
 // PlayerQueue.m with Spotify as the only behavioral double; harness/player/queue-check.m keeps the list's other checks.
 #import <UIKit/UIKit.h>
+#import "../album-covers/automatic-stills.h"
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
@@ -86,6 +87,10 @@ void SGSetEnabled(NSString *key, BOOL on) {}
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
 UIViewController *SGTopController(void) { return window.rootViewController; }
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
+UIColor *SGRAccent(void) { return UIColor.greenColor; }
+CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
+NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"FixturePlayerVisibility";
+NSNotificationName const SGRAccentDidChangeNotification = @"FixtureAccentChange";
 UIColor *SGRSecondary(void) { return UIColor.grayColor; }
 const CGFloat SGRGrid = 8;
 const NSTimeInterval SGRCrossfade = 0;
@@ -130,7 +135,8 @@ BOOL SGRMixShowsQueue(void) { return NO; }
 BOOL SGRMixTrackIs(SPTPlayerTrack *track, NSString *uri, NSString *uid) { return NO; }
 BOOL SGTransitionSettingsRead(SGTransitionSettings *settings) { return NO; }
 const CGFloat SGRRadiusThumb = 6;
-NSProgress *SGRPlayerTrackCover(SPTPlayerTrack *track, BOOL small, void (^done)(UIImage *image)) {
+NSURL *SGRPlayerTrackCoverURL(SPTPlayerTrack *track, NSString *album, BOOL small) { return nil; }
+NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     done(nil);
     return nil;
 }
@@ -180,7 +186,8 @@ static void spotify(SPTPlayerTrack *current, NSArray *past, NSArray *future) {
     player.currentQueue.prevTracks = past;
     player.currentQueue.nextTracks = future;
     state.queueRevision = [NSString stringWithFormat:@"%lu", (unsigned long)++revision];
-    for (id<SGPlayerStateObserver> observer in observers.allObjects) [observer playerStateDidReport:state];
+    for (id<SGPlayerStateObserver> observer in observers.allObjects)
+        if ([observer respondsToSelector:@selector(playerStateDidReport:)]) [observer playerStateDidReport:state];
 }
 
 static SGRPlayerQueueController *list;

@@ -37,14 +37,13 @@ static NSDictionary *storedDefaults(void) {
     return [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier] ?: @{};
 }
 
-static UIAlertController *showAlert(UIViewController *presenter, NSString *title, NSString *message, UIAlertAction *confirm, void (^cancelled)(void)) {
+static UIAlertController *settingsAlert(NSString *title, NSString *message, UIAlertAction *confirm, void (^cancelled)(UIAlertAction *)) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     SGPresentDark(alert);
     if (confirm) [alert addAction:confirm];
     [alert addAction:[UIAlertAction actionWithTitle:confirm ? SGL(@"common.cancel", @"Cancel") : SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        if (cancelled) cancelled();
+        if (cancelled) cancelled(action);
     }]];
-    [presenter presentViewController:alert animated:YES completion:nil];
     return alert;
 }
 
@@ -71,7 +70,7 @@ void SGExportSettings(void) {
     NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"spotifyglass-settings.json"]];
     UIViewController *top = SGTopController();
     if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
-        showAlert(top, SGL(@"settings.mod.export_settings.title", @"Export settings"), error.localizedDescription, nil, nil);
+        [top presentViewController:settingsAlert(SGL(@"settings.mod.export_settings.title", @"Export settings"), error.localizedDescription, nil, nil) animated:YES completion:nil];
         return;
     }
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
@@ -184,7 +183,7 @@ void SGShareDiagnostics(UIViewController *presenter) {
         UIViewController *owner = weakPresenter;
         if (!SGDiagnosticsCanPresentFrom(owner)) return;
         if (error) {
-            showAlert(owner, SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription, nil, nil);
+            [owner presentViewController:settingsAlert(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription, nil, nil) animated:YES completion:nil];
             return;
         }
         UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
@@ -384,7 +383,8 @@ static void importSettings(NSDictionary *settings, NSUserDefaults *store, NSDict
 @interface SGSettingsPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, weak) UIViewController *presenter;
 @property (nonatomic, weak) UIDocumentPickerViewController *picker;
-@property (nonatomic) BOOL pending, reading;
+@property (nonatomic, weak) UIAlertController *alert;
+@property (nonatomic) BOOL pending, reading, modalPresented;
 - (void)finish;
 @end
 
@@ -423,12 +423,21 @@ static NSDictionary *readSettingsFile(NSURL *url) {
 - (void)finish {
     self.pending = NO;
     self.reading = NO;
+    self.modalPresented = NO;
     self.presenter = nil;
     self.picker = nil;
+    self.alert = nil;
+}
+
+- (void)presentModal:(UIViewController *)modal {
+    __weak UIViewController *weakModal = modal;
+    [self.presenter presentViewController:modal animated:YES completion:^{
+        UIViewController *completed = weakModal;
+        if (completed && (completed == self.picker || completed == self.alert)) self.modalPresented = YES;
+    }];
 }
 
 - (void)presentFile:(NSDictionary *)file {
-    UIViewController *owner = self.presenter;
     NSString *title, *message;
     UIAlertAction *confirm = nil;
     if (file) {
@@ -436,6 +445,7 @@ static NSDictionary *readSettingsFile(NSURL *url) {
         title = SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import settings?");
         message = [NSString stringWithFormat:SGL(@"settings.mod.backup.import_confirm.alert.message", @"Your settings are replaced by the file's, exported from version %@. Anything it does not have goes back to its default, except audio presets: the file's are added, replacing any of the same name, and yours stay. Spotify restarts."), mod];
         confirm = [UIAlertAction actionWithTitle:SGL(@"settings.mod.backup.action.import_and_restart", @"Import and restart") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            if (![self.alert.actions containsObject:action]) return;
             [self finish];
             importSettings(file[@"settings"], NSUserDefaults.standardUserDefaults, storedDefaults());
             SGRestartSpotify();
@@ -444,11 +454,14 @@ static NSDictionary *readSettingsFile(NSURL *url) {
         title = SGL(@"settings.mod.backup.invalid_file.alert.title", @"Not a settings file");
         message = SGL(@"settings.mod.backup.invalid_file.alert.message", @"Pick a file made by Export settings.");
     }
-    UIAlertController *alert = showAlert(owner, title, message, confirm, ^{ [self finish]; });
-    if (!settingsPresentationAttached(owner, alert)) {
-        SGLog(@"import: could not present the result alert");
-        [self finish];
-    }
+    UIAlertController *alert = settingsAlert(title, message, confirm, ^(UIAlertAction *action) {
+        if ([self.alert.actions containsObject:action]) [self finish];
+    });
+    self.picker = nil;
+    self.reading = NO;
+    self.modalPresented = NO;
+    self.alert = alert;
+    [self presentModal:alert];
 }
 
 - (void)presentFile:(NSDictionary *)file afterPicker:(UIDocumentPickerViewController *)picker
@@ -517,8 +530,8 @@ void SGImportSettings(UIViewController *presenter) {
     static SGSettingsPicker *delegate;
     if (!delegate) delegate = [SGSettingsPicker new];
     if (delegate.pending && !delegate.reading) {
-        UIDocumentPickerViewController *previous = delegate.picker;
-        if (!previous || (!previous.isBeingPresented && !previous.isBeingDismissed &&
+        UIViewController *previous = delegate.picker ?: (UIViewController *)delegate.alert;
+        if (!delegate.presenter || !previous || (delegate.modalPresented && !previous.isBeingPresented && !previous.isBeingDismissed &&
                           !settingsPresentationAttached(delegate.presenter, previous))) {
             [delegate finish];
         }
@@ -534,11 +547,7 @@ void SGImportSettings(UIViewController *presenter) {
     delegate.picker = picker;
     picker.delegate = delegate;
     SGPresentDark(picker);
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [delegate presentModal:picker];
     UIPresentationController *presentation = picker.presentationController;
     if (!presentation.delegate) presentation.delegate = delegate;
-    if (!settingsPresentationAttached(presenter, picker)) {
-        SGLog(@"import: could not present the picker");
-        [delegate finish];
-    }
 }

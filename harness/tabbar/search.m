@@ -665,6 +665,22 @@ static void finish(void) {
     exit(0);
 }
 
+void SGHarnessKoreanSearch(UIView *stock, UIView *source) {
+    sgStock = stock;
+    SGRSetTabBarMinimized(YES, NO);
+    UITabBar *trail = shownBars().lastObject;
+    HARNESS_CHECK((shownBars().count == 2 && [namesOf(trail) isEqual:@[@"Lookup"]]));
+    HARNESS_CHECK(trail.items.firstObject.image.isSymbolImage);
+    pick(@"Lookup");
+    HARNESS_CHECK([((UILabel *)source.subviews.lastObject).textColor isEqual:UIColor.whiteColor]);
+    SGRSetNavbarLayout(@[@{@"id":@"검색하기", @"title":@"검색하기"}]);
+    SGRSetTabBarMinimized(NO, NO);
+    [source layoutSubviews];
+    HARNESS_CHECK([namesOf(shownBars().firstObject) containsObject:@"검색"]);
+    puts("[harness] PASS renamed Korean Search");
+    exit(0);
+}
+
 void SGHarnessRunSearch(UIView *stockBar) {
     sgStock = stockBar;
     // What Navbar.x reads off Spotify's list of tabs: each tab's page by its name.

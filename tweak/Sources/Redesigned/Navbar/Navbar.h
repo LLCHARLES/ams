@@ -23,18 +23,23 @@ extern NSString *const SGRNavbarIconSet; // NSString, SGTabIconSetSymbols when t
 extern NSString *const SGRNavbarHidden;  // NSNumber
 NSArray<NSDictionary *> *SGRNavbarLayout(void);
 void SGRSetNavbarLayout(NSArray<NSDictionary *> *layout);
-// The tabs set apart at the trailing end of the bar (Split tabs): a list of entries of their own, apart from
-// SGRNavbarLayout's. A tab of the mod's own here is independent of the bar's; one of Spotify's can stand in one
-// place only, so it leaves the bar's list while it is here.
+// Raw stored arrays; the editor and the composer use SGRReadNavbarGroups to resolve legacy ownership.
 NSArray<NSDictionary *> *SGRNavbarSplit(void);
 void SGRSetNavbarSplit(NSArray<NSDictionary *> *split);
-// The split tabs as they were stored before they had a list of their own (.split, the identities of entries of the
-// bar's list) moved over to that list, once: when .split is there and the list is not. Run at launch, so a settings
-// backup from before, which an import writes back before it restarts, is moved over too.
-void SGRMigrateNavbarSplit(void);
+typedef NSArray<NSMutableArray<NSDictionary *> *> SGRNavbarGroups;
+SGRNavbarGroups *SGRReadNavbarGroups(NSUserDefaults *store, NSArray *stock);
+NSArray<NSArray<NSDictionary *> *> *SGRVisibleNavbarGroups(SGRNavbarGroups *groups, NSArray *stock, BOOL custom, BOOL *fallback);
+void SGRSaveNavbarGroups(SGRNavbarGroups *groups);
+NSString *SGRNavbarEntryTitle(NSDictionary *entry);
+NSDictionary *SGRTabPresentation(UIView *source);
+NSString *SGRLastStockID(UIView *source);
 // Spotify's own tabs in Spotify's order, as Navbar.x last saw them on the bar.
 NSArray<NSString *> *SGRNavbarStock(void);
 void SGRSetNavbarStock(NSArray<NSString *> *stock);
+// Only a source that has never supplied a label needs a numeric slot, for rendering only.
+void SGRObserveNavbarStock(NSArray *slots, BOOL fullyLabelled);
+NSArray *SGRCurrentNavbarStock(BOOL includeAnonymousSlots);
+extern NSNotificationName const SGRNavbarStockDidChange;
 // What each of Spotify's own tabs opens (a spotify: URI), by the name under its icon, from the list of tabs Spotify
 // reads as Navbar.x last saw it this run: the name changes with the app's language, the page does not. Main thread only.
 // The setter takes them from any thread, as Spotify reads its list on a thread of its choosing: on the main queue it
@@ -79,8 +84,7 @@ CGRect SGRTabBarGlassRow(UIView *view);
 // A tab's glyph as the glass bar draws it, white, filled when `active` (TabBar.x), Apple symbols' SF Symbol for one of
 // Spotify's while that is on, for the Tab bar page.
 UIImage *SGRNavbarGlyph(NSDictionary *entry, BOOL active);
-// The name the glass bar shows for one of Spotify's tabs labelled `title`: the Music app's "검색" for Spotify's Korean
-// "검색하기", every other label as Spotify gives it (TabBar.x), so the Tab bar page lists what the bar shows.
+// The automatic display name; never a substitute for the observed stock ID.
 NSString *SGRStockTabTitle(NSString *title);
 // Lets a laid out bar's titles shrink a little before UIKit cuts them short (TabBar.x), for the page's preview too.
 void SGRShrinkTabTitles(UIView *bar);

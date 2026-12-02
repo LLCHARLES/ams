@@ -82,13 +82,12 @@ static NSInteger readable(UIColor *color) {
     return (lround((r + (1-r)*high)*255) << 16) | (lround((g + (1-g)*high)*255) << 8) | lround((b + (1-b)*high)*255);
 }
 
-@interface SGRAccentContext : NSObject <SGPlayerStateObserver>
+@interface SGRAccentContext : NSObject
 @property (nonatomic, strong) NSMapTable<UIView *, id> *pages;
 @property (nonatomic, weak) UIView *front;
 @property (nonatomic, weak) id<UIViewControllerTransitionCoordinator> transition;
 @property (nonatomic) BOOL navigating;
 @property (nonatomic) NSInteger cover;
-@property (nonatomic, copy) NSString *track;
 @property (nonatomic, strong) UIImage *image;
 @property (nonatomic) NSUInteger generation;
 - (void)refresh;
@@ -138,30 +137,30 @@ static SGRAccentContext *owner(void) {
     self.front = SGTopControllerInWindow(SGAppWindow(), nil, nil).viewIfLoaded;
     [self apply];
 }
+- (void)resetArtwork {
+    self.image = nil;
+    self.cover = -1;
+    ++self.generation;
+    [self apply];
+}
 - (void)artwork {
-    if (!SGRAccentSubstitutionEnabled() || !SGFlag(SGRKeyAccentAuto, NO)) return;
-    NSString *track = nil;
-    UIImage *image = SGRNowPlayingArtwork(&track, NULL);
-    NSString *current = SGURIString(SGPlayerState().track.URI);
-    if (!image || !current.length || ![track isEqualToString:current] || image == self.image) return;
+    UIImage *image = SGRNowPlayingArtwork(NULL, NULL);
+    if (!image) {
+        if (self.image) [self resetArtwork];
+        return;
+    }
+    if (!SGRAccentSubstitutionEnabled() || !SGFlag(SGRKeyAccentAuto, NO)) {
+        if (self.image && self.image != image) [self resetArtwork];
+        return;
+    }
+    if (image == self.image) return;
     self.image = image;
     NSUInteger generation = ++self.generation;
     [SGRPalette paletteForImage:image request:(SGRPaletteRequest){.mainColor = YES} completion:^(SGRPalette *palette) {
-        if (generation != self.generation || ![current isEqualToString:SGURIString(SGPlayerState().track.URI)]) return;
+        if (generation != self.generation) return;
         self.cover = readable(palette.fieldColor);
         [self apply];
     }];
-}
-- (void)playerStateDidChange:(SPTPlayerState *)state {
-    NSString *track = SGURIString(state.track.URI);
-    if (![track isEqualToString:self.track]) {
-        self.track = track;
-        self.image = nil;
-        self.cover = -1;
-        ++self.generation;
-        [self apply];
-    }
-    [self artwork];
 }
 @end
 
@@ -204,8 +203,7 @@ void SGRAccentStart(void) {
     if (started) return;
     started = YES;
     SGRAccentContext *accent = owner();
-    SGAddPlayerStateObserver(accent);
-    [accent playerStateDidChange:SGPlayerState()];
+    [accent artwork];
     [accent refresh];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:SGRFieldColorDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {

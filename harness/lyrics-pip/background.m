@@ -1,4 +1,5 @@
 #import "tests.h"
+#import "../album-covers/automatic-stills.h"
 #import "Shared/LyricsPiP/LyricsPiPBackground.h"
 #import "Shared/LyricsBackground/LyricsBackground.h"
 #import "Shared/Player/SGLastTrack.h"
@@ -6,7 +7,7 @@
 
 // Only the external player/artwork transport is mocked. The coordinator and renderer are production.
 @interface SGShownTrack ()
-@property (nonatomic, copy, readwrite) NSString *uri, *title, *artist, *album;
+@property (nonatomic, copy, readwrite) NSString *uri, *title, *artist, *album, *albumURI;
 @property (nonatomic, readwrite) NSURL *artworkURL, *canvasURL;
 @property (nonatomic, readwrite) BOOL current;
 @end
@@ -28,6 +29,7 @@ void SGTestSetTrack(NSString *uri, NSString *url) {
     if (!uri || [uri hasPrefix:@"spotify:ad:"]) { shown = nil; return; }
     shown = [SGShownTrack new];
     shown.uri = uri;
+    shown.albumURI = @"spotify:album:pip";
     shown.current = uri != nil;
     shown.artworkURL = url ? [NSURL URLWithString:url] : nil;
 }

@@ -53,18 +53,14 @@ typedef NS_ENUM(NSInteger, SGRPlayerBackgroundKind) {
     SGRPlayerBackgroundBlack,      // pure black, nothing of the artwork (PlayerBackdrop.m)
     SGRPlayerBackgroundPhoto,      // a photo of the user's own, darkened for the text over it (PlayerBackdrop.m)
 };
-// The player's ⋯ menu switches between Fluid, Animated and Visualizer, without a restart.
 SGRPlayerBackgroundKind SGRPlayerBackground(void);
-// Main-thread choices from the page and menu. Each choice advances the generation, even when the kind
-// stays the same, so an asynchronous Photo choice cannot override a later choice.
-NSUInteger SGRSetPlayerBackground(SGRPlayerBackgroundKind kind);
-NSUInteger SGRPlayerBackgroundGeneration(void);
+void SGRSelectPlayerBackground(SGRPlayerBackgroundKind kind, UIViewController *host, dispatch_block_t changed);
 // Whether the kind is drawn from the artwork (Still to Visualizer), not black or a photo.
 static inline BOOL SGRPlayerBackgroundFromArtwork(SGRPlayerBackgroundKind kind) {
     return kind <= SGRPlayerBackgroundVisualiser;
 }
 // The artwork's choice last picked, Still to Visualizer: what the field is made as under black or a photo, and what
-// "Artwork" goes back to. Written by the Player page as a segment is picked.
+// "Artwork" goes back to when an opaque background is taken away.
 #define SGRKeyPlayerArtworkBackground @"spotifyglass.redesign.player.background.artwork"
 SGRPlayerBackgroundKind SGRPlayerArtworkBackground(void);
 #define SGRKeyPlayerNoClipBackground @"spotifyglass.redesign.player.noClipBackground"
@@ -72,7 +68,7 @@ SGRPlayerBackgroundKind SGRPlayerNoClipBackground(void);
 void SGRSetPlayerNoClipBackground(SGRPlayerBackgroundKind kind);
 // The preview can simulate a missing clip independently of the playing track.
 void SGRPlayerConfigureField(SGRArtworkField *field, BOOL withoutClip);
-// The Player page stored another choice: the clip and the Visualizer follow it at once (PlayerMotion.x).
+// Entering or leaving Animated invalidates the current walk and its pending poster.
 void SGRPlayerBackgroundDidChange(void);
 // The names of the artwork's choices, Still to Visualizer, in order: the Player page's segments.
 NSArray<NSString *> *SGRPlayerBackgroundNames(void);
@@ -119,6 +115,11 @@ void SGRPlayerHoldMargin(UIView *view, CGFloat contentX);
 static const CGFloat SGRPlayerVolumeToRow = 50;
 
 #pragma mark - the cover (PlayerArtwork.x)
+
+#define SGRKeyPlayerCoverCD @"spotifyglass.redesign.player.coverCD"
+void SGRPlayerCoverStyleChanged(void);
+void SGRPlayerRefreshCoverSpin(void);
+BOOL SGRPlayerReplacedCoverList(UIView *list);
 
 // The sideways list of covers behind the player, nil until one has laid out.
 UIView *SGRPlayerCoverList(void);
@@ -282,11 +283,8 @@ UIColor *SGRPlayerBarTrack(void);
 // `volume` for the volume row's fill, which the Music app draws brighter than the progress bar's.
 UIColor *SGRPlayerBarFillOver(UIView *view, BOOL lit, BOOL volume);
 UIColor *SGRPlayerBarTrackOver(UIView *view);
-// Both bars are drawn the one way, the Music app's: default-style sliders with an empty thumb, as Spotify's progress bar
-// is, whose tracks are capsule images (SGRPlayerBarImage) `height` tall in the bar's colors. Such a slider draws its fill
-// up to the thumb's middle and cuts it there, so the fill ends square inside the round track. Spotify's track images are
-// SGRPlayerBarHeight tall (trees/clean 01.txt:1907), and a finger dragging a bar grows its track to
-// SGRPlayerBarDragHeight about its middle.
+// The resting volume slider uses capsule track images. The progress slider instead clips two adjoining fills to
+// one capsule so even a sub-cap segment paints proportionally. Both grow about their middle while held.
 static const CGFloat SGRPlayerBarHeight = 7;
 UIImage *SGRPlayerBarImage(UIColor *color, CGFloat height);
 CGFloat SGRPlayerBarDragHeight(CGFloat height);
@@ -350,6 +348,7 @@ void SGRPlayerPreparePortraitLyricsForReveal(void);
 BOOL SGRPlayerInteractiveMorph(void);
 // The playing track's lines came in, or turned out to be none: the landscape screen lays out for it.
 void SGRPlayerLandscapeLinesChanged(void);
+void SGRPlayerLandscapeCoverStyleChanged(void);
 
 // Animated's full-screen cover (PlayerMotion.x): a track with no clip shows its cover behind the player the way a clip
 // is shown, as a still, in place of the ordinary cover. Off until switched on; the open player follows the switch at
@@ -490,10 +489,6 @@ void SGRPlayerVisualiserUpdate(void);
 UIView *SGRPlayerVisualiserPreview(void);
 // Release only the page's cached visualizer and stop its observers, timers and pending palette application.
 void SGRPlayerVisualiserPreviewStop(void);
-// Switches the background to `kind` from the ⋯ menu, at once: Fluid, Animated or Visualizer, while it is one of
-// them (SGPlayerMenuOffersAnimatedArtwork); nothing otherwise.
-void SGRPlayerMenuSetBackground(SGRPlayerBackgroundKind kind);
-
 #pragma mark - Mod Settings (PlayerSettings.m)
 
 // The redesign's Player page: a card of the player over the background chosen and the control that picks

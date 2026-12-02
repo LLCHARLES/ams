@@ -30,6 +30,7 @@
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Core/SGPrefs.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "../harness-fail.h"
 
 void SGRHarnessReport(SPTPlayerState *state);
@@ -124,6 +125,24 @@ static void setOption(NSString *key, BOOL on) {
 }
 
 #pragma mark - checks and steps
+
+dispatch_block_t SGRHarnessBeginCDMix(UIImage *incoming) {
+    NSString *key = picture(@"cdcd");
+    SPTPlayerTrack *a = song(@"spotify:track:harnessA", @"Sleeve A", picture(@"aaaa"));
+    SPTPlayerTrack *b = song(@"spotify:track:coverB", @"Sleeve B", key);
+    SGRHarnessServe(key, incoming);
+    report(a, 14.2, 16, @[b], NO, kPlaylist);
+    SGRHarnessSetTransition(facts(a.URI, b.URI, SGTransitionKindCrossfade, YES, 14, 16, 0, 2));
+    setOption(SGKeyAutoMixArtwork, YES);
+    return ^{
+        sg_playbackTime += 15.9 - playing();
+        report(b, 1.9, 200, @[], NO, kPlaylist);
+        SGRHarnessSetTransition(nil);
+        sg_playbackTime += 0.2;
+    };
+}
+
+void SGRHarnessAdvanceCDMix(double seconds) { sg_playbackTime += seconds; }
 
 static NSUInteger sg_right, sg_checks;
 
@@ -290,14 +309,8 @@ static SGRRise riseOf(CAShapeLayer *layer, double (^seconds)(CGFloat)) {
     return rise;
 }
 
-// The red, green and blue at a point of the window as it is drawn.
-static void colorAt(UIWindow *window, CGPoint point, CGFloat rgb[3]) {
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = 1;
-    UIImage *shot = [[[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
-    }];
-    CGImageRef pixel = CGImageCreateWithImageInRect(shot.CGImage, CGRectMake(point.x, point.y, 1, 1));
+static void imageColorAt(UIImage *image, CGPoint point, CGFloat rgb[3]) {
+    CGImageRef pixel = CGImageCreateWithImageInRect(image.CGImage, CGRectMake(point.x, point.y, 1, 1));
     uint8_t px[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(px, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -306,6 +319,15 @@ static void colorAt(UIWindow *window, CGPoint point, CGFloat rgb[3]) {
     CGColorSpaceRelease(space);
     CGImageRelease(pixel);
     for (int i = 0; i < 3; i++) rgb[i] = px[i] / 255.0;
+}
+
+static void colorAt(UIWindow *window, CGPoint point, CGFloat rgb[3]) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIImage *shot = [[[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+    }];
+    imageColorAt(shot, point, rgb);
 }
 
 #pragma mark - the app made to report inactive
@@ -368,6 +390,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     UIView *unit = durationUnit.view;
     CGFloat W = unit.bounds.size.width;
     UISlider *slider = [[sliderClass alloc] initWithFrame:CGRectMake(24, 0, W - 48, 20)];
+    [slider setThumbImage:[UIImage new] forState:UIControlStateNormal];
     slider.accessibilityIdentifier = @"SPTNowPlayingSliderV2";
     // The tree's drawn bar gives way to the slider, which Spotify moves as the song plays (here by hand).
     for (UIView *drawn in unit.subviews) drawn.hidden = YES;
@@ -393,6 +416,10 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
 
     SPTPlayerTrack *a = song(@"spotify:track:mixA", @"Loose Canon", picture(@"a1a1")), *b = song(@"spotify:track:mixB", @"Low Tide", picture(@"b2b2"));
     SPTPlayerTrack *c = song(@"spotify:track:mixC", @"Third Song", picture(@"c3c3")), *x = song(@"spotify:track:mixX", @"Someone Else", nil);
+    NSString *fromAlbum = @"spotify:album:0000000000000000000001";
+    NSString *toAlbum = @"spotify:album:0000000000000000000002";
+    [a setValue:@{@"album_uri":fromAlbum, @"image_xlarge_url":picture(@"a1a1")} forKey:@"metadata"];
+    [b setValue:@{@"album_uri":toAlbum, @"image_xlarge_url":picture(@"b2b2")} forKey:@"metadata"];
     SGRHarnessServe(picture(@"a1a1"), solid(UIColor.redColor));
     SGRHarnessServe(picture(@"b2b2"), solid(UIColor.greenColor));
     SGRHarnessServe(picture(@"c3c3"), solid(UIColor.blueColor));
@@ -462,6 +489,21 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
               && behind,
               [NSString stringWithFormat:@"%@, from the knob at 177.609 s (%.1f) to the bar's end (%.1f), behind every part of the slider %d", frames(), start, end, behind]);
         check(P, @"a flat, faint segment capped at the bar's end", band && flat(band, 1), bandLook(band));
+        slider.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        layOut();
+        check(P, @"reversed travel ends on the left", fabs(CGRectGetMinX(band.frame) - CGRectGetMinX(track())) < 0.5 &&
+              fabs(CGRectGetMaxX(band.frame) - (CGRectGetMinX(track()) + track().size.width * 5 / 182.609)) < 0.5 &&
+              flat(band, -1), frames());
+        [slider beginTrackingWithTouch:[UITouch new] withEvent:nil];
+        layOut();
+        CGFloat held = CGRectGetMaxX(band.frame);
+        [slider endTrackingWithTouch:[UITouch new] withEvent:nil];
+        layOut();
+        CGFloat split = CGRectGetMinX(track()) + track().size.width * 5 / 182.609;
+        check(P, @"holding and releasing preserves the painted split", fabs(held - split) < 0.5 &&
+              fabs(CGRectGetMaxX(band.frame) - split) < 0.5, [NSString stringWithFormat:@"held %.2f, released %@",held,frames()]);
+        slider.semanticContentAttribute = UISemanticContentAttributeUnspecified;
+        layOut();
     });
     stepOnFrame(^{
         report(a, 150, 182.609, @[b, c], NO, kPlaylist);
@@ -566,6 +608,17 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         check(P, @"two sliders shown: each its own bands, layout settles", settled() && ownWindow(slider) && ownWindow(stickySlider),
               [NSString stringWithFormat:@"%@; the player's %@, the sticky header's %@", layoutsSaid(), frames(),
                bandsIn(stickySlider, YES).count ? NSStringFromCGRect(bandsIn(stickySlider, YES).firstObject.frame) : @"none"]);
+        barHost.hidden = NO;
+        for (UISlider *other in @[stickySlider, barSlider]) {
+            other.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+            [other setNeedsLayout];
+            [other layoutIfNeeded];
+            UIView *band = bandsIn(other, YES).firstObject;
+            CGRect rail = [other trackRectForBounds:other.bounds];
+            check(P, @"an unmarked band keeps its physical end", band && fabs(CGRectGetMaxX(band.frame) - CGRectGetMaxX(rail)) < 0.5 &&
+                  band.layer.maskedCorners == (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner), NSStringFromCGRect(band.frame));
+        }
+        barHost.hidden = YES;
     });
     stepOnFrame(^{
         stickyHost.hidden = YES;
@@ -587,7 +640,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         report(a, 60, 182.609, @[b, c], NO, kPlaylist);
         SGRHarnessSetTransition(facts(@"spotify:track:mixA", @"spotify:track:mixB", SGTransitionKindCrossfade, YES, 176.609, 182.609, 0, 6));
         [SGPlayerState() setValue:@[x] forKey:@"reverse"];
-        SGRPlayerShowQueue(tilt);
+        SGRPlayerShowQueue(tilt, NO);
     });
     stepUntil(@"Up Next sheet presented", ^BOOL {
         UIViewController *sheet = window.rootViewController.presentedViewController;
@@ -812,7 +865,9 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     });
     stepOnFrame(^{
         check(A, @"held back: the option off", cover && coverBack(), coverState());
-        playA(13, 20);
+        SPTPlayerTrack *earlyA = song(@"spotify:track:mixA", @"Loose Canon", picture(@"a1a1"));
+        SPTPlayerTrack *earlyB = song(@"spotify:track:mixB", @"Low Tide", picture(@"b2b2"));
+        report(earlyA, 13, 20, @[earlyB, c], NO, kPlaylist);
         SGRHarnessSetTransition(longBlend());
         setOption(SGKeyAutoMixArtwork, YES);
     });
@@ -825,8 +880,64 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         BOOL placed = fabs(CGRectGetMidX(on.frame) - CGRectGetMidX(cover.frame)) < 0.5 && fabs(on.frame.size.width - cover.frame.size.width) < 0.5;
         check(A, @"starts with the outgoing window", on && cover.alpha == 0 && plate.alpha == 1 && in > 0 && in < 0.5 && out > 0.5 && out < 1 && placed,
               [NSString stringWithFormat:@"at %.2f s: %@, its shadow %.2f, over the cover %d", playing(), coverState(), plate.alpha, placed]);
+        extern NSString *SGFixtureAlbum;
+        extern NSURL *SGFixtureStill;
+        SGFixtureAlbum = toAlbum;
+        SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        UIImage *custom = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(23, 23)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [UIColor.purpleColor setFill]; UIRectFill(CGRectMake(0, 0, 23, 23));
+        }];
+        HARNESS_CHECK([UIImagePNGRepresentation(custom) writeToURL:SGFixtureStill atomically:YES]);
+        SPTPlayerTrack *albumA = song(a.URI, a.trackTitle, nil), *albumB = song(b.URI, b.trackTitle, nil);
+        [albumA setValue:@{@"album_uri":fromAlbum} forKey:@"metadata"];
+        [albumB setValue:@{@"album_uri":toAlbum} forKey:@"metadata"];
+        report(albumA, playing(), 20, @[albumB, c], NO, kPlaylist);
     });
-    stepOnFrame(^{ sg_playbackTime += 16.7 - playing(); });
+    stepUntil(@"same plan reads the late incoming album's selected cover", ^BOOL {
+        UIImage *image = ((UIImageView *)stage().subviews.lastObject).image;
+        return image && CGImageGetWidth(image.CGImage) == 23 * window.traitCollection.displayScale;
+    }, ^{
+        check(A, @"a cover replacement keeps the running stage", stage() == weakStage, coverState());
+        extern NSString *SGFixtureAlbum;
+        SGFixtureAlbum = fromAlbum;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:fromAlbum];
+    });
+    stepUntil(@"outgoing stage reads the newly selected cover", ^BOOL {
+        UIView *outView = stage().subviews.firstObject;
+        UIImage *image = [outView isKindOfClass:UIImageView.class] ? ((UIImageView *)outView).image : nil;
+        return image && CGImageGetWidth(image.CGImage) == 23 * window.traitCollection.displayScale;
+    }, ^{
+        check(A, @"replacing the outgoing cover updates the running stage", stage() == weakStage, coverState());
+        UIImageView *out = (id)stage().subviews.firstObject, *in = (id)stage().subviews.lastObject;
+        UIImage *outPixels = out.image, *inPixels = in.image;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:nil
+            userInfo:@{SGAlbumCoverChangedURIsKey:@[@"spotify:album:unrelated"]}];
+        check(A, @"removing unrelated covers preserves both running transition images",
+              outPixels && inPixels && ((UIImageView *)stage().subviews.firstObject).image == outPixels && in.image == inPixels, coverState());
+        extern NSURL *SGFixtureStill;
+        HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+        SGFixtureStill = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:nil
+            userInfo:@{SGAlbumCoverChangedURIsKey:@[fromAlbum]}];
+        check(A, @"removing only the outgoing choice leaves the incoming image intact",
+              in.image == inPixels && ((UIImageView *)stage().subviews.firstObject).image != outPixels, coverState());
+    });
+    stepUntil(@"outgoing Spotify fallback after album-only report and removal", ^BOOL {
+        return ((UIImageView *)stage().subviews.firstObject).image != nil;
+    }, ^{
+        CGFloat rgb[3];
+        imageColorAt(((UIImageView *)stage().subviews.firstObject).image, CGPointZero, rgb);
+        check(A, @"the outgoing side restores its red Spotify cover", rgb[0] > 0.9 && rgb[1] < 0.1 && rgb[2] < 0.1, coverState());
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:toAlbum];
+    });
+    stepUntil(@"incoming Spotify fallback after album-only report and removal", ^BOOL {
+        return ((UIImageView *)stage().subviews.lastObject).image != nil;
+    }, ^{
+        CGFloat rgb[3];
+        imageColorAt(((UIImageView *)stage().subviews.lastObject).image, CGPointZero, rgb);
+        check(A, @"the incoming side restores its green Spotify cover", rgb[1] > 0.9 && rgb[0] < 0.1 && rgb[2] < 0.1, coverState());
+        sg_playbackTime += 16.7 - playing();
+    });
     stepOnFrame(^{
         // A cross-dissolve with no edge: both covers whole over the stage's full bounds, untransformed, their alphas
         // adding up to one, and the stage clipping them to the cover's rounded shape only.
@@ -879,7 +990,12 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     }, ^{ playA(9, 16); });
     // The player stops being seen while it stays in the window: a view over the cover hidden, faded out or moved off.
     UIView *(^host)(void) = ^UIView *{ return tilt.superview; };
-    stops(@"a hidden player hands the cover back", ^{ playA(14.2, 16); }, ^{ host().hidden = YES; });
+    stops(@"a hidden player hands the cover back", ^{ playA(14.2, 16); }, ^{
+        UIView *running = stage();
+        host().hidden = YES;
+        SGRHarnessReport(SGPlayerState());
+        HARNESS_CHECK(running && stage() == running);
+    });
     stops(@"a faded player hands the cover back", ^{
         host().hidden = NO;
         playA(14.2, 16);

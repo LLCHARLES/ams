@@ -4,7 +4,7 @@
 Spotify's player ⋯ and its context menu sheet (`ContextMenu_InternalImpl.ContextMenuViewController` under its
 class name, inside a navigation controller): 15 rows, each an Encore-style ListRow control whose identifier is
 Spotify's item number and which acts on touch up inside, no `didSelect`, Sleep timer last and below the sheet's
-fold, as on the phone. Speed, pitch, reverb and Animated artwork are stubs that log. Playing Next presents
+fold, as on the phone. Speed, pitch, reverb and background settings are stubs. Playing Next presents
 a UIKit navigation panel from the real player-menu handler.
 
     THEOS=$HOME/theos ./build.sh
@@ -27,7 +27,7 @@ The ordinary sheet scenarios first check the top level: the menu is on screen (w
 first menu of a launch being slow), the mod's ⋯ takes touches, the quick row (Share, Add to Playlist, Add to
 Queue) is in it, and its first level reads, in order, the quick row, the add button (Save to Your Library, where it
 is sure to be: Spotify's rows held back, or a saved song's, with no Like row), Spotify's rows laid out in place (or
-the loading row), then the player's own (Speed, Pitch & Reverb ... Show Animated Artwork), with no More submenu. "Shows" means a label on screen or an item laid out in the visible menu below the
+the loading row), then the player's own (Speed, Pitch & Reverb ... Background), with no More submenu. "Shows" means a label on screen or an item laid out in the visible menu below the
 screen's fold, the menu being taller than the screen; then that Spotify's ⋯ action ran once, from code, after the menu was up, that Speed and pitch was told the
 sheet is the player's, and that the sheet is in the mod's window under the app's, unseen, with the menu still up.
 The delayed and timeout scenarios instead hold the Spotify presentation while checking the real menu's
@@ -89,7 +89,7 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   that sheet shows as Spotify's, in the app's window, no menu comes up for it, Spotify's ⋯ action ran once, and
   the card it came from goes unseen.
 - `sort`: a row of the mod's own in the sheet's header (as the playlist's Sort) is among Spotify's rows and fires.
-- `animated`: Show Animated Artwork switches it on and the sheet goes.
+- `animated`: Background shows the live mode and opens from the originating ⋯ as Spotify's sheet goes.
 - `effects`: Audio effects is in the menu with the effects' summary under it (a stub), its pick asks for the
   Audio effects sheet once from the player's ⋯ (a stub that counts; `harness/audio-effects-page` has the page),
   and Spotify's sheet goes.

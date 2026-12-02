@@ -36,10 +36,26 @@ static void expectPreview(UIView *preview, BOOL on, NSString *moment) {
     fflush(stdout);
 }
 
+void SGHarnessToggleEditorRow(UITableView *table, NSIndexPath *path) {
+    HARNESS_CHECK(path);
+    [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+    [table layoutIfNeeded];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    __block UIButton *check;
+    SGForEachView(cell.contentView, ^(UIView *view) {
+        if ([view isKindOfClass:UIButton.class]) check = (UIButton *)view;
+    });
+    HARNESS_CHECK(check);
+    [check sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
 void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)) {
     UIViewController *owner = (UIViewController *)chrome;
     // What Navbar.x records off Spotify's bar, which the harness does not compile: the mock's tabs.
     SGRSetNavbarStock(@[@"Home", @"Search", @"Your Library", @"Create"]);
+    SGRSetNavbarLayout(@[]);
+    SGRSetNavbarSplit(@[]);
+    SGSetEnabled(SGRKeyNavbar, YES);
     SGSetEnabled(SGRKeyNavbarHideLabels, NO);
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:SGRNavbarSettingsPage()];
     nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -78,16 +94,7 @@ void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)
             if ([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:@"Home"]) homePath = path;
         }
     }
-    HARNESS_CHECK(homePath);
-    [table scrollToRowAtIndexPath:homePath atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
-    [table layoutIfNeeded];
-    UITableViewCell *home = [table cellForRowAtIndexPath:homePath];
-    __block UIButton *hide;
-    SGForEachView(home.contentView, ^(UIView *view) {
-        if ([view isKindOfClass:UIButton.class]) hide = (UIButton *)view;
-    });
-    HARNESS_CHECK(hide);
-    [hide sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SGHarnessToggleEditorRow(table, homePath);
     HARNESS_CHECK([SGRNavbarLayout().firstObject[SGRNavbarHidden] boolValue]);
     printf("PASS all navsettings\n");
     fflush(stdout);
@@ -247,14 +254,8 @@ extern void SGHarnessHold(UIWindow *window, CGPoint point, NSTimeInterval second
 // `symbols hold`: Apple symbols on, the names hidden (main.m) and the tab of the mod's own wearing house, as Home does,
 // drawn as the Music house for Home and the SF Symbol for the custom tab. A finger held on the tab of the mod's own, the bar's last, opens nothing; held on Home,
 // its first, Mod Settings once.
-static void expectHoldOpensHomeOnly(UIViewController *owner) {
-    SGSetEnabled(SGRKeyNavbarSymbols, YES);
-    layOutBar(owner.view);
-    UITabBar *bar = barIn(owner.view);
-    HARNESS_CHECK(bar && bar.items.count == spotifyTabs().count + 1);
-    for (UITabBarItem *item in bar.items) if (item.title) HARNESS_FAIL(@"symbols hold: the bar names %@", item.title);
-    HARNESS_CHECK(bar.items.firstObject.image && bar.items.lastObject.image);
-    HARNESS_CHECK(![png(bar.items.firstObject.image) isEqual:png(bar.items.lastObject.image)]);
+void SGHarnessOrganizerHold(UITabBar *bar, NSUInteger customIndex, NSUInteger homeIndex) {
+    [bar.window layoutIfNeeded];
     // The tabs' buttons left to right, outside the copy UIKit draws lit under the selection's bubble.
     NSMutableArray<UIView *> *buttons = [NSMutableArray array];
     SGForEachView(bar, ^(UIView *view) {
@@ -273,10 +274,10 @@ static void expectHoldOpensHomeOnly(UIViewController *owner) {
         return [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds)) toView:nil];
     };
     sgHarnessModSettingsOpens = 0;
-    SGHarnessHold(window, middle(buttons.lastObject), 0.8);
+    SGHarnessHold(window, middle(buttons[customIndex]), 0.8);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (sgHarnessModSettingsOpens != 0) HARNESS_FAIL(@"symbols hold: a hold on the tab of the mod's own opened Mod Settings");
-        SGHarnessHold(window, middle(buttons.firstObject), 0.8);
+        SGHarnessHold(window, middle(buttons[homeIndex]), 0.8);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (sgHarnessModSettingsOpens != 1) HARNESS_FAIL(@"symbols hold: a hold on Home opened Mod Settings %lu times, not once", (unsigned long)sgHarnessModSettingsOpens);
             printf("PASS hold on Home only\n");
@@ -313,9 +314,17 @@ void SGHarnessRunSymbols(SGHarnessChrome *chrome) {
     [layout addObject:@{SGRNavbarID: @"own", SGRNavbarTitle: SGHarnessOwnTabTitle, SGRNavbarURI: @"spotify:collection:tracks",
                         SGRNavbarIcon: SGHarnessOwnTabSymbol(), SGRNavbarIconSet: SGTabIconSetSymbols}];
     SGRSetNavbarLayout(layout);
+    SGRSetNavbarSplit(@[]);
     SGSetEnabled(SGRKeyNavbar, YES);
     if ([args containsObject:@"hold"]) {
-        expectHoldOpensHomeOnly(owner);
+        SGSetEnabled(SGRKeyNavbarSymbols, YES);
+        layOutBar(owner.view);
+        UITabBar *bar = barIn(owner.view);
+        HARNESS_CHECK(bar && bar.items.count == spotifyTabs().count + 1);
+        for (UITabBarItem *item in bar.items) if (item.title) HARNESS_FAIL(@"symbols hold: the bar names %@", item.title);
+        HARNESS_CHECK(bar.items.firstObject.image && bar.items.lastObject.image);
+        HARNESS_CHECK(![png(bar.items.firstObject.image) isEqual:png(bar.items.lastObject.image)]);
+        SGHarnessOrganizerHold(bar, bar.items.count - 1, 0);
         return;
     }
     BOOL on = [args containsObject:@"on"];
@@ -344,15 +353,6 @@ void SGHarnessRunSymbols(SGHarnessChrome *chrome) {
         layOutBar(owner.view);
         [table layoutIfNeeded];
     };
-    if ([args containsObject:@"page"]) {
-        if (on) flip(YES);
-        if ([args containsObject:@"list"]) {
-            [table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:table.numberOfSections - 3] atScrollPosition:UITableViewScrollPositionTop animated:NO];
-        }
-        holdForScreenshot();
-        return;
-    }
-
     // The tabs' rows, all on screen together, so the list is read as it shows them and not as rows made anew.
     NSIndexPath *first = nil;
     for (NSInteger section = 0; section < table.numberOfSections && !first; section++) {
@@ -363,6 +363,12 @@ void SGHarnessRunSymbols(SGHarnessChrome *chrome) {
         }
     }
     HARNESS_CHECK(first);
+    if ([args containsObject:@"page"]) {
+        if (on) flip(YES);
+        if ([args containsObject:@"list"]) [table scrollToRowAtIndexPath:first atScrollPosition:UITableViewScrollPositionTop animated:NO];
+        holdForScreenshot();
+        return;
+    }
     [table scrollToRowAtIndexPath:first atScrollPosition:UITableViewScrollPositionTop animated:NO];
     [table layoutIfNeeded];
 

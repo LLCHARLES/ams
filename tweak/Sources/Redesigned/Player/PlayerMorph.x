@@ -2,12 +2,14 @@
 // card's artwork, the way the Music app opens its player, instead of Spotify's slide up and fade.
 //
 // CompactOverlayTransition owns the player's frame, the bar crossfade and completion. The morph
-// follows the presented layer to place the sheet, mask and flying cover. Music-style close instead
-// adds keyframes to Spotify's animator and restores the overlay before Spotify's completion.
+// follows the presented layer on open and classic tap close. Music tap close adds keyframes to
+// Spotify's animator. A dragged close, including its release or reversal, is entirely Spotify's.
 //
 // Skipped on a regular width (Spotify's iPad branch), with Reduce Motion on, or while the bar has no
 // card (hidden, not styled yet): Spotify's own transition then runs untouched.
 #import "Core/SGCore.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
@@ -16,13 +18,9 @@
 static const CGFloat kScreenRadiusFallback = 55;
 // Exported here so the settings row and the transition use the same preference.
 NSString *const SGRKeyPlayerMusicClose = @"spotifyglass.redesign.player.musicClose";
-static const NSTimeInterval kMusicCloseDurationSeconds = 0.32;
-static const NSTimeInterval kMusicVelocityMaxAgeSeconds = 0.15;
 static const NSInteger kMusicCloseSteps = 20;
-static const CGPoint kMusicCloseControl1 = {0.245, 0.222};
-static const CGPoint kMusicCloseControl2 = {0.13, 1};
-static const CGPoint kMusicVelocityControl2 = {0.7, 1};
 static BOOL sMusicCloseEnabled;
+static char kMorphOwner, kEnteredTransitions;
 
 static CGFloat lerp(CGFloat a, CGFloat b, CGFloat t) {
     return a + (b - a) * t;
@@ -52,21 +50,29 @@ static CGFloat screenRadius(void) {
     return radius;
 }
 
-@interface SGRPlayerMorph : NSObject
+@protocol SGRMorphEnding <NSObject>
+- (void)finish;
+@end
+
+@interface SGRMorphRoute : NSObject
+@property (nonatomic, weak) id<SGRMorphEnding> visual;
+@end
+@implementation SGRMorphRoute
+@end
+
+@interface SGRPlayerMorph : NSObject <SGRMorphEnding>
 @property (nonatomic, readonly) CGFloat restY;
-@property (nonatomic) CGFloat releaseVelocity; // full-player-to-card travel per second
-@property (nonatomic) CFTimeInterval releaseSampleTime;
 - (void)beginMusicClose;
-- (void)addMusicCloseKeyframes;
-- (void)sampleReleaseFromPan:(UIPanGestureRecognizer *)pan atTime:(CFTimeInterval)time;
-- (NSTimeInterval)musicReleaseDurationAt:(CGFloat)progress now:(CFTimeInterval)now;
+- (void)addMusicCloseKeyframes:(NSTimeInterval)duration;
 @end
 
 @implementation SGRPlayerMorph {
     __weak UIView *_container, *_overlay;
     UIView *_sheet;
     UIImageView *_cover;
-    CALayer *_mask;
+    CALayer *_mask, *_previousMask;
+    CATransform3D _previousContents, _placedContents;
+    BOOL _placed, _retired;
     CGRect _card, _barArtwork;
     CGFloat _cardRadius, _barArtworkRadius;
     id _overlayColor; // ARC owns the layer's original CGColor even if the transition is abandoned
@@ -88,6 +94,7 @@ static CGFloat screenRadius(void) {
     CGRect card = SGRNowPlayingCardFrameIn(container, &radius);
     if (CGRectIsNull(card) || CGRectIsEmpty(card)) return nil;
     if (!(self = [super init])) return nil;
+    [SGRExtraCovers() claim:self active:YES];
     _container = container;
     _overlay = overlay;
     _card = card;
@@ -109,18 +116,23 @@ static CGFloat screenRadius(void) {
     _mask = [CALayer layer];
     _mask.backgroundColor = UIColor.blackColor.CGColor;
     _mask.cornerCurve = kCACornerCurveContinuous;
+    _previousMask = overlay.layer.mask;
+    _previousContents = overlay.layer.sublayerTransform;
     overlay.layer.mask = _mask;
 
     if (bar.superview == container) [container bringSubviewToFront:bar];
 
     UIImage *artwork = SGRNowPlayingArtwork(NULL, NULL);
     if (artwork && !CGRectIsNull(_barArtwork)) {
-        _cover = [[UIImageView alloc] initWithImage:artwork];
+        _cover = [UIImageView new];
+        SGAlbumCoverMarkOwnedImageView(_cover);
+        _cover.image = artwork;
         _cover.userInteractionEnabled = NO;
         _cover.contentMode = UIViewContentModeScaleAspectFill;
         _cover.clipsToBounds = YES;
         _cover.layer.cornerCurve = kCACornerCurveContinuous;
         [container addSubview:_cover];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshFlyingCover) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     }
 
     static NSUInteger logged;
@@ -128,6 +140,8 @@ static CGFloat screenRadius(void) {
                             NSStringFromCGRect(_barArtwork), _cover ? @"flown" : @"not flown", screenRadius());
     return self;
 }
+
+- (void)refreshFlyingCover { _cover.image = SGRNowPlayingArtwork(NULL, NULL); }
 
 - (void)apply:(CGFloat)t {
     UIView *container = _container, *overlay = _overlay;
@@ -153,7 +167,9 @@ static CGFloat screenRadius(void) {
         overlay.layer.sublayerTransform = CATransform3DIdentity;
         CGRect coverInPlayer = SGRPlayerCoverFrameIn(overlay);
 
-        overlay.layer.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(shift.x, shift.y, 0), scale, scale, 1);
+        self->_placedContents = CATransform3DScale(CATransform3DMakeTranslation(shift.x, shift.y, 0), scale, scale, 1);
+        overlay.layer.sublayerTransform = self->_placedContents;
+        self->_placed = YES;
         self->_mask.frame = CGRectMake(target.x, target.y, sheet.size.width, sheet.size.height);
         self->_mask.cornerRadius = radius;
 
@@ -244,8 +260,8 @@ static CGFloat screenRadius(void) {
     _cover.alpha = SGRPlayerCoverHidden() ? ramp(0, 0.4, p) : 1;
 }
 
-- (void)addMusicCloseKeyframes {
-    [UIView animateKeyframesWithDuration:kMusicCloseDurationSeconds delay:0
+- (void)addMusicCloseKeyframes:(NSTimeInterval)duration {
+    [UIView animateKeyframesWithDuration:duration delay:0
                                 options:UIViewKeyframeAnimationOptionCalculationModeLinear animations:^{
         for (NSInteger step = 1; step <= kMusicCloseSteps; step++) {
             [UIView addKeyframeWithRelativeStartTime:(CGFloat)(step - 1) / kMusicCloseSteps
@@ -256,27 +272,18 @@ static CGFloat screenRadius(void) {
     } completion:nil];
 }
 
-- (void)sampleReleaseFromPan:(UIPanGestureRecognizer *)pan atTime:(CFTimeInterval)time {
-    CGFloat travel = CGRectGetMinY(_card) - CGRectGetMinY(_container.bounds);
-    if (!pan || travel <= 0) return;
-    self.releaseVelocity = [pan velocityInView:_container].y / travel;
-    self.releaseSampleTime = time;
-}
-
-- (NSTimeInterval)musicReleaseDurationAt:(CGFloat)progress now:(CFTimeInterval)now {
-    CGFloat remaining = 1 - progress;
-    CFTimeInterval age = now - self.releaseSampleTime;
-    if (age < 0 || age > kMusicVelocityMaxAgeSeconds || remaining < 0.02 || self.releaseVelocity <= 0)
-        return 0; // Keep the fixed curve; Spotify alone decides finish versus cancel.
-    return MIN(kMusicCloseDurationSeconds, MAX(0.05, remaining / self.releaseVelocity * 1.1));
-}
-
-- (void)tearDown {
+- (void)finish {
+    if (_retired) return;
+    _retired = YES;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     UIView *overlay = _overlay;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (_musicMask) {
-        overlay.maskView = nil;
+        if (overlay.maskView == _musicMask) {
+            overlay.maskView = nil;
+            overlay.layer.mask = _previousMask;
+        }
         overlay.transform = _musicOpenTransform;
         overlay.frame = _musicOpenFrame;
         overlay.alpha = _musicOpenAlpha;
@@ -284,16 +291,20 @@ static CGFloat screenRadius(void) {
         _dim = nil;
         _musicMask = nil;
     }
-    overlay.layer.sublayerTransform = CATransform3DIdentity;
-    if (overlay.layer.mask == _mask) overlay.layer.mask = nil;
+    if (_placed && CATransform3DEqualToTransform(overlay.layer.sublayerTransform, _placedContents))
+        overlay.layer.sublayerTransform = _previousContents;
+    if (overlay.layer.mask == _mask) overlay.layer.mask = _previousMask;
     if (!overlay.layer.backgroundColor) overlay.layer.backgroundColor = (__bridge CGColorRef)_overlayColor;
     _overlayColor = nil;
     [_sheet removeFromSuperview];
     [_cover removeFromSuperview];
+    _sheet = nil;
+    _mask = _previousMask = nil;
     [CATransaction commit];
     if (_coverHidden) SGRPlayerSetCoverHidden(NO);
     _coverHidden = NO;
     _cover = nil;
+    [SGRExtraCovers() claim:self active:NO];
 }
 
 @end
@@ -308,7 +319,7 @@ static CGFloat screenRadius(void) {
 static const CFTimeInterval kGiveUp = 0.9;   // ticking with no move this long; UIKit's whole presentation runs about 0.5 s
 static const float kCloseSpeed = 1.5;         // how much faster than Spotify's a close it runs on its own plays
 
-@interface SGRMorphFollower : NSObject
+@interface SGRMorphFollower : NSObject <SGRMorphEnding>
 @property (nonatomic, strong) SGRPlayerMorph *morph;
 @property (nonatomic, weak) UIView *container, *overlay;
 @property (nonatomic, weak) id<UIViewControllerContextTransitioning> context;
@@ -318,7 +329,6 @@ static const float kCloseSpeed = 1.5;         // how much faster than Spotify's 
 @property (nonatomic) CFTimeInterval settledSince;   // when it last moved or was driven by a finger, or began
 @property (nonatomic) CFTimeInterval lastTick;
 @property (nonatomic) BOOL sped;                     // the container's layer runs at kCloseSpeed until let go
-@property (nonatomic) BOOL closing, wasInteractive;
 @end
 
 // The container's clock runs at `speed` from now on, continuing from where its animations are.
@@ -331,6 +341,7 @@ static void runAtSpeed(CALayer *layer, float speed) {
 
 @implementation SGRMorphFollower
 - (void)tick:(CADisplayLink *)link {
+    if (!self.link) return;
     UIView *container = self.container, *overlay = self.overlay;
     if (!container || !overlay || !overlay.window) {
         [self finish];
@@ -342,12 +353,6 @@ static void runAtSpeed(CALayer *layer, float speed) {
     CGFloat y = drawn ? drawn.frame.origin.y : rest;
     [self.morph apply:rest > 0 ? MIN(1, MAX(0, 1 - y / rest)) : 1];
     BOOL interactive = self.context.isInteractive;
-    // A close dragged by a finger runs faster from the moment it is let go.
-    if (self.closing && self.wasInteractive && !interactive && !self.sped) {
-        runAtSpeed(container.layer, kCloseSpeed);
-        self.sped = YES;
-    }
-    self.wasInteractive = interactive;
     BOOL moved = fabs(y - self.lastY) > 0.5;
     BOOL moving = overlay.layer.animationKeys.count > 0 || moved || interactive;
     self.lastY = y;
@@ -369,7 +374,7 @@ static void runAtSpeed(CALayer *layer, float speed) {
     self.link = nil;
     // Back to 1 from where its animations are, so a close Spotify has not finished does not jump back.
     if (self.sped) runAtSpeed(self.container.layer, 1);
-    [self.morph tearDown];
+    [self.morph finish];
     self.morph = nil;
 }
 @end
@@ -388,30 +393,19 @@ static BOOL hasSnapshotFields(id transition) {
            [SGStoredField supportsField:@"tabBarSnapshotView" on:transition ofClass:UIView.class];
 }
 
-static char kFollowerKey;
-static char kMusicAnimatorKey;
-// UIKit transition entry points and gesture callbacks are main-thread only. These scopes identify
-// precisely the animator being constructed/released; no unrelated UIKit animator is changed.
+// Only the stored animator started synchronously by an eligible tap close gets keyframes.
 static id sMusicTransition;
 static id<UIViewControllerContextTransitioning> sMusicContext;
+static SGRMorphRoute *sMusicRoute;
 static BOOL sMusicClaimed;
-static UIPanGestureRecognizer *sMusicPan;
-static CFTimeInterval sMusicPanTime;
 
-static UICubicTimingParameters *musicTiming(BOOL velocityShaped) {
-    return [[UICubicTimingParameters alloc] initWithControlPoint1:kMusicCloseControl1
-                                                 controlPoint2:velocityShaped ? kMusicVelocityControl2 : kMusicCloseControl2];
-}
-
-static void followTransition(id transition, id<UIViewControllerContextTransitioning> context) {
+static void followTransition(id transition, id<UIViewControllerContextTransitioning> context, SGRMorphRoute *route) {
     if (SGRReduceMotion() || !context || !hasSnapshotFields(transition)) return;
     UIView *container = context.containerView;
     if (container.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) return;
     UIViewController *to = [context viewControllerForKey:UITransitionContextToViewControllerKey];
     UIView *overlay = to.isBeingPresented ? [context viewForKey:UITransitionContextToViewKey] : [context viewForKey:UITransitionContextFromViewKey];
     if (!overlay || overlay.superview != container) return;
-    SGRMorphFollower *old = objc_getAssociatedObject(transition, &kFollowerKey);
-    [old finish];
     SGRPlayerMorph *morph = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:ivarOf(transition, "npbSnapshotView")];
     if (!morph) return;
     ((UIView *)ivarOf(transition, "tabBarSnapshotView")).alpha = 0;
@@ -421,11 +415,7 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     follower.overlay = overlay;
     follower.context = context;
     follower.lastY = CGFLOAT_MAX;
-    // A close plays faster: its slide, its stand-ins and so the morph that follows them. One Spotify runs on its own
-    // from the start, one dragged by a finger from when it is let go (tick:).
-    follower.closing = !to.isBeingPresented;
-    follower.wasInteractive = context.isInteractive;
-    if (follower.closing && !context.isInteractive) {
+    if (!to.isBeingPresented) {
         runAtSpeed(container.layer, kCloseSpeed);
         follower.sped = YES;
     }
@@ -434,14 +424,12 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
                                                name:UIApplicationWillResignActiveNotification object:nil];
     follower.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
     [follower.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    objc_setAssociatedObject(transition, &kFollowerKey, follower, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    route.visual = follower;
     [follower tick:follower.link];
     static NSUInteger logged;
     if (logged++ < 3) SGLog(@"player morph: follows CompactOverlayTransition (%@)", to.isBeingPresented ? @"open" : @"close");
 }
 
-// Check the owner's capabilities before changing either its advertised duration or its animator.
-// Ivar values are populated during setup; their declarations must already exist at the duration query.
 static BOOL musicCloseSupportedOwner(id transition, id<UIViewControllerContextTransitioning> context) {
     if (!sMusicCloseEnabled || !context ||
         [context viewControllerForKey:UITransitionContextToViewControllerKey].isBeingPresented || SGRReduceMotion() ||
@@ -452,38 +440,60 @@ static BOOL musicCloseSupportedOwner(id transition, id<UIViewControllerContextTr
     return !CGRectIsNull(card) && !CGRectIsEmpty(card);
 }
 
-static void compactTransition(id transition, id<UIViewControllerContextTransitioning> context, void (^original)(void)) {
+static void compactTransition(id transition, id<UIViewControllerContextTransitioning> context, BOOL interactive, void (^original)(void)) {
+    if (!context) { original(); return; }
+    // Re-entry is Spotify continuing the same transition, not another snapshot or visual owner.
+    NSHashTable *entered = objc_getAssociatedObject(context, &kEnteredTransitions);
+    if ([entered containsObject:transition]) {
+        original();
+        return;
+    }
+    if (!entered) {
+        entered = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+        objc_setAssociatedObject(context, &kEnteredTransitions, entered, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [entered addObject:transition];
+    BOOL opening = [context viewControllerForKey:UITransitionContextToViewControllerKey].isBeingPresented;
+    UIView *overlay = [context viewForKey:opening ? UITransitionContextToViewKey : UITransitionContextFromViewKey];
+    SGRMorphRoute *previous = objc_getAssociatedObject(overlay, &kMorphOwner);
+    [previous.visual finish];
+    SGRMorphRoute *route = [SGRMorphRoute new];
+    if (overlay) objc_setAssociatedObject(overlay, &kMorphOwner, route, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL nativeClose = !opening && interactive;
+    NSObject *setup = [NSObject new];
+    [SGRExtraCovers() claim:setup active:YES];
     id previousTransition = sMusicTransition;
     id<UIViewControllerContextTransitioning> previousContext = sMusicContext;
+    SGRMorphRoute *previousRoute = sMusicRoute;
     BOOL previousClaimed = sMusicClaimed;
-    sMusicTransition = musicCloseSupportedOwner(transition, context) ? transition : nil;
+    sMusicTransition = !opening && !nativeClose && musicCloseSupportedOwner(transition, context) ? transition : nil;
     sMusicContext = sMusicTransition ? context : nil;
+    sMusicRoute = sMusicTransition ? route : nil;
     sMusicClaimed = NO;
-    BOOL claimed;
     @try {
         original();
-        claimed = sMusicClaimed;
+        if (objc_getAssociatedObject(overlay, &kMorphOwner) == route) {
+            if (opening) followTransition(transition, context, route);
+            else if (!nativeClose && !sMusicClaimed) followTransition(transition, context, route);
+        }
     } @finally {
         sMusicTransition = previousTransition;
         sMusicContext = previousContext;
+        sMusicRoute = previousRoute;
         sMusicClaimed = previousClaimed;
+        [SGRExtraCovers() claim:setup active:NO];
     }
-    if (!claimed) followTransition(transition, context);
 }
 
 %group SGRCompactMorph
 %hook _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition
-- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
-    if (musicCloseSupportedOwner(self, context)) return kMusicCloseDurationSeconds;
-    return %orig;
-}
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
-    compactTransition(self, context, ^{
+    compactTransition(self, context, context.isInteractive, ^{
         %orig;
     });
 }
 - (void)startInteractiveTransition:(id<UIViewControllerContextTransitioning>)context {
-    compactTransition(self, context, ^{
+    compactTransition(self, context, YES, ^{
         %orig;
     });
 }
@@ -492,78 +502,33 @@ static void compactTransition(id transition, id<UIViewControllerContextTransitio
 %end
 %group SGRMusicCloseHooks
 %hook UIViewPropertyAnimator
-- (id)initWithDuration:(NSTimeInterval)duration curve:(UIViewAnimationCurve)curve animations:(void (^)(void))animations {
+- (void)startAnimation {
     if (!NSThread.isMainThread || !sMusicTransition || sMusicClaimed ||
-        !musicCloseSupportedOwner(sMusicTransition, sMusicContext)) return %orig;
+        self != [SGStoredField field:@"animator" on:sMusicTransition ofClass:UIViewPropertyAnimator.class]) {
+        %orig;
+        return;
+    }
     UIView *overlay = ivarOf(sMusicTransition, "overlayView");
     UIView *container = sMusicContext.containerView;
-    if (!overlay || overlay != [sMusicContext viewForKey:UITransitionContextFromViewKey] || overlay.superview != container)
-        return %orig;
+    if (!overlay || overlay != [sMusicContext viewForKey:UITransitionContextFromViewKey] || overlay.superview != container ||
+        CGRectIsEmpty(overlay.bounds) || objc_getAssociatedObject(overlay, &kMorphOwner) != sMusicRoute) {
+        %orig;
+        return;
+    }
     SGRPlayerMorph *morph = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay
         bar:ivarOf(sMusicTransition, "npbSnapshotView")];
-    if (!morph) return %orig;
-    sMusicClaimed = YES;
-    [morph beginMusicClose];
-    [morph sampleReleaseFromPan:sMusicPan atTime:sMusicPanTime];
-    ((UIView *)ivarOf(sMusicTransition, "tabBarSnapshotView")).alpha = 0;
-    void (^staged)(void) = ^{
-        if (animations) animations();
-        [morph addMusicCloseKeyframes];
-    };
-    // Call the other initializer on the same allocation. Raw ownership is deliberate: Logos's
-    // replacement is a C function, while init consumes +1 and may return a different object.
-    void *raw = ((void *(*)(void *, SEL, NSTimeInterval, CGPoint, CGPoint, id))objc_msgSend)(
-        (__bridge void *)self, @selector(initWithDuration:controlPoint1:controlPoint2:animations:),
-        kMusicCloseDurationSeconds, kMusicCloseControl1, kMusicCloseControl2, staged);
-    UIViewPropertyAnimator *animator = CFBridgingRelease(raw);
-    objc_setAssociatedObject(animator, &kMusicAnimatorKey, morph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // Registered before Spotify's completion: restore our paint, then let Spotify alone restore the
-    // hierarchy and call completeTransition: using transitionWasCancelled.
-    [animator addCompletion:^(__unused UIViewAnimatingPosition position) { [morph tearDown]; }];
-    return (__bridge id)CFBridgingRetain(animator);
-}
-- (void)setFractionComplete:(CGFloat)fraction {
-    SGRPlayerMorph *morph = objc_getAssociatedObject(self, &kMusicAnimatorKey);
-    [morph sampleReleaseFromPan:sMusicPan atTime:sMusicPanTime];
-    %orig;
-}
-- (void)continueAnimationWithTimingParameters:(id<UITimingCurveProvider>)parameters durationFactor:(CGFloat)factor {
-    SGRPlayerMorph *morph = objc_getAssociatedObject(self, &kMusicAnimatorKey);
     if (!morph) {
         %orig;
         return;
     }
-    [morph sampleReleaseFromPan:sMusicPan atTime:sMusicPanTime];
-    NSTimeInterval remaining = self.isReversed ? 0 :
-        [morph musicReleaseDurationAt:self.fractionComplete now:CACurrentMediaTime()];
-    %orig(musicTiming(remaining > 0), remaining > 0 ? remaining / self.duration : factor);
-}
-%end
-
-%hook _TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator
-- (void)handleDismissPan:(UIPanGestureRecognizer *)pan {
-    UIPanGestureRecognizer *previous = sMusicPan;
-    CFTimeInterval previousTime = sMusicPanTime;
-    sMusicPan = pan;
-    sMusicPanTime = CACurrentMediaTime();
-    @try {
-        %orig;
-    } @finally {
-        sMusicPan = previous;
-        sMusicPanTime = previousTime;
-    }
-}
-- (void)scrollPanAction:(UIPanGestureRecognizer *)pan {
-    UIPanGestureRecognizer *previous = sMusicPan;
-    CFTimeInterval previousTime = sMusicPanTime;
-    sMusicPan = pan;
-    sMusicPanTime = CACurrentMediaTime();
-    @try {
-        %orig;
-    } @finally {
-        sMusicPan = previous;
-        sMusicPanTime = previousTime;
-    }
+    sMusicClaimed = YES;
+    sMusicRoute.visual = morph;
+    [morph beginMusicClose];
+    ((UIView *)ivarOf(sMusicTransition, "tabBarSnapshotView")).alpha = 0;
+    NSTimeInterval duration = self.duration;
+    [self addAnimations:^{ [morph addMusicCloseKeyframes:duration]; }];
+    [self addCompletion:^(__unused UIViewAnimatingPosition position) { [morph finish]; }];
+    %orig;
 }
 %end
 %end

@@ -34,296 +34,7 @@ static NSArray<NSDictionary *> *tabPresets(void) {
     ];
 }
 
-static NSString *entryTitle(NSDictionary *entry) {
-    return entry[SGRNavbarURI] ? entry[SGRNavbarTitle] : SGRStockTabTitle(entry[SGRNavbarTitle]);
-}
-
-// The list the Navbar page edits: the saved order first, then every tab of Spotify's it does not
-// name, in Spotify's order. Entries for tabs Spotify no longer has drop out.
-static NSMutableArray<NSMutableDictionary *> *navbarEntries(void) {
-    NSArray<NSString *> *stock = SGRNavbarStock();
-    NSMutableArray<NSMutableDictionary *> *entries = [NSMutableArray array];
-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    for (NSDictionary *entry in SGRNavbarLayout()) {
-        NSString *ident = entry[SGRNavbarID];
-        if (![ident isKindOfClass:NSString.class] || [seen containsObject:ident]) continue;
-        if (!entry[SGRNavbarURI] && ![stock containsObject:ident]) continue;
-        [seen addObject:ident];
-        [entries addObject:[entry mutableCopy]];
-    }
-    for (NSString *ident in stock) {
-        if ([seen containsObject:ident]) continue;
-        [entries addObject:[@{SGRNavbarID: ident, SGRNavbarTitle: ident} mutableCopy]];
-    }
-    return entries;
-}
-
-// A tab of the mod's own carries an identity of its own, so the same page can sit on the bar twice
-// and renaming one does not shuffle the order.
-static NSMutableDictionary *tabEntry(NSDictionary *tab) {
-    NSMutableDictionary *entry = [@{SGRNavbarID: NSUUID.UUID.UUIDString, SGRNavbarTitle: tab[SGTabTitle],
-                                    SGRNavbarURI: tab[SGTabURI], SGRNavbarIcon: tab[SGTabIcon]} mutableCopy];
-    entry[SGRNavbarIconSet] = tab[SGTabIconSet];
-    return entry;
-}
-
-static void appendTab(NSDictionary *tab) {
-    SGRSetNavbarLayout([navbarEntries() arrayByAddingObject:tabEntry(tab)]);
-    SGRRefreshTabBar();
-}
-
-// The identities of Spotify's own tabs that stand in the split list: they leave the bar's list while they do.
-static NSSet<NSString *> *splitStockIDs(void) {
-    NSMutableSet<NSString *> *idents = [NSMutableSet set];
-    for (NSDictionary *entry in SGRNavbarSplit()) if (!entry[SGRNavbarURI] && entry[SGRNavbarID]) [idents addObject:entry[SGRNavbarID]];
-    return idents;
-}
-
-// The Add a Tab sheet's tab for an entry of the mod's own, and the entry it gives back, keeping its identity and place.
-static NSDictionary *sheetTab(NSDictionary *entry) {
-    NSMutableDictionary *tab = [@{SGTabTitle: entry[SGRNavbarTitle] ?: @"", SGTabURI: entry[SGRNavbarURI], SGTabIcon: entry[SGRNavbarIcon] ?: @"star"} mutableCopy];
-    tab[SGTabIconSet] = entry[SGRNavbarIconSet];
-    return tab;
-}
-
-static NSMutableDictionary *editedEntry(NSDictionary *entry, NSDictionary *edited) {
-    NSMutableDictionary *now = [entry mutableCopy];
-    now[SGRNavbarTitle] = edited[SGTabTitle];
-    now[SGRNavbarURI] = edited[SGTabURI];
-    now[SGRNavbarIcon] = edited[SGTabIcon];
-    now[SGRNavbarIconSet] = edited[SGTabIconSet];
-    return now;
-}
-
-// Takes a tab of Spotify's off the split list.
-static void hideFromSplit(NSString *ident) {
-    if (![splitStockIDs() containsObject:ident]) return;
-    NSMutableArray<NSDictionary *> *split = [NSMutableArray array];
-    for (NSDictionary *entry in SGRNavbarSplit()) if (entry[SGRNavbarURI] || ![entry[SGRNavbarID] isEqual:ident]) [split addObject:entry];
-    SGRSetNavbarSplit(split);
-}
-
-// A tab of Spotify's moved over to the split list is shown there, so it is not left hidden on the bar's list: the
-// editor would have it both hidden and apart.
-static void showStockTab(NSString *ident) {
-    NSMutableArray<NSDictionary *> *layout = [SGRNavbarLayout() mutableCopy];
-    for (NSUInteger i = 0; i < layout.count; i++) {
-        if (![layout[i][SGRNavbarID] isEqual:ident] || ![layout[i][SGRNavbarHidden] boolValue]) continue;
-        NSMutableDictionary *shown = [layout[i] mutableCopy];
-        [shown removeObjectForKey:SGRNavbarHidden];
-        layout[i] = shown;
-        SGRSetNavbarLayout(layout);
-        return;
-    }
-}
-
-static UIImage *glyphFor(NSDictionary *entry, BOOL active);
-
-// Split tabs: the tabs set apart at the trailing end of the bar, a list of their own, in the order they stand on the
-// right, which the handles change. A tab is added the way one is added to the bar (the same Add a Tab sheet) and is
-// not on the bar's list, so removing it from either leaves the other alone; a tap on one opens it in that sheet to
-// rename it, change its icon or remove it, as on the bar's page. Spotify's own tabs can be moved over from the third
-// section; a tab of Spotify's stands in one place only, so it leaves the bar while it is here and comes back when it
-// is removed. It comes over shown: the split list shows whatever is on it.
-typedef NS_ENUM(NSInteger, SGRSplitSection) {
-    SGRSplitSectionApart,
-    SGRSplitSectionAdd,
-    SGRSplitSectionStock,
-    SGRSplitSectionCount,
-};
-
-@interface SGRSplitTabsPage : SGPage
-@end
-
-@implementation SGRSplitTabsPage {
-    NSMutableArray<NSDictionary *> *_split;
-    NSArray<NSString *> *_stock;   // Spotify's tabs that are not in the split list
-    UIView *_intro;
-}
-
-- (instancetype)init {
-    if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = SGL(@"settings.tabbar.split_tabs.title", @"Split Tabs");
-    return self;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.tableView.editing = YES;
-    self.tableView.allowsSelectionDuringEditing = YES;
-    _intro = SGNote(SGL(@"settings.tabbar.split_tabs.list_intro", @"Tabs here sit apart from the others at the right end of the bar, the way the Music "
-                    "app sets Search apart. They are not on the bar's own list."));
-    self.tableView.tableHeaderView = _intro;
-    [self load];
-}
-
-- (void)viewWillLayoutSubviews {
-    [super viewWillLayoutSubviews];
-    SGFitNote(self.tableView, _intro, 24, 0);
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    SGInsetForBars(self.tableView);
-}
-
-- (void)load {
-    _split = [SGRNavbarSplit() mutableCopy];
-    NSSet<NSString *> *taken = splitStockIDs();
-    NSMutableArray<NSString *> *stock = [NSMutableArray array];
-    for (NSString *ident in SGRNavbarStock()) if (![taken containsObject:ident]) [stock addObject:ident];
-    _stock = stock;
-}
-
-- (void)save {
-    SGRSetNavbarSplit(_split);
-    SGRRefreshTabBar();
-    [self load];
-    [self.tableView reloadData];
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-    return SGRSplitSectionCount;
-}
-
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    if (section == SGRSplitSectionAdd) return 1;
-    return (NSInteger)(section == SGRSplitSectionApart ? _split.count : _stock.count);
-}
-
-- (NSString *)headerFor:(NSInteger)section {
-    if (section == SGRSplitSectionApart) return _split.count ? SGL(@"settings.tabbar.placement.apart", @"Apart, on the right") : nil;
-    if (section == SGRSplitSectionStock) return _stock.count ? SGL(@"settings.tabbar.split_tabs.stock_header", @"Spotify's tabs") : nil;
-    return nil;
-}
-
-- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    NSString *title = [self headerFor:section];
-    return title ? SGSectionHeader(table, title) : nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return [self headerFor:section] ? SGSectionHeaderHeight() : SGSectionGap;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
-    return CGFLOAT_MIN;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = SGDequeueCell(table, @"split");
-    if (path.section == SGRSplitSectionAdd) {
-        SGFillCell(cell, SGL(@"settings.tabbar.add_tab.title", @"Add a tab"), nil, SGRAccent(), nil);
-        cell.accessibilityTraits = UIAccessibilityTraitButton;
-    } else if (path.section == SGRSplitSectionApart) {
-        NSDictionary *entry = _split[(NSUInteger)path.row];
-        SGFillCell(cell, entryTitle(entry), nil, nil, nil);
-        UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-        content.image = glyphFor(entry, NO);
-        content.imageProperties.tintColor = UIColor.whiteColor;
-        content.imageProperties.maximumSize = CGSizeMake(24, 24);
-        content.imageProperties.reservedLayoutSize = CGSizeMake(28, 28);
-        cell.contentConfiguration = content;
-        cell.accessibilityHint = entry[SGRNavbarURI] ? SGL(@"settings.tabbar.item.hint_edit", @"Opens the tab to edit it") : nil;
-    } else {
-        SGFillCell(cell, SGRStockTabTitle(_stock[(NSUInteger)path.row]), nil, nil, nil);
-        cell.accessibilityHint = SGL(@"settings.tabbar.split_tabs.move_hint", @"Moves the tab to the right end of the bar");
-    }
-    return cell;
-}
-
-- (BOOL)tableView:(UITableView *)table canEditRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == SGRSplitSectionApart;
-}
-
-- (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == SGRSplitSectionApart;
-}
-
-// Dragged past either end of the list, the tab stops at that end.
-- (NSIndexPath *)tableView:(UITableView *)table targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)from toProposedIndexPath:(NSIndexPath *)to {
-    if (to.section == SGRSplitSectionApart) return to;
-    return [NSIndexPath indexPathForRow:to.section < SGRSplitSectionApart ? 0 : (NSInteger)_split.count - 1 inSection:SGRSplitSectionApart];
-}
-
-- (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
-    NSDictionary *entry = _split[(NSUInteger)from.row];
-    [_split removeObjectAtIndex:(NSUInteger)from.row];
-    [_split insertObject:entry atIndex:(NSUInteger)to.row];
-    SGRSetNavbarSplit(_split);
-    SGRRefreshTabBar();
-}
-
-- (UITableViewCellEditingStyle)tableView:(UITableView *)table editingStyleForRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == SGRSplitSectionApart ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleNone;
-}
-
-- (BOOL)tableView:(UITableView *)table shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)path {
-    return NO;
-}
-
-- (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)path {
-    if (style != UITableViewCellEditingStyleDelete || path.section != SGRSplitSectionApart) return;
-    [_split removeObjectAtIndex:(NSUInteger)path.row];
-    [self save];
-}
-
-- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [table deselectRowAtIndexPath:path animated:YES];
-    if (path.section == SGRSplitSectionAdd) {
-        __weak typeof(self) weakSelf = self;
-        SGPresentAddTabSheet(self, tabPresets(), ^(NSDictionary *tab) {
-            typeof(self) page = weakSelf;
-            if (!page) return;
-            [page->_split addObject:tabEntry(tab)];
-            [page save];
-        });
-    } else if (path.section == SGRSplitSectionApart) {
-        if (_split[(NSUInteger)path.row][SGRNavbarURI]) [self editRow:path.row];
-    } else if (path.section == SGRSplitSectionStock) {
-        NSString *ident = _stock[(NSUInteger)path.row];
-        showStockTab(ident);
-        [_split addObject:@{SGRNavbarID: ident, SGRNavbarTitle: ident}];
-        [self save];
-    }
-}
-
-// The row of the list as it is now with this identity; the list is read again on every save.
-- (NSUInteger)rowWithID:(NSString *)ident {
-    for (NSUInteger row = 0; row < _split.count; row++) if ([_split[row][SGRNavbarID] isEqualToString:ident]) return row;
-    return NSNotFound;
-}
-
-// The Add a Tab sheet over one of the mod's own tabs, as the bar's page opens it: Save keeps its place and identity.
-- (void)editRow:(NSInteger)row {
-    NSDictionary *entry = _split[(NSUInteger)row];
-    NSString *ident = entry[SGRNavbarID];
-    __weak typeof(self) weakSelf = self;
-    SGPresentEditTabSheet(self, tabPresets(), sheetTab(entry), ^(NSDictionary *edited) {
-        typeof(self) page = weakSelf;
-        NSUInteger now = [page rowWithID:ident];
-        if (!page || now == NSNotFound) return;
-        page->_split[now] = editedEntry(page->_split[now], edited);
-        [page save];
-    }, ^{
-        typeof(self) page = weakSelf;
-        NSUInteger now = [page rowWithID:ident];
-        if (!page || now == NSNotFound) return;
-        [page->_split removeObjectAtIndex:now];
-        [page save];
-    });
-}
-
-@end
-
 #pragma mark - the preview
-
-// Spotify's own tabs in Spotify's order, as entries, all shown: what the bar has with Custom tab bar off.
-static NSArray<NSDictionary *> *stockEntries(void) {
-    NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
-    for (NSString *ident in SGRNavbarStock()) [entries addObject:@{SGRNavbarID: ident, SGRNavbarTitle: ident}];
-    return entries;
-}
 
 static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
     return SGRNavbarGlyph(entry, active) ?: [UIImage systemImageNamed:@"square.dashed"];
@@ -357,7 +68,7 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
 // their own, names under the glyphs unless Icons only is picked, over a page's rows darkened by the fade under the
 // bars while it is on. It takes no touches.
 @interface SGRTabBarPreview : UIView
-- (void)showEntries:(NSArray<NSDictionary *> *)entries;
+- (void)showGroups:(NSArray<NSArray<NSDictionary *> *> *)groups;
 @end
 
 @implementation SGRTabBarPreview {
@@ -420,7 +131,9 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
 static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL names) {
     NSMutableArray<UITabBarItem *> *items = [NSMutableArray array];
     for (NSDictionary *entry in entries) {
-        UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:names ? entryTitle(entry) : nil image:glyphFor(entry, NO) tag:(NSInteger)items.count];
+        NSString *title = SGRNavbarEntryTitle(entry);
+        UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:names ? title : nil image:glyphFor(entry, NO) tag:(NSInteger)items.count];
+        item.accessibilityLabel = title;
         item.selectedImage = glyphFor(entry, YES);
         [items addObject:item];
     }
@@ -428,19 +141,12 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 }
 
 // What Navbar.x composes from the same list: with nothing left shown, Spotify's own tabs come back.
-- (void)showEntries:(NSArray<NSDictionary *> *)entries {
-    BOOL custom = SGEnabled(SGRKeyNavbar), names = !SGHidden(SGRKeyNavbarHideLabels);
-    NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
-    if (custom) for (NSDictionary *entry in entries) if (![entry[SGRNavbarHidden] boolValue]) [shown addObject:entry];
-    if (!custom) [shown addObjectsFromArray:stockEntries()];
-    NSSet<NSString *> *splitStock = custom ? splitStockIDs() : nil;
-    NSMutableArray<NSDictionary *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
-    for (NSDictionary *entry in shown) if (![splitStock containsObject:entry[SGRNavbarID]]) [main addObject:entry];
-    if (custom) [apart addObjectsFromArray:SGRNavbarSplit()];
-    if (!main.count && !apart.count) [main addObjectsFromArray:stockEntries()];
+- (void)showGroups:(NSArray<NSArray<NSDictionary *> *> *)groups {
+    BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
+    NSArray *main = groups[0], *apart = groups[1];
     if (!main.count) {
         main = apart;
-        apart = [NSMutableArray array];
+        apart = @[];
     }
     [_main setItems:itemsFor(main, names) animated:NO];
     _main.selectedItem = _main.items.firstObject;
@@ -449,7 +155,10 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     _apart.hidden = !apart.count;
     _fade.hidden = !SGEnabled(SGRKeyNavbarFade);
     NSMutableArray<NSString *> *read = [NSMutableArray array];
-    for (NSDictionary *entry in [main arrayByAddingObjectsFromArray:apart]) [read addObject:entryTitle(entry)];
+    for (NSDictionary *entry in [main arrayByAddingObjectsFromArray:apart]) {
+        NSString *name = SGRNavbarEntryTitle(entry);
+        if (name) [read addObject:name];
+    }
     if (!_fade.hidden) [read addObject:SGL(@"settings.tabbar.fade.title", @"Fade under the bar")];
     self.accessibilityValue = [read componentsJoinedByString:@", "];
     [self setNeedsLayout];
@@ -603,8 +312,8 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRNavbarSectionSymbols,
     SGRNavbarSectionFade,
     SGRNavbarSectionTabs,
+    SGRNavbarSectionApart,
     SGRNavbarSectionLinks,   // Add a tab, Use Spotify's tabs
-    SGRNavbarSectionSplit,
     SGRNavbarSectionCount,
 };
 
@@ -637,17 +346,16 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 
 @end
 
-// The tab editor: a preview of the bar, how it labels its tabs, whether Spotify's tabs take SF Symbols (Apple symbols),
-// whether the page fades under it, the tabs in the order the bar shows them
-// (the circle shows or hides one, the handle drags it, a tap on one of the mod's own opens it in the Add a
-// Tab sheet to edit or remove), then adding one, going back to Spotify's tabs and splitting tabs apart.
-// Spotify's own tabs are named by their label and drawn by Spotify, so they can be hidden but not renamed,
-// given another icon or removed. Mod Settings and the welcome tour show the same editor.
+static BOOL tabSection(NSInteger section) {
+    return section == SGRNavbarSectionTabs || section == SGRNavbarSectionApart;
+}
+
 @interface SGRNavbarPage : SGPage
 @end
 
 @implementation SGRNavbarPage {
-    NSMutableArray<NSMutableDictionary *> *_entries;
+    SGRNavbarGroups *_groups;
+    BOOL _fallback, _reordering, _reloadPending;
     SGRTabBarPreview *_preview;
     UIView *_header;
     SGRLabelCard *_withNames, *_iconsOnly;
@@ -670,14 +378,21 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     _withNames = [[SGRLabelCard alloc] initWithTitle:SGL(@"settings.tabbar.labels.icons_and_names", @"Icons and names") names:YES];
     _iconsOnly = [[SGRLabelCard alloc] initWithTitle:SGL(@"settings.tabbar.labels.icons_only", @"Icons only") names:NO];
     for (SGRLabelCard *card in @[_withNames, _iconsOnly]) [card addTarget:self action:@selector(labelsPicked:) forControlEvents:UIControlEventTouchUpInside];
-    _entries = navbarEntries();
-    [self showChoices];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stockDidChange:) name:SGRNavbarStockDidChange object:nil];
+}
+
+- (void)stockDidChange:(NSNotification *)note {
+    [self reload];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // Split tabs, a page pushed from here, changes what the preview shows.
     [self reload];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [self finishReordering];
 }
 
 - (void)viewWillLayoutSubviews {
@@ -699,27 +414,31 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 
 // The preview and the cards, from the list as it stands.
 - (void)showChoices {
-    [_preview showEntries:_entries];
-    NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
-    for (NSDictionary *entry in _entries) if (![entry[SGRNavbarHidden] boolValue]) [shown addObject:entry];
+    NSArray *stock = SGRCurrentNavbarStock(YES);
+    NSArray *visible = SGRVisibleNavbarGroups(SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, stock), stock, SGEnabled(SGRKeyNavbar), &_fallback);
+    [_preview showGroups:visible];
+    NSArray *shown = [visible[0] arrayByAddingObjectsFromArray:visible[1]];
     BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
     for (SGRLabelCard *card in @[_withNames, _iconsOnly]) {
-        [card showEntries:shown.count ? shown : (NSArray *)_entries];
+        [card showEntries:shown];
         card.selected = card.names == names;
     }
     [self.view setNeedsLayout];
 }
 
 - (void)reload {
-    _entries = navbarEntries();
-    [self.tableView reloadData];
+    if (_reordering) {
+        _reloadPending = YES;
+        return;
+    }
+    _reloadPending = NO;
+    _groups = SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, SGRCurrentNavbarStock(NO));
     [self showChoices];
+    [self.tableView reloadData];
 }
 
-- (void)save {
-    SGRSetNavbarLayout(_entries);
-    SGRRefreshTabBar();
-    [self showChoices];
+- (NSMutableArray *)group:(NSInteger)section {
+    return _groups[section - SGRNavbarSectionTabs];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
@@ -727,19 +446,22 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    if (section == SGRNavbarSectionTabs) return (NSInteger)_entries.count;
+    if (tabSection(section)) return [self group:section].count + 1;
     return section == SGRNavbarSectionLinks ? 2 : 1;
 }
 
 - (NSString *)headerFor:(NSInteger)section {
-    return section == SGRNavbarSectionTabs ? SGL(@"settings.tabbar.tabs_section.header", @"Tabs") : nil;
+    if (section == SGRNavbarSectionTabs) return SGL(@"settings.tabbar.placement.main", @"Main bar");
+    return section == SGRNavbarSectionApart ? SGL(@"settings.tabbar.placement.apart", @"Apart, on the right") : nil;
 }
 
 - (NSString *)footerFor:(NSInteger)section {
     if (section == SGRNavbarSectionSwitch && !SGEnabled(SGRKeyNavbar))
         return SGL(@"settings.tabbar.custom_off.footer", @"Off, the bar shows Spotify's own tabs in Spotify's order. Your list is kept for when it is on again.");
-    if (section == SGRNavbarSectionTabs)
-        return SGL(@"settings.tabbar.custom_on.footer", @"Drag a tab to move it. Tap one you added to rename it or change its icon, or one of Spotify's to hide it.");
+    if (section == SGRNavbarSectionApart && _fallback)
+        return SGL(@"settings.tabbar.fallback", @"No tabs are visible. The bar shows the available stock tabs until you show a tab.");
+    if (section == SGRNavbarSectionApart)
+        return SGL(@"settings.tabbar.organize", @"Drag to move a tab. Tap its name to edit, or its check button to show or hide it.");
     return nil;
 }
 
@@ -794,10 +516,10 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 
 - (UITableViewCell *)tabCell:(UITableView *)table at:(NSIndexPath *)path {
     SGRTabCell *cell = [table dequeueReusableCellWithIdentifier:@"tab"] ?: [[SGRTabCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"tab"];
-    NSDictionary *entry = _entries[(NSUInteger)path.row];
+    NSDictionary *entry = [self group:path.section][path.row];
     BOOL hidden = [entry[SGRNavbarHidden] boolValue];
-    NSString *title = entryTitle(entry);
-    SGFillCell(cell, title, [splitStockIDs() containsObject:entry[SGRNavbarID]] ? SGL(@"settings.tabbar.placement.apart", @"Apart, on the right") : nil, hidden ? SGGrey() : nil, nil);
+    NSString *title = SGRNavbarEntryTitle(entry);
+    SGFillCell(cell, title, nil, hidden ? SGGrey() : nil, nil);
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
     content.image = glyphFor(entry, NO);
     content.imageProperties.tintColor = hidden ? SGGrey() : UIColor.whiteColor;
@@ -811,7 +533,8 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     cell.separatorInset = UIEdgeInsetsMake(0, 52, 0, 0);
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     cell.accessibilityValue = hidden ? SGL(@"settings.tabbar.item.hidden.a11y", @"Hidden") : SGL(@"settings.tabbar.item.shown.a11y", @"Shown");
-    cell.accessibilityHint = entry[SGRNavbarURI] ? SGL(@"settings.tabbar.item.hint_edit", @"Opens the tab to edit it") : SGL(@"settings.tabbar.item.hint_toggle", @"Shows or hides the tab");
+    cell.accessibilityLabel = title;
+    cell.accessibilityHint = SGL(@"settings.tabbar.item.hint_edit", @"Opens the tab to edit it");
 
     if (!cell.check) {
         cell.check = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -823,12 +546,24 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     cell.check.tintColor = hidden ? SGGrey() : SGRAccent();
     cell.check.accessibilityLabel = [NSString stringWithFormat:SGL(@"settings.tabbar.item.show_format.a11y", @"Show %@ on the bar"), title];
     cell.check.accessibilityValue = hidden ? SGL(@"common.off", @"Off") : SGL(@"common.on", @"On");
+    __weak UIButton *button = cell.check;
+    cell.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"settings.tabbar.item.hint_toggle", @"Shows or hides the tab")
+        actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return YES;
+        }]];
     return cell;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == SGRNavbarSectionLabels) return [self labelsCell:table];
-    if (path.section == SGRNavbarSectionTabs) return [self tabCell:table at:path];
+    if (tabSection(path.section)) {
+        if (path.row < (NSInteger)[self group:path.section].count) return [self tabCell:table at:path];
+        // A permanent insertion slot lets UIKit target an empty section during interactive reordering.
+        UITableViewCell *slot = SGDequeueCell(table, @"drop");
+        SGFillCell(slot, SGL(@"settings.tabbar.drop", @"Drop a tab here"), nil, SGGrey(), @"arrow.down.to.line");
+        return slot;
+    }
     UITableViewCell *cell = SGDequeueCell(table, @"navbar");
     switch (path.section) {
         case SGRNavbarSectionSwitch: {
@@ -866,21 +601,16 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.accessibilityTraits = UIAccessibilityTraitButton;
             break;
-        default:
-            SGFillCell(cell, SGL(@"settings.tabbar.split_tabs.cell_title", @"Split tabs"), SGL(@"settings.tabbar.split_tabs.cell_subtitle", @"Place chosen tabs apart on the right"), nil, @"rectangle.split.2x1");
-            cell.accessoryView = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            break;
     }
     return cell;
 }
 
 - (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == SGRNavbarSectionTabs;
+    return tabSection(path.section) && path.row < (NSInteger)[self group:path.section].count;
 }
 
 - (BOOL)tableView:(UITableView *)table canEditRowAtIndexPath:(NSIndexPath *)path {
-    return path.section == SGRNavbarSectionTabs;
+    return [self tableView:table canMoveRowAtIndexPath:path];
 }
 
 // The circle stands where the delete control would; a tab of the mod's own is removed from its sheet.
@@ -893,33 +623,88 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (NSIndexPath *)tableView:(UITableView *)table targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)from toProposedIndexPath:(NSIndexPath *)to {
-    if (to.section == SGRNavbarSectionTabs) return to;
-    // Dragged past either end of the list, the tab stops at that end.
-    return [NSIndexPath indexPathForRow:to.section < SGRNavbarSectionTabs ? 0 : (NSInteger)_entries.count - 1 inSection:SGRNavbarSectionTabs];
+    if (!tabSection(to.section)) return from;
+    NSInteger last = (NSInteger)[self group:to.section].count - (to.section == from.section);
+    return [NSIndexPath indexPathForRow:MIN(to.row, last) inSection:to.section];
+}
+
+- (void)changeID:(NSString *)ident group:(NSUInteger)target index:(NSUInteger)index
+          update:(NSDictionary *(^)(NSDictionary *))update {
+    SGRNavbarGroups *groups = SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, SGRCurrentNavbarStock(NO));
+    for (NSUInteger group = 0; group < groups.count; group++) {
+        NSUInteger row = [groups[group] indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger i, BOOL *stop) {
+            return [entry[SGRNavbarID] isEqual:ident];
+        }];
+        if (row == NSNotFound) continue;
+        NSDictionary *entry = groups[group][row];
+        [groups[group] removeObjectAtIndex:row];
+        if (update) entry = update(entry);
+        if (entry) {
+            if (index == NSNotFound) {
+                index = group == target ? row : groups[target].count;
+            } else {
+                // UIKit gives the final position in its displayed rows, not in the newly observed stock list.
+                NSMutableArray *displayed = [[_groups[target] valueForKey:SGRNavbarID] mutableCopy];
+                [displayed removeObject:ident];
+                NSArray *current = [groups[target] valueForKey:SGRNavbarID];
+                NSUInteger position = MIN(index, current.count);
+                for (NSUInteger i = index; i < displayed.count; i++) {
+                    NSUInteger next = [current indexOfObject:displayed[i]];
+                    if (next == NSNotFound) continue;
+                    position = next;
+                    break;
+                }
+                index = position;
+            }
+            [groups[target] insertObject:entry atIndex:index];
+        }
+        SGRSaveNavbarGroups(groups);
+        _groups = groups;
+        [self showChoices];
+        return;
+    }
+}
+
+- (void)queueReload {
+    _reloadPending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_reloadPending && !self->_reordering) [self reload];
+    });
+}
+
+- (void)tableView:(UITableView *)table willBeginReorderingRowAtIndexPath:(NSIndexPath *)path {
+    _reordering = YES;
+}
+
+- (void)finishReordering {
+    _reordering = NO;
+    if (_reloadPending) [self queueReload];
+}
+
+- (void)tableView:(UITableView *)table didEndReorderingRowAtIndexPath:(NSIndexPath *)path {
+    [self finishReordering];
+}
+
+- (void)tableView:(UITableView *)table didCancelReorderingRowAtIndexPath:(NSIndexPath *)path {
+    [self finishReordering];
 }
 
 - (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
-    NSMutableDictionary *entry = _entries[(NSUInteger)from.row];
-    [_entries removeObjectAtIndex:(NSUInteger)from.row];
-    [_entries insertObject:entry atIndex:(NSUInteger)to.row];
-    [self save];
-}
-
-- (void)toggleRow:(NSInteger)row {
-    NSMutableDictionary *entry = _entries[(NSUInteger)row];
-    entry[SGRNavbarHidden] = [entry[SGRNavbarHidden] boolValue] ? nil : @YES;
-    // A Spotify tab hidden here while it stands apart leaves the split list too: hidden is hidden everywhere, and the
-    // editor would have it both hidden and apart while the bar still showed it on the right.
-    if (entry[SGRNavbarHidden]) hideFromSplit(entry[SGRNavbarID]);
-    [self save];
-    [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:SGRNavbarSectionTabs]] withRowAnimation:UITableViewRowAnimationNone];
+    [self changeID:[self group:from.section][from.row][SGRNavbarID] group:to.section - SGRNavbarSectionTabs index:to.row update:nil];
+    [self queueReload];
 }
 
 - (void)checkTapped:(UIButton *)check {
     UIView *view = check;
     while (view && ![view isKindOfClass:UITableViewCell.class]) view = view.superview;
     NSIndexPath *path = view ? [self.tableView indexPathForCell:(UITableViewCell *)view] : nil;
-    if (path.section == SGRNavbarSectionTabs) [self toggleRow:path.row];
+    if (!path || !tabSection(path.section)) return;
+    [self changeID:[self group:path.section][path.row][SGRNavbarID] group:path.section - SGRNavbarSectionTabs index:NSNotFound update:^NSDictionary *(NSDictionary *entry) {
+        NSMutableDictionary *now = [entry mutableCopy];
+        now[SGRNavbarHidden] = [entry[SGRNavbarHidden] boolValue] ? nil : @YES;
+        return now;
+    }];
+    [self.tableView reloadData];
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -927,8 +712,8 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     __weak typeof(self) weakSelf = self;
     switch (path.section) {
         case SGRNavbarSectionTabs:
-            if (_entries[(NSUInteger)path.row][SGRNavbarURI]) [self editRow:path.row];
-            else [self toggleRow:path.row];
+        case SGRNavbarSectionApart:
+            if ([self tableView:table canMoveRowAtIndexPath:path]) [self editRow:path];
             break;
         case SGRNavbarSectionLinks: {
             if (path.row == 1) {
@@ -936,42 +721,46 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
                 break;
             }
             SGPresentAddTabSheet(self, tabPresets(), ^(NSDictionary *tab) {
-                appendTab(tab);
+                SGRNavbarGroups *groups = SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, SGRCurrentNavbarStock(NO));
+                NSMutableDictionary *entry = [tab mutableCopy];
+                entry[SGRNavbarID] = NSUUID.UUID.UUIDString;
+                [groups[0] addObject:entry];
+                SGRSaveNavbarGroups(groups);
                 [weakSelf reload];
             });
             break;
         }
-        case SGRNavbarSectionSplit:
-            [self.navigationController pushViewController:[SGRSplitTabsPage new] animated:YES];
-            break;
     }
 }
 
-// The entry of the list as it is now with this identity; the list is read again whenever the page appears.
-- (NSMutableDictionary *)entryWithID:(NSString *)ident {
-    for (NSMutableDictionary *entry in _entries) if ([entry[SGRNavbarID] isEqualToString:ident]) return entry;
-    return nil;
-}
-
-// The Add a Tab sheet over the tab as it is; Save keeps its place on the bar and its identity.
-- (void)editRow:(NSInteger)row {
-    NSDictionary *entry = _entries[(NSUInteger)row];
+- (void)editRow:(NSIndexPath *)path {
+    NSDictionary *entry = [self group:path.section][path.row];
     NSString *ident = entry[SGRNavbarID];
+    BOOL custom = entry[SGRNavbarURI] != nil;
+    NSMutableDictionary *draft = [NSMutableDictionary dictionary];
+    draft[SGTabTitle] = !custom && [ident isEqual:entry[SGRNavbarTitle]] ? nil : entry[SGRNavbarTitle];
+    draft[SGTabIcon] = entry[SGRNavbarIcon];
+    draft[SGTabIconSet] = entry[SGRNavbarIconSet];
+    draft[SGTabURI] = entry[SGRNavbarURI];
     __weak typeof(self) weakSelf = self;
-    SGPresentEditTabSheet(self, tabPresets(), sheetTab(entry), ^(NSDictionary *edited) {
-        NSMutableDictionary *now = [weakSelf entryWithID:ident];
-        if (!now) return;
-        [now setDictionary:editedEntry(now, edited)];
-        [weakSelf save];
+    void (^remove)(void) = ^{
+        [weakSelf changeID:ident group:0 index:NSNotFound update:^NSDictionary *(NSDictionary *now) { return nil; }];
         [weakSelf.tableView reloadData];
-    }, ^{
-        typeof(self) page = weakSelf;
-        NSMutableDictionary *now = [page entryWithID:ident];
-        if (!now) return;
-        [page->_entries removeObjectIdenticalTo:now];
-        [page save];
-        [page.tableView reloadData];
-    });
+    };
+    SGPresentOrganizeTabSheet(self, custom ? SGTabEditorCustom : SGTabEditorStock, custom ? tabPresets() : @[], draft,
+        custom ? nil : SGRStockTabTitle(ident), ![entry[SGRNavbarHidden] boolValue], path.section == SGRNavbarSectionApart,
+        ^(NSDictionary *edited, BOOL visible, BOOL apart) {
+            [weakSelf changeID:ident group:apart index:NSNotFound update:^NSDictionary *(NSDictionary *entryNow) {
+                NSMutableDictionary *now = [entryNow mutableCopy];
+                now[SGRNavbarTitle] = edited[SGTabTitle] ?: ident;
+                now[SGRNavbarIcon] = edited[SGTabIcon];
+                now[SGRNavbarIconSet] = edited[SGTabIconSet];
+                now[SGRNavbarURI] = edited[SGTabURI];
+                now[SGRNavbarHidden] = visible ? nil : @YES;
+                return now;
+            }];
+            [weakSelf.tableView reloadData];
+        }, custom ? remove : nil);
 }
 
 - (void)labelsPicked:(SGRLabelCard *)card {
@@ -988,7 +777,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRRefreshTabBar();
     [self showChoices];
     [UIView performWithoutAnimation:^{
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionTabs] withRowAnimation:UITableViewRowAnimationNone];
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(SGRNavbarSectionTabs, 2)] withRowAnimation:UITableViewRowAnimationNone];
     }];
 }
 
@@ -1003,7 +792,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRRefreshTabBar();
     [self showChoices];
     [UIView performWithoutAnimation:^{
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionSwitch] withRowAnimation:UITableViewRowAnimationNone];
+        [self.tableView reloadData];
     }];
 }
 
@@ -1013,9 +802,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.reset", @"Reset") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        SGRSetNavbarLayout(@[]);
-        SGRSetNavbarSplit(@[]);
-        SGRRefreshTabBar();
+        SGRSaveNavbarGroups(@[[NSMutableArray array], [NSMutableArray array]]);
         [self reload];
     }]];
     SGPresentDark(alert);

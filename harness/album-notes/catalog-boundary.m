@@ -53,7 +53,8 @@ void SGMotionStoreClear(void (^done)(BOOL complete)) { done(YES); }
                 CatalogSearches++;
                 if ([query[@"types"] isEqual:@"artists"])
                     CHECK([query[@"extend"] isEqual:@"editorialArtwork,editorialVideo"]);
-                data = [NSJSONSerialization dataWithJSONObject:CatalogFixture options:0 error:nil];
+                data = [CatalogFixture[@"searchResponseBody"] dataUsingEncoding:NSUTF8StringEncoding]
+                    ?: [NSJSONSerialization dataWithJSONObject:CatalogFixture options:0 error:nil];
             } else if ([url.path hasSuffix:@"/albums"]) {
                 CatalogAlbumRequests++;
                 NSString *identifier = url.URLByDeletingLastPathComponent.lastPathComponent;

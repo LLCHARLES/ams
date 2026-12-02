@@ -13,7 +13,7 @@
 //
 // The picture comes from the Kit's now playing artwork, keyed on the picture the playing track names
 // (SGRBridges.h, issue #58): the Kit's own fetch of it, the now playing bar's 40pt cover, published by
-// the Kit, and the player's own 354pt cover, published here from the cell in the middle of the
+// the Kit, and the player's own 354pt cover, published by PlayerArtwork.x from the settled cell of the
 // sideways list of covers (AccessibleCollectionView, 01.txt:28, one CoverArtCellImpl per queued track,
 // the ones out of view hidden). Until the first picture has been read the field takes the color
 // Spotify already has for the player, from -[NPVBackgroundViewController
@@ -24,18 +24,13 @@
 #import "Player.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/PlayerEvents.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 
 // Past the plane's edges: above for the pull that dismisses the player, below for the bounce at the end
 // of the cards.
 static const UIEdgeInsets kBleed = {200, 0, 600, 0};
-// A cover this narrow is a placeholder glyph or the bar's, not the player's.
-static const CGFloat kCoverMinWidth = 200;
-
-static char kFieldKey, kCoverImageKey;
+static char kFieldKey;
 static __weak SGRArtworkField *sg_field;
-static __weak UIScrollView *sg_coverList;
-static __weak UIImage *sg_lastCover;
-static NSString *sg_lastCoverURI;
 // Spotify's color for the player, which can arrive before the plane has laid out once.
 static UIColor *sg_spotifyColor;
 
@@ -124,15 +119,47 @@ SGRPlayerBackgroundKind SGRPlayerBackground(void) {
 
 static NSUInteger sg_backgroundGeneration;
 
-NSUInteger SGRSetPlayerBackground(SGRPlayerBackgroundKind kind) {
-    NSUInteger generation = ++sg_backgroundGeneration;
-    SGSetInt(SGRKeyPlayerBackground, kind);
+static void reconcileField(BOOL motionChanged) {
+    if (!sg_field) return;
+    if (SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) SGRPlayerHoldField();
+    SGRPlayerBackdropLaidOut(sg_field);
+    if (motionChanged) SGRPlayerBackgroundDidChange();
+    SGRPlayerMotionFieldLaidOut();
+    SGRPlayerVisualiserUpdate();
     SGRPlayerHoldField();
-    return generation;
 }
 
-NSUInteger SGRPlayerBackgroundGeneration(void) {
-    return sg_backgroundGeneration;
+static void commitBackground(SGRPlayerBackgroundKind kind, dispatch_block_t changed) {
+    SGRPlayerBackgroundKind old = SGRPlayerBackground();
+    if (old == kind) return;
+    if (!SGRPlayerBackgroundFromArtwork(kind) && SGRPlayerBackgroundFromArtwork(old))
+        SGSetInt(SGRKeyPlayerArtworkBackground, old);
+    SGSetInt(SGRKeyPlayerBackground, kind);
+    if (sg_field.window) reconcileField(kind == SGRPlayerBackgroundAnimated || old == SGRPlayerBackgroundAnimated);
+    if (changed) changed();
+}
+
+void SGRSelectPlayerBackground(SGRPlayerBackgroundKind kind, UIViewController *host, dispatch_block_t changed) {
+    NSUInteger token = ++sg_backgroundGeneration;
+    if (kind != SGRPlayerBackgroundPhoto || kind == SGRPlayerBackground()) {
+        commitBackground(kind, changed);
+        return;
+    }
+    __weak UIViewController *weakHost = host;
+    SGRPlayerLoadPhoto(^(BOOL available) {
+        if (token != sg_backgroundGeneration) return;
+        if (available) {
+            commitBackground(kind, changed);
+            return;
+        }
+        UIViewController *page = weakHost;
+        if (!page.viewIfLoaded.window || page.presentedViewController || page.navigationController.presentedViewController || page.isBeingDismissed ||
+            page.navigationController.isBeingDismissed || page.isMovingFromParentViewController ||
+            (page.navigationController && page.navigationController.topViewController != page)) return;
+        SGRPlayerPickPhoto(page, ^(BOOL stored) {
+            if (stored && token == sg_backgroundGeneration) commitBackground(kind, changed);
+        });
+    });
 }
 
 SGRPlayerBackgroundKind SGRPlayerArtworkBackground(void) {
@@ -193,9 +220,7 @@ void SGRPlayerHoldField(void) {
     if (!sg_field) return;
     BOOL withoutClip = SGRPlayerTrackHasNoClip();
     updateFieldVisibility(SGRPlayerIsVisible());
-    // Still and Colors as the main background keep their restart policy. All live modes
-    // re-read the field when settings change or a lookup begins or finishes.
-    if (SGRPlayerBackground() >= SGRPlayerBackgroundFluid) SGRPlayerConfigureField(sg_field, withoutClip);
+    SGRPlayerConfigureField(sg_field, withoutClip);
     sg_field.motionHeld = fieldHeld(withoutClip);
 }
 
@@ -225,10 +250,15 @@ static void readCoverAccent(UIImage *image) {
 }
 
 static void followCover(UIImage *image, NSString *identity) {
-    if (!SGRPlayerFollowsCover() || !image) return;
+    if (!SGRPlayerFollowsCover()) return;
     if (!sg_deferredCover && identity && [identity isEqualToString:sg_followedCoverID]) return;
     sg_followedCoverID = [identity copy];
     sg_coverGeneration++;
+    if (!image) {
+        sg_deferredCover = nil;
+        SGRPlayerSetCoverAccent(nil);
+        return;
+    }
     if (!SGRArtworkAppIsActive()) {
         sg_deferredCover = image;
         return;
@@ -244,7 +274,8 @@ static void resumeCoverAccent(void) {
 static void showArtwork(SGRArtworkField *field, BOOL animated) {
     NSString *identity = nil;
     UIImage *image = SGRNowPlayingArtwork(NULL, &identity);
-    if (field && image) [field setArtwork:image identity:identity animated:animated];
+    if (image) [field setArtwork:image identity:identity animated:animated];
+    else [field clearArtwork];
     followCover(image, identity);
 }
 
@@ -273,17 +304,20 @@ static SGRArtworkField *fieldIn(UIView *plane) {
 
 %hook _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController
 - (void)viewWillAppear:(BOOL)animated {
+    [SGRExtraCovers() playerWillChange:(UIViewController *)self opening:YES];
     %orig;
     sg_disappeared = NO;
     visibilityChanged();
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    [SGRExtraCovers() playerDidChange:(UIViewController *)self visible:YES];
     sg_appeared = YES;
     sg_closing = NO;
     visibilityChanged();
 }
 - (void)viewWillDisappear:(BOOL)animated {
+    [SGRExtraCovers() playerWillChange:(UIViewController *)self opening:NO];
     sg_appeared = NO;
     sg_closing = YES;
     visibilityChanged();
@@ -292,6 +326,7 @@ static SGRArtworkField *fieldIn(UIView *plane) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     sg_disappeared = YES;
+    [SGRExtraCovers() playerDidChange:(UIViewController *)self visible:NO];
     sg_closing = NO;
     visibilityChanged();
 }
@@ -309,10 +344,7 @@ static SGRArtworkField *fieldIn(UIView *plane) {
     } else if (plane.subviews.lastObject != field) [plane bringSubviewToFront:field];
     if (!CGRectEqualToRect(field.frame, plane.bounds)) field.frame = plane.bounds;
     visibilityChanged();
-    // Before the clip's: taking black or the photo away uncovers the field, which a clip then covers again.
-    SGRPlayerBackdropLaidOut(field);
-    SGRPlayerMotionFieldLaidOut();
-    SGRPlayerVisualiserUpdate();
+    reconcileField(NO);
 }
 
 - (void)backgroundViewModel:(id)model didChangeColor:(id)color playerState:(id)state {
@@ -324,47 +356,6 @@ static SGRArtworkField *fieldIn(UIView *plane) {
     UIView *plane = ((UIViewController *)self).viewIfLoaded;
     SGRArtworkField *field = plane ? objc_getAssociatedObject(plane, &kFieldKey) : nil;
     [field setProvisionalColor:color];
-}
-%end
-
-#pragma mark - the player's own cover
-
-// The picture of the cell under the middle of the list once it has settled: mid swipe the middle is
-// between two tracks.
-static UIImage *settledCover(UIScrollView *list) {
-    if (!list.window || list.isDragging || list.isDecelerating) return nil;
-    CGFloat middle = CGRectGetMidX(list.bounds);
-    for (UIView *cell in list.subviews) {
-        if (cell.hidden || ![cell isKindOfClass:UICollectionViewCell.class] || fabs(CGRectGetMidX(cell.frame) - middle) > 1) continue;
-        UIView *holder = SGRFindByIdentifier(cell, @"Encore.ImageView", &kCoverImageKey);
-        if (holder.bounds.size.width < kCoverMinWidth) return nil;
-        for (UIView *sub in holder.subviews) {
-            UIImageView *image = (UIImageView *)sub;
-            if ([sub isKindOfClass:UIImageView.class] && image.image && image.alpha > 0) return image.image;
-        }
-        return nil;
-    }
-    return nil;
-}
-
-static void publishCover(void) {
-    if (!SGRArtworkAppIsActive()) return;
-    UIImage *cover = settledCover(sg_coverList);
-    if (!cover) return;
-    NSString *uri = SGURIString(SGPlayerState().track.URI);
-    if (!uri || (cover == sg_lastCover && [uri isEqualToString:sg_lastCoverURI])) return;
-    sg_lastCover = cover;
-    sg_lastCoverURI = uri;
-    SGRSetNowPlayingArtwork(cover, uri, SGRArtworkQualityHigh);
-    static NSUInteger logged;
-    if (logged++ < 3) SGLog(@"redesign player: cover %.0fx%.0f published for %@", cover.size.width, cover.size.height, uri);
-}
-
-%hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
-- (void)layoutSubviews {
-    %orig;
-    sg_coverList = (UIScrollView *)self;
-    publishCover();
 }
 %end
 
@@ -397,24 +388,13 @@ static char kTrackMetadataKey;
 }
 %end
 
-// A cover that loads after the track changed sets an image and lays nothing out, so the list is looked
-// at again a few times while it comes in, as the Kit does for the bar.
 @interface SGRPlayerCoverWatcher : NSObject <SGPlayerStateObserver>
 @end
 
-@implementation SGRPlayerCoverWatcher {
-    NSString *_track;
-}
+@implementation SGRPlayerCoverWatcher
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     SGRPlayerHoldField();
-    if (!SGRArtworkAppIsActive()) return;
-    NSString *track = SGURIString(state.track.URI);
-    if (!track || [track isEqualToString:_track]) return;
-    _track = track;
-    for (NSNumber *delay in @[@0.3, @1, @2.5]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ publishCover(); });
-    }
 }
 
 @end
@@ -457,7 +437,6 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
         dispatch_async(dispatch_get_main_queue(), ^{
             visibilityChanged();
             resumeCoverAccent();
-            if (SGRPlayerIsVisible()) publishCover();
         });
     }];
     sg_coverWatcher = [SGRPlayerCoverWatcher new];

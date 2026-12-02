@@ -200,7 +200,7 @@ static BOOL currentCoverRequest(NSUInteger request, SGShownTrack *track) {
     SGShownTrack *now = SGShownTrackNow();
     return request == sg_coverRequest && sg_fallbackPicture && SGLockScreenArtwork() == SGLockArtworkEverySong
         && now.current && [now.uri isEqual:sg_trackURI] && [now.uri isEqual:track.uri]
-        && [now.artworkURL isEqual:track.artworkURL];
+        && [(SGAlbumCoverStillURL(now.albumURI) ?: now.artworkURL).absoluteString isEqual:sg_coverSource.lastObject];
 }
 
 static void setFallbackCover(UIImage *cover) {
@@ -228,7 +228,7 @@ static void refreshNativeCover(void) {
 API_AVAILABLE(ios(26.0))
 static void refreshCover(void) {
     SGShownTrack *track = SGShownTrackNow();
-    NSURL *url = track.current && [track.uri isEqual:sg_trackURI] ? track.artworkURL : nil;
+    NSURL *url = track.current && [track.uri isEqual:sg_trackURI] ? SGAlbumCoverStillURL(track.albumURI) ?: track.artworkURL : nil;
     NSArray *source = @[sg_trackURI ?: @"", url.absoluteString ?: @""];
     if ([sg_coverSource isEqual:source]) return;
     sg_coverSource = source;
@@ -418,6 +418,12 @@ static void startLockMotion(void) {
         }];
         // Observer registration does not replay a track that was already playing.
         [sg_follower restart];
+        [NSNotificationCenter.defaultCenter addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if ([note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (sg_fallbackPicture && (!note.object || [note.object isEqual:SGShownTrackNow().albumURI])) retryPresentation();
+            });
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:SGNowPlayingInfoDidChangeNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
             retryPresentation();

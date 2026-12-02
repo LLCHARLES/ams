@@ -441,6 +441,8 @@ static SGRCoverRender *renderCover(UIImage *cover, SGRCoverDrawing d) {
     CAGradientLayer *_dissolve;
     CALayer *_shadow;   // under the square, which clips and so cannot cast its own
     __weak UIImageView *_cover;
+    UIImage *_overlayImage, *_shownPicture;
+    NSString *_pictureAlbum;
     __weak UIView *_awaited;   // the cover element whose image views wait for the artwork (-followCoverIn:)
     UIView *_extension;   // iOS 26's UIBackgroundExtensionView around the picture, nil before it
     NSString *_motionAlbum;
@@ -484,6 +486,7 @@ static char kScrollContext;
     [self addGestureRecognizer:hold];
 
     _picture = [[UIImageView alloc] initWithFrame:self.bounds];
+    SGAlbumCoverMarkOwnedImageView(_picture);
     _picture.contentMode = UIViewContentModeScaleAspectFill;
     _picture.clipsToBounds = YES;
     // The cover is square and the hero runs a little taller, so a fill cut its sides: a title set edge to
@@ -522,6 +525,12 @@ static char kScrollContext;
     [center addObserver:self selector:@selector(sgr_updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(sgr_fieldColorDidChange) name:SGRFieldColorDidChangeNotification object:nil];
     __weak SGRAlbumHero *weakHero = self;
+    SGAlbumCoverObserveOverlay(_picture, ^(UIImage *image) {
+        SGRAlbumHero *hero = weakHero;
+        if (!hero) return;
+        hero->_overlayImage = image;
+        [hero sgr_setPicture:image ?: hero->_picture.image];
+    });
     _clipPage = [[SGRHeaderPage alloc] initWithRefresh:^{ [weakHero sgr_updateMotion]; }];
     [center addObserver:self selector:@selector(sgr_updateMotion) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
@@ -586,11 +595,11 @@ static char kScrollContext;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    return _picture.image && CGRectContainsPoint([self sgr_coverArea], [touch locationInView:self]);
+    return _shownPicture && CGRectContainsPoint([self sgr_coverArea], [touch locationInView:self]);
 }
 
 - (void)sgr_openCover {
-    SGRShowCover(_picture.image, SGL(@"settings.album.cover_viewer.cover", @"Album cover"));
+    SGRShowCover(_shownPicture, SGL(@"settings.album.cover_viewer.cover", @"Album cover"));
 }
 
 - (void)sgr_held:(UILongPressGestureRecognizer *)hold {
@@ -613,7 +622,7 @@ static char kScrollContext;
 }
 
 - (BOOL)isAccessibilityElement {
-    return _picture.image != nil;
+    return _shownPicture != nil;
 }
 
 - (CGRect)accessibilityFrame {
@@ -732,7 +741,7 @@ static char kScrollContext;
     SGRCoverRead(image, ^(SGRCoverReading *reading) {
         SGRAlbumHero *hero = weakSelf;
         // Read off a cover the hero no longer shows: another album's, or a copy of this one replaced since.
-        if (!hero || hero->_picture.image != image) return;
+        if (!hero || hero->_shownPicture != image) return;
         hero->_coverReading = reading;
         [hero sgr_showReading];
     });
@@ -815,7 +824,7 @@ static char kScrollContext;
 - (void)sgr_render {
     if (!_adaptive) return;
     SGRCoverReading *reading = _coverReading;
-    UIImage *image = _picture.image;
+    UIImage *image = _shownPicture;
     CGRect bounds = self.restBounds;
     if (!reading || !image || bounds.size.height < kMinHero || bounds.size.width < kMinCover) {
         [self sgr_dropRender];
@@ -881,7 +890,7 @@ static char kScrollContext;
                       d.sharpEnd, d.size.height, d.blurRadius, render.scrimAlpha);
             SGRAlbumHero *hero = weakSelf;
             // Drawn for what the hero no longer shows.
-            if (!hero || generation != hero->_renderGeneration || hero->_picture.image != image) return;
+            if (!hero || generation != hero->_renderGeneration || hero->_shownPicture != image) return;
             [hero sgr_installRender:render];
         });
     });
@@ -925,7 +934,10 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 }
 
 - (void)sgr_coverChanged:(NSNotification *)note {
-    if (![note.object isEqual:_motionURI]) return;
+    if (note.object && ![note.object isEqual:SGRAlbumCoverURI(self)]) return;
+    if ([note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+    [self takeCover:_cover late:NO];
+    if (!SGAlbumCoverMotionChanged(note)) return;
     SGRAlbumResetMotionEvidence(_motionPage);
     _motionInvalidated = YES;
     [self playMotionForArtist:_artistName album:_albumName];
@@ -1145,10 +1157,12 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 }
 
 - (void)followCover:(UIImageView *)source {
+    if (_cover != source) SGAlbumCoverBindHost(_cover, nil, nil);
     // Spotify's cover holds no artwork view of the lookup's size: the one followed is not its cover any more (a rebuilt
     // header's replacement can still be undersized here), and a picture landing in it later is not the album's.
     if (!source) {
         _cover = nil;
+        [self takeCover:nil late:NO];
         return;
     }
     [self takeCover:source late:NO];
@@ -1191,17 +1205,29 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 // and not one of the header's passes, is what filled the hero.
 - (void)takeCover:(UIImageView *)source late:(BOOL)late {
     if (late && source != _cover) return;
+    NSString *album = SGRAlbumCoverURI(self);
+    if (_pictureAlbum != album && ![_pictureAlbum isEqual:album]) {
+        _picture.image = nil;
+        _pictureAlbum = album.copy;
+    }
+    SGAlbumCoverBindHost(source, album, album);
     UIImage *image = source.image;
-    if (!image || source.bounds.size.width < kMinCover || _picture.image == image) return;
-    _picture.image = image;
-    // The page's field takes its color from the same picture.
-    SGRAlbumSetArtwork(self, image);
-    if (_adaptive) [self sgr_readCover:image];
+    if (image && source.bounds.size.width >= kMinCover) _picture.image = image;
+    SGAlbumCoverBindHost(_picture, album, album);
+    [self sgr_setPicture:_overlayImage ?: _picture.image];
     static BOOL logged;
     if (late && !logged) {
         logged = YES;
         SGLog(@"redesign album: the cover landed after the header had laid out; the hero took it");
     }
+}
+
+- (void)sgr_setPicture:(UIImage *)image {
+    if (_shownPicture == image) return;
+    _shownPicture = image;
+    // The page's field takes its color from the same picture.
+    SGRAlbumSetArtwork(self, image);
+    if (_adaptive) [self sgr_readCover:image];
 }
 
 @end

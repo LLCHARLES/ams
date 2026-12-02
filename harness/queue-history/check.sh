@@ -12,6 +12,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     -Wno-deprecated-declarations \
     "$SRC/Redesigned/Player/PlayerQueue.m" "$HERE/check.m" \
+    "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
     -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'

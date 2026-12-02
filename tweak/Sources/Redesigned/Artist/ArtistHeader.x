@@ -37,6 +37,7 @@
 #import "Redesigned/Album/Album.h"
 #import "Artist.h"
 #import "ArtistArtwork.h"
+#import "ArtistLogoBinding.h"
 #import "ArtistShuffleHold.h"
 
 // A picture shorter than this is one mid load.
@@ -44,7 +45,7 @@ static const CGFloat kMinHero = 120;
 // The collapsed ImageHeaderView, Spotify's navigation bar; the text fades out over the last kFade before it.
 static const CGFloat kBar = 100, kFade = 150;
 
-static char kInfoKey, kHeroKey, kHeroHeightKey, kContainerHeightKey, kRowWatchedKey, kSizeKey;
+static char kInfoKey, kHeroKey, kContainerHeightKey, kRowWatchedKey, kSizeKey;
 static char kTitleKey, kMetaKey, kShuffleKey, kPlayKey, kFollowKey, kArtworkKey, kBarKey, kMoreKey, kMoreButtonKey;
 static char kPageHeaderKey;
 
@@ -59,22 +60,7 @@ static void setFrame(UIView *view, CGRect frame) {
     if (view && !CGRectIsEmpty(frame) && !CGRectEqualToRect(view.frame, frame)) view.frame = frame;
 }
 
-static char kLogoNameKey;
-
-// Apple Music's logo for the artist in place of the name, where Apple Music has one. Asked once per name;
-// the catalog remembers the answer for the launch.
-static void showLogo(SGRHeaderInfo *info, NSString *name) {
-    if (!name.length || !SGEnabled(SGRKeyArtistLogo) || [objc_getAssociatedObject(info, &kLogoNameKey) isEqualToString:name]) return;
-    objc_setAssociatedObject(info, &kLogoNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    __weak SGRHeaderInfo *weakInfo = info;
-    CGFloat pixels = UIScreen.mainScreen.bounds.size.width * UIScreen.mainScreen.scale;
-    SGMotionArtistLogo(name, pixels, ^(UIImage *logo) {
-        SGRHeaderInfo *shown = weakInfo;
-        if (!shown || ![objc_getAssociatedObject(shown, &kLogoNameKey) isEqualToString:name]) return;
-        [shown showTitleImage:logo];
-        if (logo) SGLog(@"redesign artist: Apple Music's logo for %@", name);
-    });
-}
+static char kLogoBindingKey;
 
 // The TemplateKit container the header sits in, which scrolls with the page.
 static UIView *containerOf(UIView *header) {
@@ -300,8 +286,7 @@ extern UIColor *SGRArtistPaletteColor(UIView *view);
 @end
 
 #ifndef SG_ARTIST_HEADER_ARTWORK_TEST
-// The picture from the top of the container down to `bottom`, which comes from the container at rest and only
-// ever grows, so it does not change size while the page loads or scrolls.
+// The dissolve follows the resting container and the measured title, not the stretched photo.
 static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, UIColor *fieldColor) {
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     if (!hero) {
@@ -311,14 +296,8 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, UIColo
     if (hero.superview != container) [container insertSubview:hero atIndex:0];
     else if (container.subviews.firstObject != hero) [container sendSubviewToBack:hero];
 
-    CGFloat height = [objc_getAssociatedObject(hero, &kHeroHeightKey) doubleValue];
-    if (bottom > height + 0.5) {
-        height = round(bottom);
-        objc_setAssociatedObject(hero, &kHeroHeightKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        SGLog(@"redesign artist: hero %.0fpt across the top of the page", height);
-    }
-    if (height < kMinHero) return;
-    hero.restHeight = height;
+    CGFloat target = MAX(kMinHero, round(bottom));
+    if (hero.restHeight != target) hero.restHeight = target;
     [hero sgr_place];
     hero.fieldColor = fieldColor;
     [hero followArtwork:SGRHeaderArtworkIn(artwork)];
@@ -354,7 +333,10 @@ static void applyHeader(UIView *header, BOOL full) {
     if (!full) full = !last || last.CGSizeValue.width != size.width || last.CGSizeValue.height == size.height;
     UIView *container = containerOf(header);
     UIView *artwork = SGRFindByIdentifier(header, @"Components.Header.UI.ArtworkImage", &kArtworkKey);
-    if (!container || !artwork || !SGRArtistPageOf(container)) return;
+    if (!container || !artwork || !SGRArtistPageOf(container)) {
+        [(SGRArtistLogoBinding *)objc_getAssociatedObject(header, &kLogoBindingKey) detach];
+        return;
+    }
     UIView *page = SGRArtistPageOf(container);
     SGRArtistHeaderReference *reference = objc_getAssociatedObject(page, &kPageHeaderKey);
     if (!reference) {
@@ -394,6 +376,34 @@ static void applyHeader(UIView *header, BOOL full) {
     UIView *listeners = SGRArtistListenersInAbout() ? nil : SGRFindByIdentifier(header, @"Components.Header.UI.Metadata", &kMetaKey);
     NSString *name = SGRFirstLabelText(title) ?: SGRFirstLabelText(bar);
     full |= [info showTitle:name creator:nil length:SGRFirstLabelText(listeners) about:nil];
+    SGRArtistLogoBinding *binding = objc_getAssociatedObject(header, &kLogoBindingKey);
+    if (![binding ownsInfo:info]) {
+        [binding retire];
+        __weak UIView *weakHeader = header;
+        __weak SGRHeaderInfo *weakInfo = info;
+        BOOL (^current)(NSString *, NSString *) = ^BOOL(NSString *uri, NSString *artist) {
+            UIView *live = weakHeader;
+            UIView *livePage = SGRArtistPageOf(live);
+            if (!livePage || !live.window || live.window != weakInfo.window || containerOf(live) != weakInfo.superview) return NO;
+            UIView *button = SGRFindByIdentifier(live, @"Components.UI.ContextMenuButton*", &kMoreKey);
+            NSString *text = SGRFirstLabelText(SGRFindByIdentifier(live, @"Encore.AdaptiveTitle", &kTitleKey)) ?: SGRFirstLabelText(keepBar(live));
+            return [artist isEqual:text] && [uri isEqual:SGRArtistURI(livePage, button.accessibilityIdentifier)];
+        };
+        binding = [[SGRArtistLogoBinding alloc] initWithInfo:info current:current choose:^(NSString *uri, NSString *artist, SGArtistLogoEdit *edit, BOOL (^opener)(void)) {
+            SGRChooseArtistLogo(weakInfo, edit, artist, SGRArtistFieldColor(weakInfo), opener);
+        }];
+        __weak SGRArtistLogoBinding *weakBinding = binding;
+        __weak UIView *ownedContainer = container;
+        info.titleOwnerMoved = ^{
+            if (weakInfo.superview != ownedContainer) [weakBinding retire];
+            else [weakBinding detach];
+            [weakHeader setNeedsLayout];
+        };
+        info.titleGeometryChanged = ^{ [weakHeader setNeedsLayout]; };
+        objc_setAssociatedObject(header, &kLogoBindingKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *button = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
+    [binding bindURI:header.window ? SGRArtistURI(page, button.accessibilityIdentifier) : nil name:name];
     // Play's glyph and word are drawn in the field's color, which lands whenever the photo's has been read.
     UIColor *fieldColor = SGRArtistFieldColor(container);
     full |= ![fieldColor isEqual:info.handedPlayColor];
@@ -411,14 +421,16 @@ static void applyHeader(UIView *header, BOOL full) {
     if (fabs(info.alpha - alpha) > 0.01) info.alpha = alpha;
 
     // The picture reaches to where the content's top is at rest, plus the name. The container keeps its
-    // height as the header collapses, and only ever grows as the page loads.
-    CGFloat rest = [objc_getAssociatedObject(container, &kContainerHeightKey) doubleValue];
+    // height as the header collapses; a pull past the top stretches the hero, not its resting size.
+    NSNumber *rest = objc_getAssociatedObject(container, &kContainerHeightKey);
     UIScrollView *list = SGRStretchHeroScrollAbove(container);
-    if (!list || list.contentOffset.y + list.adjustedContentInset.top >= 0) {
-        rest = MAX(rest, container.bounds.size.height);
-        objc_setAssociatedObject(container, &kContainerHeightKey, @(rest), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (container.bounds.size.width <= 0) return;
+    if (container.bounds.size.height >= kMinHero && (!list || list.contentOffset.y + list.adjustedContentInset.top >= 0)) {
+        rest = @(container.bounds.size.height);
+        objc_setAssociatedObject(container, &kContainerHeightKey, rest, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    CGFloat bottom = rest - SGRHeaderInfoBottom - [info contentHeightForWidth:container.bounds.size.width] + SGRHeaderInfoTitleRise;
+    if (!rest) return;
+    CGFloat bottom = rest.doubleValue - SGRHeaderInfoBottom - [info contentHeightForWidth:container.bounds.size.width] + SGRHeaderInfoTitleRise;
     applyHero(container, artwork, bottom, fieldColor);
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     // The container scrolls with the page's scroll view, the hero and the info with it.
@@ -433,8 +445,6 @@ static void applyHeader(UIView *header, BOOL full) {
 
 // What the header shows besides its text: the logo, the buttons, More, and the watch on the buttons' row.
 static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info, NSString *name, UIView *listeners, UIColor *fieldColor) {
-    showLogo(info, name);
-
     UIView *shuffle = SGRFindByIdentifier(header, @"Components.UI.ShuffleButton", &kShuffleKey);
     UIView *play = SGRFindByIdentifier(header, @"header-play-button", &kPlayKey);
     UIView *follow = SGRFindByIdentifier(header, @"Curation.FollowButtonElementKit.FollowButton", &kFollowKey);
@@ -495,6 +505,16 @@ static void clearNavigationBar(UIView *header) {
 }
 
 %hook _TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView
+- (void)didMoveToSuperview {
+    [(SGRArtistLogoBinding *)objc_getAssociatedObject(self, &kLogoBindingKey) detach];
+    %orig;
+    [(UIView *)self setNeedsLayout];
+}
+- (void)didMoveToWindow {
+    [(SGRArtistLogoBinding *)objc_getAssociatedObject(self, &kLogoBindingKey) detach];
+    %orig;
+    [(UIView *)self setNeedsLayout];
+}
 - (void)layoutSubviews {
     %orig;
     applyHeader((UIView *)self, NO);

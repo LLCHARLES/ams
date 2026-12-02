@@ -23,8 +23,7 @@
 #import <objc/message.h>
 
 static char kBarKey, kApartBarKey, kHostKey, kFadeKey, kItemIconKey;
-// On a UITabBarItem: the SF Symbol Apple symbols drew it with, none for a glyph off the tab's own icon (fillBar).
-static char kItemSymbolKey;
+static char kItemPresentationKey;
 // On a UITabBarItem: the keys of the icons its image and selectedImage were drawn from (glyphKeysOf, fillBar).
 static char kGlyphKeysKey;
 static const NSUInteger kMinimumMinimizedTabs = 2;
@@ -368,38 +367,39 @@ static UIImage *stockGlyph(NSString *symbol, BOOL active) {
     return symbolGlyph(symbol, active);
 }
 
-// Spotify's own Search tab, known by the page it opens in Spotify's list of tabs, never by its name or its place. A tab
-// of the mod's own is not, whatever it opens.
+static NSString *sourceStockID(UIView *item) {
+    return labelIn(item).text ?: SGRLastStockID(item);
+}
+
+// Search is identified by its stock destination, not its displayed title or position.
 static BOOL isSearch(UIView *item) {
     if (isOwnTab(item)) return NO;
-    NSString *title = labelIn(item).text;
+    NSString *title = sourceStockID(item);
     NSString *uri = title ? SGRNavbarStockURIs()[title] : nil;
     return [uri isEqualToString:kSearchURI] || [uri isEqualToString:kFindURI];
 }
 
-// The title a tab of Spotify's shows on the bar: Search's is the Music app's word for it ("검색" where Spotify says
-// "검색하기"), every other its label's.
-NSString *SGRStockTabTitle(NSString *title) {
-    if (![title isEqualToString:@"검색하기"]) return title;
-    NSString *uri = SGRNavbarStockURIs()[title];
-    return [uri isEqual:kSearchURI] || [uri isEqual:kFindURI] ? @"검색" : title;
-}
-
 static NSString *tabTitle(UIView *item) {
-    NSString *title = labelIn(item).text;
-    return isOwnTab(item) ? title : SGRStockTabTitle(title);
+    NSDictionary *entry = SGRTabPresentation(item);
+    if (entry) return SGRNavbarEntryTitle(entry);
+    return isOwnTab(item) ? labelIn(item).text : SGRStockTabTitle(sourceStockID(item));
 }
 
 // For the Tab bar page's list and preview: a tab of Spotify's drawn from its item on the bar, hidden or not,
 // found by the label its entry is named after, or with Apple symbols' symbol; a tab of the mod's own drawn from
 // its entry, as Navbar.x draws it on the bar. Nil while Spotify's item has not been built.
 UIImage *SGRNavbarGlyph(NSDictionary *entry, BOOL active) {
-    if (entry[SGRNavbarURI]) return iconGlyph(entry[SGRNavbarIcon], [entry[SGRNavbarIconSet] isEqual:SGTabIconSetSymbols], active);
+    if (entry[SGRNavbarURI] || [entry[SGRNavbarIcon] length]) return iconGlyph(entry[SGRNavbarIcon], [entry[SGRNavbarIconSet] isEqual:SGTabIconSetSymbols], active);
+    if ([entry[SGRNavbarID] isKindOfClass:NSNumber.class]) {
+        NSArray *sources = SGRowIn(sg_stockBar).arrangedSubviews;
+        NSUInteger slot = [entry[SGRNavbarID] unsignedIntegerValue];
+        return slot < sources.count ? glyphOf(sources[slot], active) : nil;
+    }
     NSString *symbol = stockSymbol(entry[SGRNavbarID]);
     if (symbol) return stockGlyph(symbol, active);
     for (UIView *item in SGRowIn(sg_stockBar).arrangedSubviews) {
         if (isOwnTab(item)) continue;
-        if ([labelIn(item).text isEqualToString:entry[SGRNavbarID]]) return glyphOf(item, active);
+        if ([sourceStockID(item) isEqual:entry[SGRNavbarID]]) return glyphOf(item, active);
     }
     return nil;
 }
@@ -860,19 +860,27 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         // Spotify's.
         UIView *live = iconIn(sources[i]);
         BOOL own = isOwnTab(sources[i]);
-        NSString *symbol = own ? SGTabIconSymbolName(live) : stockSymbol(labelIn(sources[i]).text);
-        NSString *drawnSymbol = objc_getAssociatedObject(item, &kItemSymbolKey);
-        if (objc_getAssociatedObject(item, &kItemIconKey) != live || ((symbol || drawnSymbol) && ![symbol isEqualToString:drawnSymbol])) {
+        NSString *symbol = own ? SGTabIconSymbolName(live) : stockSymbol(sourceStockID(sources[i]));
+        NSDictionary *entry = SGRTabPresentation(sources[i]);
+        BOOL explicit = [entry[SGRNavbarIcon] length] > 0;
+        NSArray *key = explicit ? @[entry[SGRNavbarIconSet] ?: @"encore", entry[SGRNavbarIcon]] : @[symbol ?: @""];
+        if (objc_getAssociatedObject(item, &kItemIconKey) != live || ![key isEqual:objc_getAssociatedObject(item, &kItemPresentationKey)]) {
             item.image = nil;
             item.selectedImage = nil;
             objc_setAssociatedObject(item, &kGlyphKeysKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(item, &kItemIconKey, live, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            objc_setAssociatedObject(item, &kItemSymbolKey, symbol, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            objc_setAssociatedObject(item, &kItemPresentationKey, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
         }
-        NSArray<NSString *> *keys = symbol ? nil : glyphKeysOf(live);
+        NSArray<NSString *> *keys = explicit || symbol ? nil : glyphKeysOf(live);
         if (!item.image || !item.selectedImage || (keys && ![objc_getAssociatedObject(item, &kGlyphKeysKey) containsObject:keys.firstObject])) {
             BOOL bare = !item.image;
-            if (symbol && own) setGlyphs(item, symbolGlyph(symbol, NO), symbolGlyph(symbol, YES));
+            if (explicit) {
+                UIImage *plain = SGRNavbarGlyph(entry, NO);
+                if (generation != sg_syncGeneration) return NO;
+                UIImage *selected = SGRNavbarGlyph(entry, YES);
+                if (generation != sg_syncGeneration) return NO;
+                setGlyphs(item, plain, selected);
+            } else if (symbol && own) setGlyphs(item, symbolGlyph(symbol, NO), symbolGlyph(symbol, YES));
             else if (symbol) setGlyphs(item, stockGlyph(symbol, NO), stockGlyph(symbol, YES));
             else {
                 UIImage *plain = glyphOfIcon(live, NO);
@@ -890,7 +898,7 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         item.largeContentSizeImage = item.image;
         item.accessibilityHint = sg_minimized && bar == objc_getAssociatedObject(bar.stockBar, &kBarKey) ? SGL(@"settings.tabbar.minimized.hint", @"Shows all tabs") : nil;
         NSString *title = hideLabels ? nil : resolvedTitle;
-        if (hideLabels ? item.title != nil : title.length && ![title isEqualToString:item.title]) item.title = title;
+        if ((hideLabels || title.length) && item.title != title && ![item.title isEqual:title]) item.title = title;
     }
     if (drew && generation == sg_syncGeneration && [bar.sources isEqualToArray:sources] && [bar.items isEqualToArray:barItems]) {
         // The same items again, which UIKit only measures anew once the bar has let go of them. The selection goes
@@ -1065,10 +1073,15 @@ static void syncBar(UIView *stockBar) {
     UIView *active = SGRNavbarLitTab();
     if (![sources containsObject:active]) active = nil;
     for (UIView *source in sources) if (!active && isActive(source)) active = source;
-    active = active ?: selectedSource(bar) ?: selectedSource(apartBar);
+    if (!active) {
+        UIView *previous = selectedSource(bar);
+        if (![sources containsObject:previous]) previous = selectedSource(apartBar);
+        if ([sources containsObject:previous]) active = previous;
+    }
 
     NSMutableArray<UIView *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
     for (UIView *source in sources) [(SGRTabIsApart(source) ? apart : main) addObject:source];
+    UIView *trailing = sg_minimized ? trailingTab(sources, apart) : nil;
     if (!main.count) {
         main = [sources mutableCopy];
         [apart removeAllObjects];
@@ -1079,7 +1092,6 @@ static void syncBar(UIView *stockBar) {
     // bar. With no trailing tab the now playing card has the rest of the row.
     BOOL minimized = sg_minimized;
     if (minimized) {
-        UIView *trailing = trailingTab(sources, apart);
         [main removeObject:trailing];
         main = [NSMutableArray arrayWithObject:active && active != trailing ? active : main.firstObject];
         apart = trailing ? [NSMutableArray arrayWithObject:trailing] : [NSMutableArray array];

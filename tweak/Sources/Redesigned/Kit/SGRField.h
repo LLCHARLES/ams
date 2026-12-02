@@ -83,6 +83,8 @@ extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
 // as the last call is a no-op, and a result that lands after a newer call is dropped. nil keeps
 // what the field shows.
 - (void)setArtwork:(UIImage *)image identity:(NSString *)identity animated:(BOOL)animated;
+// Withdraw a revoked source immediately, including its rendered layers and outstanding palette.
+- (void)clearArtwork;
 
 // A page that comes in whole rather than a piece at a time: until the field has read its first artwork, a veil
 // of the neutral field lies over everything `page` holds but its pinned ⋯ (SGRPinnedMore), and then fades away

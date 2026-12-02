@@ -31,6 +31,48 @@ static id thumbnail(NSURL *url, CGFloat pixels) {
     CFRelease(source);
     return image;
 }
+BOOL SGCoverWriteStill(NSURL *picture, NSURL *movie, NSURL *output, NSError **error) {
+    id frame = picture ? thumbnail(picture, SGCoverStillMaxPixels) : nil;
+    if (!frame) {
+        AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:movie options:nil]];
+        generator.appliesPreferredTrackTransform = YES;
+        generator.maximumSize = CGSizeMake(2 * SGCoverStillMaxPixels, 2 * SGCoverStillMaxPixels);
+        frame = CFBridgingRelease([generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:error]);
+    }
+    if (!frame) return NO;
+    CGImageRef cg = (__bridge CGImageRef)frame;
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg), crop = MIN(w, h), side = MIN(crop, SGCoverStillMaxPixels);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(rgb);
+    CGImageRef square = CGImageCreateWithImageInRect(cg, CGRectMake((w-crop)/2, (h-crop)/2, crop, crop));
+    if (ctx && square) CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), square);
+    CGImageRef pixels = ctx && square ? CGBitmapContextCreateImage(ctx) : NULL;
+    CGImageRelease(square);
+    CGContextRelease(ctx);
+    NSURL *partial = [output URLByAppendingPathExtension:@"partial"];
+    NSMutableData *jpeg = [NSMutableData data];
+    CGImageDestinationRef dst = pixels ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL) : NULL;
+    if (dst) CGImageDestinationAddImage(dst, pixels, NULL);
+    BOOL ok = dst && CGImageDestinationFinalize(dst);
+    if (dst) CFRelease(dst);
+    CGImageRelease(pixels);
+    if (!ok) { if (error) *error = invalid(); return NO; }
+    if (![jpeg writeToURL:partial options:NSDataWritingWithoutOverwriting error:error]) return NO;
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)partial, NULL);
+    NSDictionary *decode = @{(id)kCGImageSourceShouldCacheImmediately:@YES};
+    CGImageRef check = src && [(__bridge NSString *)CGImageSourceGetType(src) isEqual:UTTypeJPEG.identifier]
+        ? CGImageSourceCreateImageAtIndex(src, 0, (__bridge CFDictionaryRef)decode) : NULL;
+    ok = check && CGImageGetWidth(check) == side && CGImageGetHeight(check) == side &&
+         CGImageSourceGetStatusAtIndex(src, 0) == kCGImageStatusComplete;
+    CGImageRelease(check);
+    if (src) CFRelease(src);
+    if (!ok && error) *error = invalid();
+    if (ok) ok = [NSFileManager.defaultManager moveItemAtURL:partial toURL:output error:error];
+    if (!ok) [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
+    return ok;
+}
+
 static BOOL appendStill(CGImageRef image, AVAssetWriterInput *input, CGSize size) {
     CVPixelBufferRef pixel = NULL;
     NSDictionary *attributes = @{(id)kCVPixelBufferCGBitmapContextCompatibilityKey:@YES, (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};

@@ -4,6 +4,7 @@
 #import "LyricsPiPFrame.h"
 #import "LyricsPiPText.h"
 #import "LyricsPiPBackground.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -123,6 +124,7 @@ void SGLyricsPiPToggle(UIView *from) {
     [center addObserver:self selector:@selector(backgroundChanged:) name:NSUserDefaultsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(backgroundChanged:) name:SGFontLibraryChangedNotification object:nil];
     [center addObserver:self selector:@selector(backgroundChanged:) name:SGNowPlayingInfoDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(backgroundChanged:) name:SGAlbumCoverChanged object:nil];
     return self;
 }
 
@@ -332,9 +334,11 @@ static NSArray *stylePreferences(void) {
 }
 
 - (void)backgroundChanged:(NSNotification *)note {
+    if ([note.name isEqual:SGAlbumCoverChanged] && [note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
     // Settings and late artwork must update a paused frame without a polling render timer.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.active && !self.starting) return;
+        if ([note.name isEqual:SGAlbumCoverChanged] && note.object && ![note.object isEqual:SGShownTrackNow().albumURI]) return;
         if ([note.name isEqual:SGFontLibraryChangedNotification]) {
             NSString *identifier = note.userInfo[@"identifier"];
             if (![self->_fontIdentifier isEqual:identifier]) return;

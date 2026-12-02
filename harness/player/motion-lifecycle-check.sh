@@ -39,11 +39,14 @@ if re.search(r"%(hook|orig|group|end|init)", region):
 
 # The background controller's appearance hooks, their bodies without %orig.
 hook = one(r"^%hook _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController\n(.*?)^%end", field, "background controller hook")
-hooks = []
+hooks = ["@interface FixtureFieldController : UIViewController @end\n@implementation FixtureFieldController"]
+calls = []
 for name in ("viewWillAppear", "viewDidAppear", "viewWillDisappear", "viewDidDisappear"):
     body = one(r"^- \(void\)" + name + r":\(BOOL\)animated \{\n(.*?)^\}", hook, name)
-    body = "\n".join(line for line in body.splitlines() if line.strip() != "%orig;")
-    hooks.append(f"static void field_{name}(void) {{\n{body}\n}}\n")
+    body = body.replace("%orig;", f"[super {name}:animated];")
+    hooks.append(f"- (void){name}:(BOOL)animated {{\n{body}\n}}\n")
+    calls.append(f"static void field_{name}(void) {{ [fieldController {name}:YES]; }}")
+hooks += ["@end\nstatic FixtureFieldController *fieldController;", *calls]
 ended = one(r"^    \[NSNotificationCenter\.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification .*?^    \}\];\n",
             field, "transition-end observer")
 hooks.append("static void field_observe(void) {\n" + ended + "}\n")

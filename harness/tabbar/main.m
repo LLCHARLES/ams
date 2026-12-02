@@ -90,6 +90,42 @@ static __weak UIView *sgJamStrip;
 - (id)active { return self.filled ?: self; }
 @end
 
+#ifdef HARNESS_COMPOSED
+@interface UITableViewController (HarnessReordering)
+- (void)tableView:(UITableView *)table willBeginReorderingRowAtIndexPath:(NSIndexPath *)path;
+- (void)tableView:(UITableView *)table didCancelReorderingRowAtIndexPath:(NSIndexPath *)path;
+@end
+
+@interface SPNavigationController : UINavigationController
+@end
+@implementation SPNavigationController
+@end
+
+@interface SPTUBINavigationReason : NSObject
+@end
+@implementation SPTUBINavigationReason
+- (instancetype)initWithSourceApplication:(id)source interactionID:(id)interaction { return [super init]; }
+@end
+
+@interface SPTLinkDispatcherImplementation : NSObject
+@property (nonatomic, weak) UINavigationController *navigation;
+@end
+@implementation SPTLinkDispatcherImplementation
+- (void)setMainUILoaded:(BOOL)ready {}
+- (void)navigateToURI:(NSURL *)uri options:(long long)options reason:(id)reason completionHandler:(id)completion resultHandler:(id)result {
+    UIViewController *page = [UIViewController new];
+    page.title = uri.absoluteString;
+    [self.navigation pushViewController:page animated:NO];
+}
+@end
+
+@interface SPTEncoreIcon : NSObject
+@end
+@implementation SPTEncoreIcon
++ (id)house { return [SGHarnessEncoreIcon outlineNamed:@"house" square:YES]; }
+@end
+#endif
+
 @interface SGHarnessGlyphView : UIView
 @property (nonatomic, strong) SGHarnessEncoreIcon *outline;   // the outline icon the tab was made with
 @property (nonatomic, strong) SGHarnessEncoreIcon *held;      // what the `icon` ivar refers to, kept alive here
@@ -1352,7 +1388,9 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 #ifdef HARNESS_COMPOSED
-    runLaunch(self.window);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"observation"]) runStockObservation(self.window);
+    else if ([NSProcessInfo.processInfo.arguments containsObject:@"organizer"]) runOrganizer(self.window);
+    else runLaunch(self.window);
     return;
 #endif
     SGHarnessChrome *chrome = [SGHarnessChrome new];

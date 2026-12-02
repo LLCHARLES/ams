@@ -6,12 +6,12 @@ enum { HarnessWaitSeconds = 60 };
 
 static inline BOOL HarnessRunUntil(BOOL (^ready)(void)) {
     NSTimeInterval end = NSProcessInfo.processInfo.systemUptime + HarnessWaitSeconds;
-    while (!ready()) {
+    for (;;) @autoreleasepool {
+        if (ready()) return YES;
         if (NSProcessInfo.processInfo.systemUptime >= end) return NO;
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
                                beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
-    return YES;
 }
 
 #define HARNESS_AWAIT(...) do { \

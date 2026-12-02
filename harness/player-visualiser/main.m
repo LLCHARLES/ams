@@ -83,10 +83,7 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     if (identity) *identity = gArtwork ? gArtworkID : nil;
     return gArtwork;
 }
-BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return NO; }
-void SGPlayerMenuSetAnimatedArtwork(BOOL on) {}
 SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundVisualiser; }
-NSUInteger SGRSetPlayerBackground(SGRPlayerBackgroundKind kind) { return 0; }
 SGRArtworkField *SGRPlayerField(void) { return nil; }
 void SGRPlayerHoldField(void) {}
 BOOL SGRPlayerLyricsOpen(void) { return NO; }
@@ -696,6 +693,13 @@ int main(void) {
         application.applicationState = UIApplicationStateActive;
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         HARNESS_CHECK(gCoverTaken);
+        gPlayerLine = CGRectMake(24, 474, 342, 44);
+        SGRPickVisualiserStyle(poster);
+        readAt(v, 1300);
+        HARNESS_CHECK(gCoverTaken && near(inkAlpha(v, @"run"), 1));
+        SGRPickVisualiserStyle(cut);
+        readAt(v, 2000);
+        HARNESS_CHECK(gCoverTaken && [[(UILabel *)[stageOf(v) valueForKey:@"_wordLabel"] text] isEqual:@"under"]);
         [v setValue:@NO forKey:@"ownsCover"];
         HARNESS_CHECK(!gCoverTaken);
         gWindow = nil;

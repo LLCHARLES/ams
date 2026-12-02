@@ -6,3 +6,4 @@ void SGTitleHarnessAnswer(NSString *track, NSString *title, NSString *artist);
 void SGTitleHarnessUseTranslations(BOOL enabled);
 void SGTitleHarnessSimplify(BOOL enabled);
 NSUInteger SGTitleHarnessObserverCount(void);
+extern BOOL SGTitleHarnessMissingLines;

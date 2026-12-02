@@ -191,14 +191,24 @@ UIColor *SGRFieldShownColor(UIColor *color) {
 
 #pragma mark - the moving field
 
-- (void)setFluid:(BOOL)fluid {
-    if (fluid == _fluid) return;
-    _fluid = fluid;
-    if (fluid && !_fluidLayer) {
+- (void)prepareRenderer {
+    if (_fluid && !_fluidLayer) {
         _fluidLayer = [SGRFluidLayer layer];
         _fluidLayer.hidden = YES;
         [self.layer insertSublayer:_fluidLayer above:_solid];
+        [self setNeedsLayout];
     }
+    if (_flows && !_flow) {
+        _flow = [SGRFlowLayer layer];
+        _flow.hidden = YES;
+        [self.layer insertSublayer:_flow above:_solid];
+        [self setNeedsLayout];
+    }
+}
+- (void)setFluid:(BOOL)fluid {
+    if (fluid == _fluid) return;
+    _fluid = fluid;
+    [self prepareRenderer];
     // Turning off Colours also updates motion, which may uncover a retained Fluid layer.
     if (fluid) {
         if (_image) [_fluidLayer setArtwork:_image animated:NO];
@@ -216,11 +226,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     if (flows == _flows) return;
     _flows = flows;
     if (flows) self.fluid = NO;
-    if (flows && !_flow) {
-        _flow = [SGRFlowLayer layer];
-        _flow.hidden = YES;
-        [self.layer insertSublayer:_flow above:_solid];
-    }
+    [self prepareRenderer];
     // The moving field is the whole picture: no still backdrop over it, no fade to black under it.
     _black.hidden = flows;
     if (flows) _backdrop.hidden = YES;
@@ -350,8 +356,29 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     _image = image;
     _identity = [identity copy];
     _paletteCurrent = NO;
+    [self prepareRenderer];
+    [self updateMotion];
     if (_fluid) [_fluidLayer setArtwork:image animated:animated && !_fluidLayer.hidden];
     [self readPaletteAnimated:animated];
+}
+
+- (void)clearArtwork {
+    ++_generation;
+    _image = nil;
+    _identity = nil;
+    _paletteColor = nil;
+    _paletteCurrent = _deferredPalette = NO;
+    _flow.moving = NO;
+    _fluidLayer.moving = NO;
+    [_flow removeFromSuperlayer];
+    [_fluidLayer removeFromSuperlayer];
+    _flow = nil;
+    _fluidLayer = nil;
+    [_backdrop removeAllAnimations];
+    _backdrop.contents = nil;
+    _backdrop.hidden = YES;
+    [_solid removeAnimationForKey:@"backgroundColor"];
+    [self applyColor:SGRNeutralField() animated:NO];
 }
 
 - (void)readPaletteAnimated:(BOOL)animated {

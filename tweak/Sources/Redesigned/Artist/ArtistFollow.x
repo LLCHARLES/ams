@@ -159,18 +159,36 @@ static char kWatchKey;
 
 // The artist the page is for. The artist page's controllers carry no URI, but the header's ⋯ does:
 // Components.UI.ContextMenuButton-<artist id>.
-static NSURL *artistURI(UIView *page, NSString *moreIdentifier) {
+static NSString *canonicalArtist(NSString *identifier) {
+    if (identifier.length != 22) return nil;
+    for (NSUInteger i = 0; i < identifier.length; i++) {
+        unichar c = [identifier characterAtIndex:i];
+        if (!(('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'))) return nil;
+    }
+    return [@"spotify:artist:" stringByAppendingString:identifier];
+}
+
+NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) {
+    NSString *controller = nil;
     for (UIResponder *responder = page; responder; responder = responder.nextResponder) {
         if (![responder isKindOfClass:UIViewController.class] || ![responder respondsToSelector:@selector(spt_pageURI)]) continue;
         id uri = [(id)responder performSelector:@selector(spt_pageURI)];
-        if ([uri isKindOfClass:NSURL.class] && [[uri absoluteString] hasPrefix:@"spotify:artist:"]) return uri;
+        if (!uri) continue;
+        NSString *value = [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : nil;
+        if (![value hasPrefix:@"spotify:artist:"]) {
+            // NSURL can escape the artist separator along with a non-ASCII identifier.
+            if ([value.stringByRemovingPercentEncoding.lowercaseString hasPrefix:@"spotify:artist:"]) return nil;
+            continue;
+        }
+        controller = canonicalArtist([value substringFromIndex:@"spotify:artist:".length]);
+        if (!controller) return nil;
+        break;
     }
     NSString *prefix = @"Components.UI.ContextMenuButton-";
+    if (!moreIdentifier || [moreIdentifier isEqual:@"Components.UI.ContextMenuButton"]) return controller;
     if (![moreIdentifier hasPrefix:prefix]) return nil;
-    NSString *identifier = [moreIdentifier substringFromIndex:prefix.length];
-    NSCharacterSet *base62 = [NSCharacterSet alphanumericCharacterSet].invertedSet;
-    if (identifier.length != 22 || [identifier rangeOfCharacterFromSet:base62].location != NSNotFound) return nil;
-    return [NSURL URLWithString:[@"spotify:artist:" stringByAppendingString:identifier]];
+    NSString *button = canonicalArtist([moreIdentifier substringFromIndex:prefix.length]);
+    return controller && ![controller isEqual:button] ? nil : button;
 }
 
 static void subscribe(SGRFollowWatch *watch, id provider) {
@@ -202,7 +220,8 @@ BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following,
     if (!page) return NO;
     SGRFollowWatch *watch = objc_getAssociatedObject(page, &kWatchKey);
     if (!watch) {
-        NSURL *uri = artistURI(page, moreIdentifier);
+        NSString *identity = SGRArtistURI(page, moreIdentifier);
+        NSURL *uri = identity ? [NSURL URLWithString:identity] : nil;
         if (!uri) {
             static __weak UIView *loggedPage;
             if (loggedPage != page) {

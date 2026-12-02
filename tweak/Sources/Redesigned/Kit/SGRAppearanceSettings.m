@@ -6,6 +6,8 @@
 #import "SGRRefinements.h"
 #import "SGRHeaderInfo.h"
 #import "SGRHeroVeil.h"
+#import "SGRPlayingBarsView.h"
+#import "SGRAnimatedCovers.h"
 #import "Redesigned/Navigation/PageZoom.h"
 #import "Redesigned/Album/SGRCoverBeside.h"
 
@@ -105,7 +107,22 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     SGModRow *beside = SGSwitchRow(SGL(@"settings.pages.cover_beside", @"Cover beside the title"),
         SGL(@"settings.pages.cover_beside.subtitle", @"Albums and playlists in wide iPad windows. Applies immediately."), SGRKeyCoverBeside);
     beside.visible = ^BOOL { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad; };
+    SGModRow *bars = SGOptionRow(SGL(@"settings.appearance.playing_bars.title", @"Playing bars in lists"),
+        SGL(@"settings.appearance.playing_bars.subtitle", @"Mark the current track with animated bars in queues, playlists, artist pages and albums"), SGRKeyPlayingBars);
+    bars.changed = ^(BOOL on) {
+        dispatch_block_t refresh = ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayingBarsDidChangeNotification object:nil];
+        };
+        if (NSThread.isMainThread) refresh(); else dispatch_async(dispatch_get_main_queue(), refresh);
+    };
+    SGModRow *moving = SGOptionRow(SGL(@"settings.appearance.animated_covers.title", @"Animate covers in the bar and lists"),
+        SGL(@"settings.appearance.animated_covers.subtitle", @"Plays one available cover at a time. Doesn’t download videos."), SGRKeyAnimatedCoversEverywhere);
+    moving.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverPreferencesChanged object:nil];
+    };
     [sections addObject:SGSection(SGL(@"settings.appearance.pages.header", @"Pages & badges"), @[
+        SGWithSymbol(moving, @"play.rectangle"),
+        SGWithSymbol(bars, @"waveform"),
         SGWithSymbol(SGSearchIdentified(mark, SGRKeySavedMark), @"checkmark"),
         SGWithSymbol(SGSearchIdentified(explicit, SGRKeyExplicitBadgeStyle), @"e.square"),
         SGWithSymbol(beside, @"rectangle.split.2x1"),

@@ -8,6 +8,42 @@
     [host addSubview:slider];
     slider.frame = host.bounds;
     float initial = slider.value;
+    ((_TtCO17NowPlaying_ECMKit11ProgressBar6Slider *)slider).clipsAtThumb = YES;
+    for (NSNumber *reversed in @[@NO, @YES]) {
+        BOOL rtl = reversed.boolValue;
+        slider.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        CGRect rail = [slider trackRectForBounds:slider.bounds];
+        CGFloat low = CGRectGetMidX([slider thumbRectForBounds:slider.bounds trackRect:rail value:-0.1]);
+        CGFloat high = CGRectGetMidX([slider thumbRectForBounds:slider.bounds trackRect:rail value:1.1]);
+        [self expect:fabs(low - (rtl ? host.bounds.size.width - 3 : 3)) < 0.001 &&
+                     fabs(high - (rtl ? 3 : host.bounds.size.width - 3)) < 0.001
+              step:@"out-of-range split stays on its end" detail:[NSString stringWithFormat:@"%.2f/%.2f",low,high]];
+        for (NSNumber *value in @[@0, @0.005, @0.02, @0.5, @0.98, @0.995, @1]) {
+            slider.value = value.floatValue;
+            [slider layoutIfNeeded];
+            // At y=mid the 9.2.0 rail spans x=3 through width-3. Allow only the pixel straddling the cut.
+            CGFloat cut = 3 + (host.bounds.size.width - 6) * (rtl ? 1 - value.doubleValue : value.doubleValue);
+            NSMutableArray *points = [NSMutableArray array];
+            BOOL matches = YES;
+            for (NSInteger x = 10; x < 3 * (host.bounds.size.width - 3) - 1; x++) {
+                if (fabs(x + 0.5 - cut * 3) < 0.5) continue;
+                [points addObject:[NSValue valueWithCGPoint:CGPointMake(x, floor(CGRectGetMidY(slider.bounds) * 3))]];
+            }
+            NSArray *alpha = drawnAlphas(host, points);
+            for (NSUInteger i = 0; i < points.count; i++) {
+                BOOL played = (([points[i] CGPointValue].x + 0.5) / 3 < cut) != rtl;
+                NSInteger a = [alpha[i] integerValue];
+                matches &= played ? a > 126 && a < 180 : a > 38 && a < 65;
+            }
+            [self expect:matches step:@"resting rail split"
+                  detail:[NSString stringWithFormat:@"%@ %@, cut %.2f; track %@, end samples %@/%@",
+                      rtl ? @"RTL" : @"LTR", value, cut, NSStringFromCGRect([slider trackRectForBounds:slider.bounds]), alpha.firstObject, alpha.lastObject]];
+            [self expect:fabs(SGRSeekShareAt(slider, CGPointMake(cut, 0)) - value.doubleValue) < 0.0001
+                  step:@"seek at painted split" detail:value.stringValue];
+        }
+    }
+    ((_TtCO17NowPlaying_ECMKit11ProgressBar6Slider *)slider).clipsAtThumb = NO;
+    slider.semanticContentAttribute = UISemanticContentAttributeUnspecified;
     [slider layoutSubviews];
     sliderIdentifierReads = 0;
     for (NSUInteger i = 0; i < 24; i++) [slider layoutSubviews];

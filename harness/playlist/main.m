@@ -672,6 +672,12 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
                                               @[@"Baptized In Fear", @"The Weeknd"]];
     // The curation row stands over the first track, where Spotify's list has it, and the tracks start under it.
     CGFloat tracksTop = 564;
+    BOOL checkBars = [NSProcessInfo.processInfo.arguments containsObject:@"playing-bars"];
+    extern void playlistBarsCold(void), playlistBarsCheck(UIView *, UIView *, UIView *, UIImageView *);
+    if (checkBars) playlistBarsCold();
+    NSMutableArray *barsCells = [NSMutableArray array];
+    UIView *barsArt = nil;
+    UIImageView *barsHost = nil;
     for (NSUInteger i = 0; i < tracks.count; i++) {
         UIView *cell = box(list, _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell.class,
                            CGRectMake(0, tracksTop + i * 64, W, 64), @"Playlist.ItemCell");
@@ -682,6 +688,10 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
         UIImageView *picture = [[UIImageView alloc] initWithFrame:art.bounds];
         picture.image = artwork();
         [art addSubview:picture];
+        if (checkBars) {
+            [barsCells addObject:cell];
+            if (!i) { barsArt = art; barsHost = picture; }
+        }
         label(row, CGRectMake(76, 12, W - 130, 20), tracks[i][0], 16, UIColor.whiteColor, @"Track.Row.Content.Title");
         label(row, CGRectMake(76, 32, W - 130, 18), tracks[i][1], 14, [UIColor colorWithWhite:1 alpha:0.7], @"Track.Row.Content.Subtitle");
     }
@@ -1113,6 +1123,17 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
             [layout layoutIfNeeded];
         }, ^(NSString *text) {
             ((SPTFreeTierPlaylistEncoreHeaderViewController *)headerVC).headerController.defaultHeaderViewModel.playlistName = text;
+        });
+        return YES;
+    }
+    if (checkBars) {
+        HarnessWhen(@"foreground playlist rows displayed", ^BOOL {
+            UIWindow *window = veilFind(page.view, @"SGRHeaderInfo").window;
+            return window.isKeyWindow && window.windowScene.activationState == UISceneActivationStateForegroundActive &&
+                   UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        }, ^{
+            [list scrollRectToVisible:[barsArt convertRect:barsArt.bounds toView:list] animated:NO];
+            playlistBarsCheck(barsCells[0], barsCells[1], barsArt, barsHost);
         });
         return YES;
     }

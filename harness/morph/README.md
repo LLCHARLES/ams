@@ -11,19 +11,26 @@ From the repository root:
 gesture-driven fraction, finish/reverse/continue, and Spotify-owned completion/cancellation. Production
 `PlayerMorph.x` runs against real UIKit on an isolated iOS 26.5 iPhone simulator. No phone is used.
 
-The default-off setting is enabled in one process and disabled in another. Checks cover the visible
-mask edges and radius at p=0.55, 0.70, 0.80 and 1, dim/opacity, a paused drag beyond 0.9 seconds,
-velocity-shaped release (fresh/stale, wrong direction, under 0.02 remaining and both duration clamps),
-cancel restoration (including UIKit's reversed 0.9763 fraction after a 0.0237 drag), tap duration, owner
-deallocation before completion, the linear geometry and 1.5× clock when off, and unchanged opening
-and missing-card close. The card is measured at {{8,697},{374,56}}, independently of Spotify's snapshot
-frame {{0,697},{390,64}}. There is no vertical offset. The unmodified animator lasts 0.30 seconds, as on
-the device. UIKit continuation arguments are observed at the framework boundary.
+The default-off Music preference runs in separate on/off processes. In both, an interactive close is
+Spotify's transition from start to finish. The harness compares the presented player/bar opacities
+to a second, unhooked setup at the same accepted scroll fractions. It measures the body, live artwork
+and control in window coordinates, records UIKit's continuation arguments, and hit-tests the player
+or mini at completion. Cases include 99% and 100% release, same-turn reverse, re-grab and either
+second decision, and stopping without finishing with the transition owner still alive.
+
+Both interactive and automatic opens keep the bar-to-player morph. An interactive opening follower
+is interrupted by a different close owner, with and without reparenting the player. Late callbacks
+must leave the native close alone. Tap-close intermediate geometry, Reduce Motion, regular width,
+missing card and the native 0.30-second duration are checked separately.
 
 An alternate owner fixture lacks the `overlayView` ivar. With the switch on it must retain the original
 0.30-second duration both before and after setup, the original animator and the 1.5× follower path.
 
 The script removes its app/builds and its own simulator, also on failure.
+
+The player-owned cover slot uses the production Encore hook, a marked 640×573 source and a square,
+letterboxed native bitmap. Its crop is checked at rest, on the first native drag frame and after
+cancellation; on tap close the flying artwork keeps the same crop.
 
 Not covered: Spotify's real player/list, its snapshot glass (`BarTransition.x`), actual gesture routing,
 physical 120 Hz rendering, or visual/device acceptance. The sheet is black here.

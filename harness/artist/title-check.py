@@ -50,7 +50,12 @@ def check_case(device, case, artist, round_play, extra, screenshots):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--logos", action="store_true")
+    parser.add_argument("--mutation", action="store_true", help="verify each logo UI fault against its own assertion")
+    parser.add_argument("--app", type=Path)
     args = parser.parse_args()
+    if args.mutation and (not args.logos or args.app):
+        parser.error("--mutation requires --logos and builds its own app")
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix="artist-title-"))
@@ -58,7 +63,8 @@ def main():
     failed = []
     try:
         env = dict(os.environ, HARNESS_BUILD_DIR=str(workspace / "build"))
-        run("sh", str(ROOT / "harness/artist/build.sh"), env=env, cwd=ROOT)
+        if not args.app and not args.mutation:
+            run("sh", str(ROOT / "harness/artist/build.sh"), env=env, cwd=ROOT)
         runtimes = json.loads(subprocess.check_output(
             ["xcrun", "simctl", "list", "runtimes", "available", "-j"], text=True))
         runtime = next(r["identifier"] for r in runtimes["runtimes"] if r["platform"] == "iOS")
@@ -67,7 +73,51 @@ def main():
             "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime], text=True).strip()
         run("xcrun", "simctl", "boot", device)
         run("xcrun", "simctl", "bootstatus", device, "-b")
-        run("xcrun", "simctl", "install", device, str(workspace / "build/ArtistHarness.app"))
+        app = str(args.app or workspace / "build/ArtistHarness.app")
+        if not args.mutation:
+            run("xcrun", "simctl", "install", device, app)
+        if args.logos:
+            mutants = [
+                ("Kit/SGRHeaderInfo.m", "HARNESS_HEADER_INFO_SOURCE", "BOOL ink = visibleInk(", "BOOL ink = _titleImage != nil || visibleInk(", "clipped artwork replaced visible artist name"),
+                ("Kit/SGRHeaderInfo.m", "HARNESS_HEADER_INFO_SOURCE", "BOOL ink = visibleInk(",
+                 "LogoLayout l = logoLayout(_titleImage.size, _ink, _adjustments, text); "
+                 "CGRect marked = CGRectApplyAffineTransform(_ink, CGAffineTransformMake(l.pixels.size.width,0,0,l.pixels.size.height,l.pixels.origin.x,l.pixels.origin.y)); "
+                 "BOOL ink = CGRectContainsRect((CGRect){CGPointZero,l.slot}, marked) || visibleInk(",
+                 "subpixel alpha replaced the visible artist name"),
+                ("Artist/ArtistHeader.x", "HARNESS_HEADER_SOURCE", "if (hero.restHeight != target)", "if (bottom >= kMinHero && hero.restHeight != target)", "resting hero missed 120 for raw 113"),
+                ("Artist/ArtistLogoEditor.m", "HARNESS_EDITOR_SOURCE", "if (!_edit.revisionID) { [self close]; return; }", "", "current Automatic wrote a new choice"),
+                ("Artist/ArtistLogoEditor.m", "HARNESS_EDITOR_SOURCE", "- (void)automatic {", "- (void)automatic { if (_edit && !_edit.revisionID) { [self close]; return; }", "stale Automatic silently closed"),
+                ("Artist/ArtistLogoEditor.m", "HARNESS_EDITOR_SOURCE", "if (self.edit.superseded) { [self menu];", "if (NO) { [self menu];", "metadata-retired draft opened"),
+            ]
+            for i, case in enumerate(mutants if args.mutation else [[], RTL]):
+                if i:
+                    run("xcrun", "simctl", "uninstall", device, "com.vojta.artistharness")
+                direction = case
+                if args.mutation:
+                    path, key, before, after, expected = case
+                    source = ROOT / "tweak/Sources/Redesigned" / path
+                    text = source.read_text()
+                    if text.count(before) != 1:
+                        raise RuntimeError(f"{expected}: mutation site changed")
+                    mutated = workspace / source.name
+                    mutated.write_text(text.replace(before, after))
+                    run("sh", str(ROOT / "harness/artist/build.sh"), env={**env, key: str(mutated)}, cwd=ROOT)
+                    direction = []
+                if args.mutation or i:
+                    run("xcrun", "simctl", "install", device, app)
+                result = run("xcrun", "simctl", "launch", "--console", device, "com.vojta.artistharness", "verify-logos", *direction,
+                             "-spotifyglass.redesign.artist.logo", "NO", "-spotifyglass.redesign.artist.motion", "NO",
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+                             env=dict(os.environ, SIMCTL_CHILD_HARNESS_ARTIST=LONG if direction else SHORT))
+                print(result.stdout)
+                if args.mutation:
+                    if not any("[harness] FAIL" in line and expected in line for line in result.stdout.splitlines()):
+                        raise RuntimeError(f"mutation missed its assertion: {expected}")
+                    print("Mutation caught: " + expected)
+                    continue
+                if "[harness] PASS artist logos" not in result.stdout or "[harness] FAIL" in result.stdout:
+                    raise RuntimeError("missing artist logo result")
+            return
         for case, artist, round_play, extra in CASES:
             try:
                 check_case(device, case, artist, round_play, extra, args.screenshots)

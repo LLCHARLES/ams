@@ -5,6 +5,7 @@
 #import "App/Pages.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/AnimatedArtwork/SGArtistLogos.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/Flags/Flags.h"
@@ -98,7 +99,54 @@ static void showStorageAction(SGModPage *page, NSString *title) {
     SGShowPage(SGTopController(), page);
 }
 
-static UIViewController *storagePage(void) {
+static NSString *artistLogoUsage(void) {
+    NSUInteger count;
+    uint64_t bytes;
+    return SGArtistLogosUsage(&count, &bytes, NULL) ?
+        [NSString stringWithFormat:SGL(@"settings.mod.storage.logos.usage", @"Artists: %lu · %@"), (unsigned long)count,
+            [NSByteCountFormatter stringFromByteCount:bytes countStyle:NSByteCountFormatterCountStyleFile]] :
+        SGL(@"settings.artist.logo.unavailable", @"Custom logo storage is unavailable.");
+}
+static NSString *clearArtistLogos(void) {
+    switch (SGArtistLogosRemoveAll(NULL)) {
+        case SGArtistLogoClearNotCommitted: return SGL(@"settings.mod.storage.logos.failed", @"Custom logos could not be removed. Your choices are unchanged.");
+        case SGArtistLogoClearCleanupIncomplete: return SGL(@"settings.mod.storage.logos.incomplete", @"Your logo choices were removed, but some files remain. Use Remove all again to finish cleanup.");
+        case SGArtistLogoClearComplete: return SGL(@"settings.mod.storage.logos.complete", @"All custom artist logos were removed.");
+    }
+}
+static SGModRow *artistLogoStorage(void) {
+    NSString *title = SGL(@"settings.mod.storage.logos", @"Custom artist logos");
+    __block NSString *size;
+    __block NSUInteger measurement = 0;
+    void (^measure)(void) = ^{
+        NSUInteger generation = ++measurement;
+        size = SGL(@"settings.artwork_clear.calculating", @"Calculating…");
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSString *value = artistLogoUsage();
+            dispatch_async(dispatch_get_main_queue(), ^{ if (measurement == generation) size = value; });
+        });
+    };
+    return SGStatActionRow(title, nil, ^NSString *{ if (!size) measure(); return size; }, ^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+            message:SGL(@"settings.mod.storage.logos.confirm", @"Remove all custom artist logos? Artists will use their automatic logo or name again.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.storage.covers.remove", @"Remove all")
+            style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    NSString *message = clearArtistLogos();
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        measure();
+                        SGPresentInformation(SGTopController(), title, message);
+                    });
+                });
+            }]];
+        SGPresentDark(alert);
+        [SGTopController() presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+SGModPage *SGStoragePage(void) {
     NSString *title = SGL(@"settings.mod.storage.covers", @"Custom album covers");
     __block NSString *size;
     __block NSUInteger measurement = 0;
@@ -142,7 +190,7 @@ static UIViewController *storagePage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.storage.title", @"Storage") intro:nil sections:@[
         SGNotedSection(@"Spotify", @[cacheLimit, storage],
             SGL(@"settings.mod.storage.footer", @"Spotify trims its cache to the size you choose and keeps your downloads. With a small cache, Pixie may need to download a streamed track before exporting it.")),
-        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), covers, lyrics,
+        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), covers, artistLogoStorage(), lyrics,
             SGSavedTranslationsRow(), SGSearchIdentified(history, @"action.stats.history")]),
     ] footer:nil];
 }
@@ -183,7 +231,7 @@ UIViewController *SGAboutPage(void) {
         SGSection(nil, build),
         SGSection(nil, links),
         SGNotedSection(nil, @[language], language.choiceFooter),
-        SGSection(nil, @[SGSearchIdentified(SGPageRow(SGL(@"settings.mod.storage.title", @"Storage"), ^UIViewController *{ return storagePage(); }), @"page.mod.storage")]),
+        SGSection(nil, @[SGSearchIdentified(SGPageRow(SGL(@"settings.mod.storage.title", @"Storage"), ^UIViewController *{ return SGStoragePage(); }), @"page.mod.storage")]),
         SGSection(nil, @[
             SGWithSymbol(SGActionRow(SGL(@"settings.mod.export_settings.title", @"Export settings"), nil, ^{ SGExportSettings(); }), @"square.and.arrow.up"),
             SGWithSymbol(SGActionRow(SGL(@"settings.mod.import_settings.title", @"Import settings"), nil, ^{ SGImportSettings(owner); }), @"square.and.arrow.down"),

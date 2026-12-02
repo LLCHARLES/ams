@@ -439,7 +439,7 @@ static BOOL adFree(void) {
     _note.hidden = _redesigned.selected && !untested;
     // The ads card stands apart from the look's cards and its note, whichever of those comes last.
     [_column setCustomSpacing:_note.hidden ? 32 : 12 afterView:_legacy];
-    // The tips of the picked look: Split Tabs is the redesign's bar's, and the lyrics preview the redesign's page's.
+    // The tab organizer and lyrics preview belong to the redesign.
     _splitTip.hidden = !_redesigned.selected;
     _lyricsTip.text = _redesigned.selected
         ? SGL(@"settings.onboarding.tips.lyrics.redesigned", @"A live preview of the look, your choice of sources, and lyrics even where Spotify has none.\nScreens › Lyrics")
@@ -448,8 +448,8 @@ static BOOL adFree(void) {
 
 // What people miss in Mod Settings, as pointers only: the tour has no way into a page but holding Home.
 - (UIView *)tipsView {
-    UIStackView *split = cardRow(@"rectangle.split.2x1", SGL(@"settings.onboarding.split_tabs.title", @"Split Tabs"),
-                                 SGL(@"settings.onboarding.split_tabs.subtitle", @"Any tab, Queue for one, on a bar of its own at the trailing end.\nLook & navigation › Tab bar › Split Tabs"), nil);
+    UIStackView *split = cardRow(@"rectangle.split.2x1", SGL(@"settings.onboarding.split_tabs.title", @"Organize your tabs"),
+                                 SGL(@"settings.onboarding.split_tabs.subtitle", @"Move a tab to “Apart, on the right” to give it a separate bar.\nLook & navigation › Tab bar"), nil);
     _splitTip = split;
     UIStackView *lyrics = cardRow(@"quote.bubble", SGL(@"settings.main.lyrics.title", @"Lyrics"), @"", nil);
     // The row's text stack is its last arranged view, the gray line that stack's; updateNote writes the look's.

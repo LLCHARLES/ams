@@ -1,4 +1,5 @@
 #import "Shared/SGMediaClock.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 // PlayerMix.h says what this is for.
 //
 // The facts are read again on their notification and on every player report (reconcile). The last facts with known
@@ -137,7 +138,9 @@ static SGRMixBand *makeBand(void) {
 @interface SGRMixBands : NSObject
 @property (nonatomic, readonly) SGRMixBand *outgoing, *incoming;
 @property (nonatomic) BOOL placed;
-@property (nonatomic) CGRect bounds, track;
+@property (nonatomic) BOOL reversed;
+@property (nonatomic) CGRect track;
+@property (nonatomic) CGFloat start, end;
 @property (nonatomic) double duration;
 @property (nonatomic) NSUInteger generation;
 @end
@@ -167,6 +170,18 @@ static SGRMixBands *bandsOf(UISlider *slider) {
     return objc_getAssociatedObject(slider, &kBandsKey);
 }
 
+void SGRPlayerInsertRestingRail(UISlider *slider, UIView *rail) {
+    // SponsorBlock mounts above the episode bar, or at index zero without one.
+    Class marks = NSClassFromString(@"SGSponsorBlockMarks"), episode = NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar9AudioView");
+    for (UIView *view in slider.subviews.reverseObjectEnumerator) {
+        if ([view isKindOfClass:SGRMixBand.class] || [view isKindOfClass:marks] || [view isKindOfClass:episode]) {
+            [slider insertSubview:rail aboveSubview:view];
+            return;
+        }
+    }
+    [slider insertSubview:rail atIndex:0];
+}
+
 // Hidden itself or under a hidden view, as Spotify keeps the sliders not shown (alpha is not asked: a faded player
 // comes back by its alpha without laying its slider out again).
 static BOOL hiddenUp(UIView *view) {
@@ -181,31 +196,31 @@ static CGFloat thumbCentre(UISlider *slider, CGRect bounds, CGRect track, float 
 }
 
 // The x of `seconds` into a song `duration` long.
-static CGFloat barX(UISlider *slider, CGRect bounds, CGRect track, double seconds, double duration) {
+static CGFloat barX(CGFloat start, CGFloat end, CGRect track, BOOL reversed, double seconds, double duration) {
     double share = seconds / duration;
-    if (share <= 0) return CGRectGetMinX(track);
-    if (share >= 1) return CGRectGetMaxX(track);
-    CGFloat start = thumbCentre(slider, bounds, track, slider.minimumValue), end = thumbCentre(slider, bounds, track, slider.maximumValue);
+    if (share <= 0) return reversed ? CGRectGetMaxX(track) : CGRectGetMinX(track);
+    if (share >= 1) return reversed ? CGRectGetMinX(track) : CGRectGetMaxX(track);
     return start + share * (end - start);
 }
 
 // The band over `from` to `to` seconds of the song, at the back of its slider; hidden for a window that is not one.
-static void placeBand(SGRMixBand *band, UISlider *slider, CGRect bounds, CGRect track, double from, double to, double duration) {
+static void placeBand(SGRMixBand *band, CGFloat minimum, CGFloat maximum, CGRect track, BOOL reversed, double from, double to, double duration) {
     if (!(duration > 0 && to > from)) {
         band.hidden = YES;
         return;
     }
-    CGFloat start = barX(slider, bounds, track, MAX(0, from), duration), end = barX(slider, bounds, track, MIN(duration, to), duration);
-    band.frame = CGRectMake(start, CGRectGetMinY(track), end - start, track.size.height);
+    CGFloat start = barX(minimum, maximum, track, reversed, MAX(0, from), duration), end = barX(minimum, maximum, track, reversed, MIN(duration, to), duration);
+    band.frame = CGRectMake(reversed ? end : start, CGRectGetMinY(track), reversed ? start - end : end - start, track.size.height);
     CACornerMask caps = 0;
-    if (from <= 0) caps |= kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
-    if (to >= duration) caps |= kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner;
+    CACornerMask left = kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner, right = kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner;
+    if (from <= 0) caps |= reversed ? right : left;
+    if (to >= duration) caps |= reversed ? left : right;
     band.layer.maskedCorners = caps;
     band.layer.cornerRadius = caps ? track.size.height / 2 : 0;
     band.hidden = NO;
 }
 
-void SGRPlayerMixSliderLaidOut(UISlider *slider) {
+void SGRPlayerMixSliderLaidOut(UISlider *slider, BOOL fullPlayer) {
     [sg_sliders addObject:slider];
     SGRMixBands *bands = bandsOf(slider);
     if (!sg_progressOn || !slider.window || hiddenUp(slider)) {
@@ -219,7 +234,9 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
     if (!bands && !outgoing && !arrived) return;
     CGRect bounds = slider.bounds, track = [slider trackRectForBounds:bounds];
     double duration = state.duration;
-    if (bands.placed && bands.generation == sg_generation && bands.duration == duration && CGRectEqualToRect(bands.bounds, bounds)
+    CGFloat start = thumbCentre(slider, bounds, track, slider.minimumValue), end = thumbCentre(slider, bounds, track, slider.maximumValue);
+    BOOL reversed = fullPlayer && start > end;
+    if (bands.placed && bands.generation == sg_generation && bands.duration == duration && bands.start == start && bands.end == end && bands.reversed == reversed
         && CGRectEqualToRect(bands.track, track)) return;
     if (!bands) {
         bands = [[SGRMixBands alloc] initIn:slider];
@@ -228,10 +245,12 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
     bands.placed = YES;
     bands.generation = sg_generation;
     bands.duration = duration;
-    bands.bounds = bounds;
+    bands.start = start;
+    bands.end = end;
     bands.track = track;
-    placeBand(bands.outgoing, slider, bounds, track, outgoing ? facts.outStart : 0, outgoing ? facts.outEnd : 0, duration);
-    placeBand(bands.incoming, slider, bounds, track, arrived.inStart, arrived.inEnd, duration);
+    bands.reversed = reversed;
+    placeBand(bands.outgoing, start, end, track, reversed, outgoing ? facts.outStart : 0, outgoing ? facts.outEnd : 0, duration);
+    placeBand(bands.incoming, start, end, track, reversed, arrived.inStart, arrived.inEnd, duration);
 }
 
 #pragma mark - the stage's view
@@ -239,6 +258,7 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
 // The two covers' cross-dissolve: both whole, in the cover's place, the stage's rounded shape their only clip, so no
 // edge of either crosses the other.
 @interface SGRMixStageView : UIView
+- (void)setIncomingImage:(UIImage *)image;
 @end
 
 @implementation SGRMixStageView {
@@ -255,6 +275,7 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
     self.layer.cornerCurve = kCACornerCurveContinuous;
     _outgoing = outgoing;
     _incoming = [[UIImageView alloc] initWithImage:incoming];
+    SGAlbumCoverMarkOwnedImageView(_incoming);
     _incoming.contentMode = UIViewContentModeScaleAspectFill;
     _incoming.clipsToBounds = YES;
     [self addSubview:_outgoing];
@@ -269,6 +290,20 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
 }
 
 // `progress` 0 is the outgoing cover alone, 1 the incoming one.
+- (void)setOutgoingImage:(UIImage *)image {
+    if ([_outgoing isKindOfClass:UIImageView.class]) { ((UIImageView *)_outgoing).image = image; return; }
+    UIImageView *replacement = [[UIImageView alloc] initWithImage:image];
+    SGAlbumCoverMarkOwnedImageView(replacement);
+    replacement.contentMode = UIViewContentModeScaleAspectFill;
+    replacement.clipsToBounds = YES;
+    replacement.frame = _outgoing.frame;
+    replacement.alpha = _outgoing.alpha;
+    [self insertSubview:replacement belowSubview:_incoming];
+    [_outgoing removeFromSuperview];
+    _outgoing = replacement;
+}
+- (void)setIncomingImage:(UIImage *)image { _incoming.image = image; }
+
 - (void)show:(CGFloat)progress {
     CGFloat eased = progress * progress * (3 - 2 * progress);
     _outgoing.alpha = 1 - eased;
@@ -281,7 +316,7 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider) {
 
 // The cover a track's metadata names, a local file's cover or Spotify's picture on i.scdn.co: the largest for the
 // stage, the 300 px one a row's thumbnail needs (Playing Next) when `small`.
-static NSURL *coverURL(SPTPlayerTrack *track, BOOL small) {
+static NSURL *nativeCoverURL(SPTPlayerTrack *track, BOOL small) {
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
     if (![metadata isKindOfClass:NSDictionary.class]) return nil;
     NSArray<NSString *> *fields = small ? @[@"image_url", @"image_large_url", @"image_xlarge_url"]
@@ -295,6 +330,10 @@ static NSURL *coverURL(SPTPlayerTrack *track, BOOL small) {
         if ([value hasPrefix:@"spotify:image:"]) return [NSURL URLWithString:[@"https://i.scdn.co/image/" stringByAppendingString:[value substringFromIndex:14]]];
     }
     return nil;
+}
+
+NSURL *SGRPlayerTrackCoverURL(SPTPlayerTrack *track, NSString *album, BOOL small) {
+    return SGAlbumCoverStillURL(album) ?: nativeCoverURL(track, small);
 }
 
 static dispatch_queue_t coverQueue(void) {
@@ -316,10 +355,8 @@ static NSURLSession *coverSession(void) {
     return session;
 }
 
-NSProgress *SGRPlayerTrackCover(SPTPlayerTrack *track, BOOL small, void (^done)(UIImage *image)) {
-    NSURL *url = coverURL(track, small);
+NSProgress *SGRLoadTrackCover(NSURL *url, void (^done)(UIImage *image)) {
     if (!url) {
-        SGLog(@"redesign player: no cover in %@'s metadata", SGURIString(track.URI));
         done(nil);
         return nil;
     }
@@ -374,9 +411,10 @@ static BOOL seen(UIView *view) {
 }
 
 // What holds the stage back, cheap enough to ask on every frame: `view` is the stage or the cover.
-static BOOL heldBack(UIView *view) {
+static BOOL heldBack(UIView *stageOrCover) {
+    UIView *view = SGRPlayerReconcileMixStage(stageOrCover);
     return !sg_artworkOn || !seen(view) || SGRReduceMotion() || SGRPlayerIsTransitioning() || SGRPlayerPageOpen()
-        || SGRPlayerCoverHidden() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || wideLayout(view.traitCollection);
+        || SGRPlayerCoverHidden() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || wideLayout(stageOrCover.traitCollection);
 }
 
 // What the player state holds it back by: a pause or a stop, or the AI DJ.
@@ -387,13 +425,17 @@ static BOOL stateHolds(SPTPlayerState *state) {
 @interface SGRMixStage : NSObject
 - (void)follow;
 - (void)restart;
-- (void)coverLaidOut;
+- (void)coverLaidOut:(BOOL)preparedCD;
 @end
 
 @implementation SGRMixStage {
     SGTransitionFacts *_plan;    // the blend staged or waited for, with known times
     BOOL _done;                  // it ran to its end or was given up
     SGTransitionFacts *_imagesOf;
+    NSString *_fromAlbum, *_toAlbum;
+    NSURL *_fromNativeURL, *_toNativeURL;
+    NSString *_fromSource, *_toSource;
+    NSProgress *_fromLoad, *_toLoad;
     UIImage *_fromImage, *_toImage;
     SGRMixStageView *_view;
     CADisplayLink *_link;
@@ -410,6 +452,7 @@ static BOOL stateHolds(SPTPlayerState *state) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resigned) name:UIApplicationWillResignActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated) name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(follow) name:SGRPlayerVisibilityDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(coversChanged:) name:SGAlbumCoverChanged object:nil];
     return self;
 }
 
@@ -423,8 +466,8 @@ static BOOL stateHolds(SPTPlayerState *state) {
     [self follow];
 }
 
-- (void)coverLaidOut {
-    if (!_arm && !_view) [self follow];
+- (void)coverLaidOut:(BOOL)preparedCD {
+    if (!_view && (!_arm || preparedCD)) [self follow];
 }
 
 // A report, new facts or a cover that came in.
@@ -452,6 +495,7 @@ static BOOL stateHolds(SPTPlayerState *state) {
             return;
         }
         if (stateHolds(state)) [self stop:@"the player stopped" done:NO];
+        else SGRPlayerReconcileMixStage(_view);
         return;
     }
     if (_plan != sg_facts) {
@@ -478,19 +522,61 @@ static BOOL stateHolds(SPTPlayerState *state) {
 }
 
 - (void)prepareImages {
+    _imagesOf = _plan;
+    _fromAlbum = _toAlbum = nil;
+    _fromNativeURL = _toNativeURL = nil;
+    [self readTracks:SGPlayerState() newPlan:YES];
+}
+
+- (void)readTracks:(SPTPlayerState *)state newPlan:(BOOL)newPlan {
+    if (!_plan) return;
+    SPTPlayerTrack *incoming = nil;
+    if (SGRMixTrackIs(state.track, _plan.fromURI, _plan.fromUID)) {
+        _fromAlbum = SGTrackAlbumURI(state.track) ?: _fromAlbum;
+        _fromNativeURL = nativeCoverURL(state.track, NO) ?: _fromNativeURL;
+        incoming = SGPlayerUpcomingTracks(state, 1).firstObject;
+    } else incoming = state.track;
+    if (SGRMixTrackIs(incoming, _plan.toURI, _plan.toUID)) {
+        _toAlbum = SGTrackAlbumURI(incoming) ?: _toAlbum;
+        _toNativeURL = nativeCoverURL(incoming, NO) ?: _toNativeURL;
+    }
+    [self loadImagesForAlbums:nil newPlan:newPlan];
+}
+
+- (void)coversChanged:(NSNotification *)note {
+    if (!_plan || [note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+    NSArray *albums = note.object ? @[note.object] : note.userInfo[SGAlbumCoverChangedURIsKey];
+    if (albums.count) [self loadImagesForAlbums:albums newPlan:NO];
+}
+
+- (void)loadImagesForAlbums:(NSArray<NSString *> *)albums newPlan:(BOOL)newPlan {
     SGTransitionFacts *plan = _plan;
-    _imagesOf = plan;
-    _fromImage = _toImage = nil;
-    SPTPlayerState *state = SGPlayerState();
-    SPTPlayerTrack *from = state.track, *next = SGPlayerUpcomingTracks(state, 1).firstObject;
-    if (SGRMixTrackIs(from, plan.fromURI, plan.fromUID)) SGRPlayerTrackCover(from, NO, ^(UIImage *image) {
-        if (self->_imagesOf == plan) self->_fromImage = image;
-    });
-    if (SGRMixTrackIs(next, plan.toURI, plan.toUID)) SGRPlayerTrackCover(next, NO, ^(UIImage *image) {
-        if (self->_imagesOf != plan) return;
-        self->_toImage = image;
-        [self follow];
-    });
+    BOOL from = !albums || [albums containsObject:_fromAlbum], to = !albums || [albums containsObject:_toAlbum];
+    NSURL *fromURL = from ? (SGAlbumCoverStillURL(_fromAlbum) ?: _fromNativeURL) : nil;
+    NSURL *toURL = to ? (SGAlbumCoverStillURL(_toAlbum) ?: _toNativeURL) : nil;
+    if (from && (newPlan || !(_fromSource == fromURL.absoluteString || [_fromSource isEqual:fromURL.absoluteString]))) {
+        _fromSource = fromURL.absoluteString;
+        [_fromLoad cancel];
+        _fromImage = nil;
+        [_view setOutgoingImage:nil];
+        if (fromURL) _fromLoad = SGRLoadTrackCover(fromURL, ^(UIImage *image) {
+            if (self->_plan != plan) return;
+            self->_fromImage = image;
+            [self->_view setOutgoingImage:image];
+        });
+    }
+    if (to && (newPlan || !(_toSource == toURL.absoluteString || [_toSource isEqual:toURL.absoluteString]))) {
+        _toSource = toURL.absoluteString;
+        [_toLoad cancel];
+        _toImage = nil;
+        [_view setIncomingImage:nil];
+        if (toURL) _toLoad = SGRLoadTrackCover(toURL, ^(UIImage *image) {
+            if (self->_plan != plan) return;
+            self->_toImage = image;
+            [self->_view setIncomingImage:image];
+            [self follow];
+        });
+    }
 }
 
 // Waits for the window of the song playing, or looks again while something holds the stage back inside it.
@@ -525,7 +611,7 @@ static BOOL stateHolds(SPTPlayerState *state) {
     BOOL onNext = !onFrom && _plan == sg_arrived && SGRMixTrackIs(state.track, _plan.toURI, _plan.toUID);
     if (onFrom ? (position < _plan.outStart || position >= _plan.outEnd) : !(onNext && _fromImage && position < _plan.inEnd)) return NO;
     // A still of the cover as it shows now, while it still shows the playing song; the fetched one after.
-    UIView *outgoing = onFrom ? [cover snapshotViewAfterScreenUpdates:NO] : [[UIImageView alloc] initWithImage:_fromImage];
+    UIView *outgoing = onFrom ? SGRPlayerMixOutgoingSnapshot(cover) : [[UIImageView alloc] initWithImage:_fromImage];
     if (!outgoing) return NO;
     SGRMixStageView *view = [[SGRMixStageView alloc] initWithOutgoing:outgoing incoming:_toImage];
     if (!SGRPlayerStageCover(view)) return NO;
@@ -596,8 +682,12 @@ static void stageFollows(void) {
     [sg_mixStage follow];
 }
 
-void SGRPlayerMixCoverLaidOut(void) {
-    [sg_mixStage coverLaidOut];
+void SGRPlayerMixCoverLaidOut(BOOL preparedCD) {
+    [sg_mixStage coverLaidOut:preparedCD];
+}
+
+void SGRPlayerMixStageLostCover(void) {
+    [sg_mixStage stop:@"the staged sleeve left the player layout" done:NO];
 }
 
 #pragma mark - wiring
@@ -608,6 +698,7 @@ void SGRPlayerMixCoverLaidOut(void) {
 @implementation SGRMixWatcher
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     reconcile();
+    [sg_mixStage readTracks:state newPlan:NO];
 }
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     // A new song's length, which the bands are placed by.

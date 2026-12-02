@@ -124,10 +124,16 @@ void SGPresentPopover(UIViewController *panel, UIView *from) {
     check(is(@"lyrics-hold") && [[panel valueForKey:@"track"] isEqual:@"harness"], @"source panel shows the held song");
     sg_sourceAnchor = from;
 }
-// The player's background (Redesigned/Player/Player.h's SGRPlayerBackgroundKind): Fluid, so the menu offers
-// Animated and the Visualizer; Show Animated Artwork switches it on.
 NSInteger SGRPlayerBackground(void) { return sg_background; }
-void SGRPlayerMenuSetBackground(NSInteger kind) { sg_background = kind; SGPlayerMenuSetAnimatedArtwork(kind == 3); }
+NSArray *SGRPlayerPrimaryBackgroundNames(void) { return @[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer", @"Pure Black", @"Your Photo"]; }
+NSArray *SGRVisualiserStyleIDs(void) { return @[@"builtin:bars"]; }
+NSArray *SGRVisualiserStyleNames(void) { return @[@"Bars"]; }
+NSString *SGRVisualiserStyle(void) { return @"builtin:bars"; }
+static __weak UIView *sg_backgroundFrom;
+dispatch_block_t SGRPlayerBackgroundPresentation(UIView *anchor, BOOL (^current)(UIView *)) {
+    __weak UIView *source = anchor;
+    return ^{ if (current(source)) sg_backgroundFrom = source; };
+}
 @interface SPTPlayerTrack ()
 @property (nonatomic, readwrite) id URI;
 @end
@@ -172,7 +178,7 @@ void SGLyricsPiPToggle(UIView *from) { NSLog(@"[harness] lyrics PiP"); }
 // menu's transition, so the production menu handler exercises ContextMenu.x's presentation interception.
 UIMenu *SGRLyricsStyleMenu(NSString *title) { return [UIMenu menuWithTitle:title children:@[]]; }
 static __weak UIViewController *sg_modPanel;
-void SGRPlayerShowQueue(UIView *from) {
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {
     UIViewController *root = from.window.rootViewController;
     waitFor(^BOOL { return !root.presentedViewController && !root.transitionCoordinator; }, 1, ^{
         check(root != nil && !root.presentedViewController && !root.transitionCoordinator, @"the mod panel can present after the menu");
@@ -294,6 +300,7 @@ static SGHarnessPlayer *sg_player;
 @property (nonatomic, strong) UIControl *ban;
 @property (nonatomic, strong) UIView *header, *titleElement, *addElement, *banElement;
 @property (nonatomic, strong) UIStackView *titleRow;
+@property (nonatomic, strong) UIView *secondTitle;
 @property (nonatomic) NSUInteger arrowTaps, addTaps, banTaps, frontDowns, frontUps, frontCancels;
 @property (nonatomic, weak) UINavigationController *sheet;
 @property (nonatomic, weak) UIViewController *sleepSheet;
@@ -562,6 +569,12 @@ static void pick(NSString *title) {
     self.add = self.addElement.subviews.firstObject;
     [self.add addTarget:self action:@selector(addTapped) forControlEvents:UIControlEventTouchUpInside];
     for (UIView *element in @[self.titleElement, self.banElement, self.addElement]) [self.titleRow addArrangedSubview:element];
+    if (is(@"animated")) {
+        UIView *secondRow = [[UIView alloc] initWithFrame:CGRectOffset(self.titleRow.frame, 0, -60)];
+        self.secondTitle = [UIView new];
+        [secondRow addSubview:self.secondTitle];
+        [self.view addSubview:secondRow];
+    }
     [self.view layoutIfNeeded];
     // The press the ⋯'s targets listen to: down, and up or drag out (not the cancel UIKit sends as the menu comes up,
     // which the mod's button turns into a touch up outside once the menu ends).
@@ -575,6 +588,7 @@ static void pick(NSString *title) {
     [super viewDidLayoutSubviews];
     SGRPlayerMenuWatch(self.more);
     SGRPlayerMenuInTitleRow(self.titleElement);
+    if (self.secondTitle) SGRPlayerMenuInTitleRow(self.secondTitle);
 }
 
 - (UIButton *)headerButton:(NSString *)symbol at:(CGFloat)x identifier:(NSString *)identifier label:(NSString *)label {
@@ -1079,7 +1093,7 @@ static NSArray<NSString *> *quickTitles(void) {
                       : sg_rowsHeld && ![run isEqualToString:@"stalecache"] && ![run isEqualToString:@"notup-stored"] ? @"Save to Your Library" : nil;
         NSMutableArray<NSString *> *want = [quickTitles() mutableCopy];
         if (add) [want addObject:add];
-        if (rows != NSNotFound) [want addObjectsFromArray:@[order[rows], @"Speed, Pitch & Reverb", @"Show Animated Artwork"]];
+        if (rows != NSNotFound) [want addObjectsFromArray:@[order[rows], @"Speed, Pitch & Reverb", @"Background"]];
         check(rows != NSNotFound && inOrder(order, want) && ![order containsObject:@"[More]"],
               [NSString stringWithFormat:@"the quick row, the add button, Spotify's rows, then the player's own: %@", [order componentsJoinedByString:@" | "]]);
         if ([run hasPrefix:@"notup"]) {
@@ -1441,9 +1455,12 @@ static NSArray<NSString *> *quickTitles(void) {
         return;
     }
     if ([run isEqualToString:@"animated"]) {
-        pick(@"Show Animated Artwork");
-        check(sg_animated, @"Show Animated Artwork switched it on");
-        [self gone:@"picked Show Animated Artwork" selected:nil from:CACurrentMediaTime() finish:finish];
+        check([self.secondTitle.superview.subviews.lastObject isKindOfClass:UIButton.class] &&
+              self.secondTitle.superview.subviews.lastObject != self.front, @"two distinct title rows have installed menu buttons");
+        check([((UIAction *)sg_elements[@"Background"]).subtitle isEqual:@"Fluid"], @"Background shows the current choice");
+        pick(@"Background");
+        check(sg_backgroundFrom == self.front, @"Background from row A uses A's button after row B lays out");
+        [self gone:@"picked Background" selected:nil from:CACurrentMediaTime() finish:finish];
         return;
     }
     if ([run isEqualToString:@"effects"]) {

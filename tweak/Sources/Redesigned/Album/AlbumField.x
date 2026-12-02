@@ -98,7 +98,9 @@ UIColor *SGRAlbumFieldColor(UIView *view) {
 }
 
 void SGRAlbumSetArtwork(UIView *view, UIImage *image) {
-    if (image) [SGRPageFieldOn(view, &kFieldKey) setArtwork:image identity:nil animated:YES];
+    SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
+    if (image) [field setArtwork:image identity:nil animated:YES];
+    else [field clearArtwork];
 }
 
 void SGRAlbumSetSpotifyColor(UIView *view, UIColor *color) {

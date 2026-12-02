@@ -59,4 +59,9 @@ run "PASS launch with four visible glyphs" launch replace-search
 run "PASS launch with four visible glyphs" launch unlabeled
 run "PASS Search replaced during glyph drawing" launch reentrant
 run "PASS detached and replaced stock bars" launch replace-bar
+run "PASS composed organizer" organizer
+run "PASS live titles and editor observation" observation
+run "PASS renamed Korean Search" organizer korean
+run "PASS renamed Korean Search" organizer korean find
+run "PASS hold on Home only" organizer hold
 echo "PASS tab bar glyph, edge, Search and state checks"

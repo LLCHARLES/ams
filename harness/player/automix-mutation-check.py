@@ -23,7 +23,8 @@ SHARED_BANDS = [
     ("static SGRMixBands *bandsOf(UISlider *slider) {\n    return objc_getAssociatedObject(slider, &kBandsKey);\n}",
      "static SGRMixBands *sg_shared;\nstatic SGRMixBands *bandsOf(UISlider *slider) {\n    return sg_shared;\n}"),
     ("objc_setAssociatedObject(slider, &kBandsKey, bands, OBJC_ASSOCIATION_RETAIN_NONATOMIC);", "sg_shared = bands;"),
-    ("    CGFloat start = barX(", "    if (band.superview != slider) [slider insertSubview:band atIndex:0];\n    CGFloat start = barX("),
+    ("    placeBand(bands.outgoing,", "    for (UIView *band in @[bands.outgoing, bands.incoming]) "
+     "if (band.superview != slider) [slider insertSubview:band atIndex:0];\n    placeBand(bands.outgoing,"),
     ("    [sg_sliders addObject:slider];",
      "    static __weak UISlider *last;\n    if (last != slider) {\n        last = slider;\n        sg_generation++;\n    }\n"
      "    [sg_sliders addObject:slider];"),

@@ -1,6 +1,7 @@
 #import <objc/message.h>
 #import <CoreText/SFNTLayoutTypes.h>
 #import "Core/SGCore.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Settings/SGPageStyle.h"
 #import "SGRRestyle.h"
 #import "SGRBackdropInk.h"
@@ -166,11 +167,14 @@ static void reportVisibility(UIView *view, BOOL hierarchyChanged) {
 }
 
 void SGRObserveVisibility(UIView *view, dispatch_block_t changed) {
-    SGRVisibilityObserver *observer = objc_getAssociatedObject(view, &kVisibilityObserverKey);
+    SGRObserveVisibilityForKey(view, &kVisibilityObserverKey, changed);
+}
+void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed) {
+    SGRVisibilityObserver *observer = objc_getAssociatedObject(view, key);
     if (!changed) {
         [observer detach];
         observer.changed = nil;
-        objc_setAssociatedObject(view, &kVisibilityObserverKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     static dispatch_once_t once;
@@ -202,7 +206,7 @@ void SGRObserveVisibility(UIView *view, dispatch_block_t changed) {
     if (!observer) {
         observer = [SGRVisibilityObserver new];
         observer.view = view;
-        objc_setAssociatedObject(view, &kVisibilityObserverKey, observer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, key, observer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [observer attach];
     }
     observer.changed = changed;
@@ -246,7 +250,7 @@ UIImageView *SGRHeaderArtworkIn(UIView *root) {
     static const CGFloat minimumArtworkWidth = 80;
     __block UIImageView *found = nil, *empty = nil;
     SGForEachView(root, ^(UIView *v) {
-        if (found || ![v isKindOfClass:UIImageView.class]) return;
+        if (found || ![v isKindOfClass:UIImageView.class] || [v conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return;
         UIImageView *image = (UIImageView *)v;
         if (image.bounds.size.width < minimumArtworkWidth) return;
         if (image.image) found = image;

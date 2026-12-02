@@ -1,6 +1,7 @@
 // SGLastTrack.h says what this is for.
 #import "Core/SGCore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "PlayerState.h"
 #import "SGLastTrack.h"
@@ -70,10 +71,16 @@ SGShownTrack *SGShownTrackNow(void) {
 
 @implementation SGLastTrackRecorder {
     NSDictionary *_last;
+    NSDictionary *_observedMetadata;
 }
 
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     NSString *album = SGTrackAlbumURI(state.track);
+    NSDictionary *metadata = [state.track respondsToSelector:@selector(metadata)] ? state.track.metadata : nil;
+    if (metadata != _observedMetadata && ![metadata isEqual:_observedMetadata]) {
+        _observedMetadata = metadata.copy;
+        SGAlbumCoverObserveMetadata(album, metadata);
+    }
     if (album && ![album isEqual:_last[@"albumURI"]]) [self playerStateDidChange:state];
 }
 
@@ -101,7 +108,7 @@ static NSURL *sg_artworkURL;
 static UIImage *sg_artwork;
 
 void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *image)) {
-    NSURL *url = track.artworkURL;
+    NSURL *url = SGAlbumCoverStillURL(track.albumURI) ?: track.artworkURL;
     if (!url) {
         done(nil);
         return;
@@ -115,7 +122,7 @@ void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *image)) {
         image = image.imageByPreparingForDisplay ?: image;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (image) {
-                sg_artworkURL = url;
+                sg_artworkURL = [NSURL URLWithString:url.absoluteString];
                 sg_artwork = image;
             }
             done(image);

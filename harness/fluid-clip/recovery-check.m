@@ -24,8 +24,6 @@ static SGRPlayerMotionRecoveryStep answer(SGRPlayerMotionRecovery *recovery, BOO
 }
 
 // The clip as `beginTrack` sees it: the one on screen is told to hand over, and that is what the policy does.
-@class UIView;
-
 @interface SGRPlayerMotionView : NSObject {
 @public
     SGRPlayerMotionRecovery recovery;
@@ -47,7 +45,8 @@ static BOOL videoShowing(void) { return NO; }
 static BOOL motionAllowed(void) { return YES; }
 static BOOL consumerOnScreen = YES;
 static BOOL consumerVisible(void) { return consumerOnScreen; }
-static BOOL seen(UIView *view) { return YES; }
+static BOOL seen(SGRPlayerMotionView *view) { return YES; }
+static BOOL brieflyUnseen(void) { return NO; }
 static void clear(BOOL animated) {}
 // As PlayerMotion.x reads them: what a clip is shown under, and the Visualizer that stands in for a missing clip.
 static BOOL clipWanted(void) {
@@ -57,6 +56,7 @@ static void SGRPlayerVisualiserUpdate(void) {}
 static void SGRPlayerHoldField(void) {}
 
 static NSString *sg_track, *sg_shown, *sg_noClip;
+static NSURL *sg_motionFile;
 static NSUInteger sg_begun;
 static SGRPlayerMotionView *sg_motion, *sg_coverClip;
 

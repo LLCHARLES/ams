@@ -1,6 +1,7 @@
 // Offline dependencies only. The controller, notification subscriptions, timer, controls,
 // title/artist labels and animation helpers are compiled from production sources.
 #import "title-notification-stubs.h"
+#import "../album-covers/automatic-stills.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
@@ -67,8 +68,9 @@ NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 void SGPresentDark(UIViewController *controller) {}
 BOOL SGEnabled(NSString *key) { return [key isEqualToString:SGRKeyLyricsAutoHide]; }
 SGRLyricsHide SGRLyricsHideMode(void) { return SGRLyricsHideAll; }
-BOOL SGRPlayerLyricsAvailable(void) { return YES; }
-BOOL SGRPlayerLyricsNone(void) { return NO; }
+BOOL SGTitleHarnessMissingLines;
+BOOL SGRPlayerLyricsAvailable(void) { return !SGTitleHarnessMissingLines; }
+BOOL SGRPlayerLyricsNone(void) { return SGTitleHarnessMissingLines; }
 // The lyrics turned sideways: with them closed the screen is the player's, laid out without lines.
 BOOL SGRPlayerLyricsOpen(void) { return YES; }
 BOOL SGRPlayerPageOpen(void) { return SGRPlayerLyricsOpen(); }
@@ -78,6 +80,7 @@ UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL)
     return [UIColor.whiteColor colorWithAlphaComponent:alpha];
 }
 BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGRKeyPlayerCoverCD]) return YES;
     if ([key isEqual:SGKeyLyricsSimplifyTitles]) return simplify;
     if ([key isEqual:SGKeyLyricsTranslateTitles]) return translations;
     return fallback;
@@ -88,11 +91,13 @@ NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.vi
 NSString *const SGPlayerTransitionEndedNotification = @"harness.playerTransitionEnded";
 void SGRequireClasses(NSArray<NSString *> *names) {}
 id SGKaraokePlayer(void) { return nil; }
-UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return nil; }
+UIImage *SGTitleHarnessArtwork;
+UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return SGTitleHarnessArtwork; }
 UIColor *SGRAccentColor(void) { return nil; }
 
 @implementation SGRArtworkField
-- (void)setArtwork:(UIImage *)image identity:(NSString *)identity animated:(BOOL)animated {}
+- (void)clearArtwork { self.layer.contents = nil; }
+- (void)setArtwork:(UIImage *)image identity:(NSString *)identity animated:(BOOL)animated { if (image) self.layer.contents = (__bridge id)image.CGImage; }
 - (void)setProvisionalColor:(UIColor *)color {}
 - (void)holdPage:(UIView *)page {}
 - (void)showPage {}

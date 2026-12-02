@@ -2391,7 +2391,7 @@ App:
     Onboarding/    the welcome page over Home on the first launch, opening on the logo in glass, with Redesigned UI and
                    a No ads switch that sets Hide ads, Hide upsells and Spoof Premium together (off leaves each as it is;
                    on, like a changed look, ends the tour in a restart, as all are read at launch), and under "Easy to miss"
-                   a card of pointers, each what it is and where in Mod Settings: Split Tabs (with the redesign picked),
+                   a card of pointers, each what it is and where in Mod Settings: organizing tabs (with the redesign picked),
                    Lyrics (sources, lyrics for every track, the redesign's live preview with it picked) and AirPods
                    gestures with the Live Activity (iOS 17 on);
                    on the first launch of a new version instead, What's new (WhatsNew.m), this version's section of
@@ -2859,31 +2859,20 @@ only when their feature first needs them, so 15 s after launch the log says how 
 it has asked for and which not yet (`flags: N overrides stored, …`), and an override asked for later
 gets its own line as it is asked (`flags: Spotify asked for <flag> only now, …`).
 
-The tab editor on the Tab bar page is the exception and applies as soon as the bar lays out again. It lists the tabs in the order
-the bar shows them: drag to reorder, tap to hide or show, and Add a tab puts a page of Spotify's or
-any `spotify:` link on the bar. It is a sheet: a name, a link picked from Spotify's pages or pasted (one
-Spotify's router cannot open is refused there), and an icon picked from Encore's glyphs or the SF Symbols,
-searchable. Split tabs sets chosen tabs apart at the right end of the bar: after a gap in the native look,
-on a glass bar of their own in the redesign, like Search in the Music app. Spotify's own tabs are kept by the
-name under their icon, so they can be hidden but never removed, and switching the app's language
-starts the order over. A tab of the mod's own opens its link through Spotify's link dispatcher. In the native
-look it never lights up as the tab you are on; on the redesign's glass bar it does while the page it opened is
-up, and a second tap goes back to that page. In the redesign (Redesigned/Navbar/NavbarSettings.m) the page leads
-with a preview of the glass bar, drawn by the same system UITabBar as the bar itself from the list as it
-stands, the split tabs on a bar of their own, and changing with every change on the page; then Custom tab
-bar (off, the bar is Spotify's own tabs in Spotify's order, the list kept); two picture cards for the labels,
-Icons and names or Icons only (Icons and names the default, as the Music app's bar has; applying straight away); Apple symbols (on
-until switched off, applying straight away to the bar, the preview, the cards and the list: Spotify's tabs take SF
-Symbols, Home a house Retrine draws to the Music app's measure (no chimney, rounded apex and foot, the door open at the foot), the tabs you added keep their
-icons); Search's tab always titled Search (검색), as the Music app's is; Fade under the bar (on until switched off, applying straight away, the preview showing the
-fade over a page's rows); the tabs, each with a
-check circle that shows or hides it, its glyph (TabBar.x draws Spotify's own off their items on the bar, or with Apple symbols' symbol) and
-the drag handle, a tap on a tab of the mod's own opening the Add a Tab sheet as Edit Tab, with Save and Remove
-Tab; Add a tab and Use Spotify's tabs; and Split tabs. The redesign's split-list migration
-(`SGRMigrateNavbarSplit` in `Redesigned/Navbar/NavbarLayout.m`) is one-way: downgrading to a build before
-it loses split placement and custom split tabs. Spotify's own tabs keep their names and icons. Checked
-in the simulator against harness/addtab/ (`navbar`, `edit`, `remove`, `links`) and the bar's icon, off and
-hide switches against harness/tabbar/ (`navsettings`), Apple symbols against harness/tabbar/ (`symbols`).
+Tab bar edits apply immediately. In the native look, drag to reorder, tap to show or hide, and use Split tabs
+to set tabs apart after a gap. Add a tab accepts a preset or a supported `spotify:` link and a searchable icon.
+
+In the redesign, **Main bar** and **Apart, on the right** list every saved tab, including hidden ones. Drag
+within or between groups, or tap a row and choose its placement in **Edit Tab**. The circle beside a row
+shows or hides it without changing its place. Edit the name or choose an icon; for a stock tab, clear the
+name or choose **Use automatic icon** to reset just that override. Only added tabs can change destination
+or be removed. Save applies the draft; dismissing the sheet discards it. **Use Spotify's tabs** asks before
+resetting the whole arrangement. Stock tabs are identified by their original labels, not renamed across languages.
+
+The preview follows the live glass bar. With **Custom tab bar** off, the bar uses the available stock tabs
+in their original order without per-tab overrides; the saved arrangement remains editable. Labels, Apple
+symbols and the fade still apply. A group with no visible tabs takes no space. If neither group has a
+visible tab, the bar temporarily shows the available stock tabs so navigation remains possible.
 
 ## Localization
 

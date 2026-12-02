@@ -6,7 +6,7 @@
 #import "Shared/Fonts/Fonts.h"
 #import "../sha256-fixture.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
-#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "../album-covers/automatic-stills.h"
 static NSString *const unavailableAlbum = @"spotify:album:0000000000000000000099";
 NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
     return [uri isEqual:unavailableAlbum] ? @{@"kind":@"edition", @"id":@"42", @"storefront":@"us"} : nil;
@@ -1229,6 +1229,15 @@ void artworkChecks(void) {
     SGLyricsArtworkSetMotion(SGURIString(state.track.URI), file);
     HARNESS_AWAIT([name(artwork()) containsString:file.lastPathComponent]);
     id late = artwork();
+    SGFixtureAlbum = @"spotify:album:0000000000000000000003";
+    harnessMetadata(@{@"album_uri":SGFixtureAlbum});
+    reportOnly();
+    SGFixtureStill = [NSURL URLWithString:coverURL(@"migrated-motion")];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:SGFixtureAlbum userInfo:@{SGAlbumCoverChangeKindKey:SGAlbumCoverChangeStill}];
+    reportOnly();
+    finishCover(@"migrated-motion", red);
+    HARNESS_CHECK(artwork() == late);
+    SGFixtureStill = nil;
     clipEntered = dispatch_semaphore_create(0);
     clipRelease = dispatch_semaphore_create(0);
     @synchronized (cacheRoot) { heldClip = @"Late"; }

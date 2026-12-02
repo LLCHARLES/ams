@@ -10,6 +10,8 @@
 #import "Redesigned/Kit/SGRField.h"
 #import <mach/mach.h>
 #import "../harness-fail.h"
+#import "../shared/bars-check.h"
+#import "../shared/bars-player.h"
 #import "Core/SGPrefs.h"
 #import "motion-visibility.h"
 #import "hero-veil-check.h"
@@ -20,6 +22,15 @@
 #import "beside-check.h"
 #import "layout-check.h"
 #import "download-background-check.h"
+
+@interface ColdOrdinalWitness : NSObject
+@property NSUInteger writes;
+@end
+@implementation ColdOrdinalWitness
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    self.writes++;
+}
+@end
 
 // Download and ⋯ as one glass capsule: adjacent, level, one 88x44 shape (radius 22) under both, carried by
 // download, ⋯ drawing none, its trailing edge 16pt in from the page's.
@@ -656,6 +667,7 @@ static NSString *trailingLabel(UIView *root) {
                                                @[@"A Title Long Enough To Run Under The Badge And Beyond", @"The Weeknd", @"E"],
                                                @[@"Baptized In Fear", @"The Weeknd", @""]];
     CGFloat y = 8;
+    BOOL barsCase = [NSProcessInfo.processInfo.arguments containsObject:@"playing-bars"];
     NSMutableArray<UICollectionViewCell *> *trackCells = [NSMutableArray array];
     for (NSArray<NSString *> *track in tracks) {
         UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0, y, W, 56)];
@@ -665,6 +677,11 @@ static NSString *trailingLabel(UIView *root) {
         UIView *row = box(content, UIView.class, content.bounds, @"Components.UI.RetrievalRowElementUI");
         row.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
         UILabel *constrainedTitle = label(row, CGRectMake(16, 8, W - 90, 18), track[0], 13, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Title");
+        if (barsCase && trackCells.count == 2) {
+            row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
+            constrainedTitle.alpha = .5625;
+            barsSignal(row, YES);
+        }
         if ([NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"]) {
             UIView *owner = constrainedTitle.superview;
             constrainedTitle.translatesAutoresizingMaskIntoConstraints = NO;
@@ -689,12 +706,92 @@ static NSString *trailingLabel(UIView *root) {
             artistX = 33;
         }
         label(row, CGRectMake(artistX, 30, W - 74 - artistX, 15.33), track[1], 11, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Subtitle");
-        actionButton(row, CGRectMake(W - 64, 4, 48, 48), @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW", @"ellipsis", @"More options");
+        NSString *menuID = barsCase && trackCells.count == 1 ? @"Components.UI.ContextMenuButton-000000000000000000000x" : @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW";
+        actionButton(row, CGRectMake(W - 64, 4, 48, 48), menuID, @"ellipsis", @"More options");
         [trackCells addObject:cell];
         y += 56;
     }
     _tracksBottom = y;
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"]) layoutWhen(@"ordinal track cell mounted", ^BOOL { return trackCells[2].window != nil; }, ^{
+    if (barsCase) layoutWhen(@"album row mounted", ^BOOL { return trackCells[2].window.windowScene.activationState == UISceneActivationStateForegroundActive && trackCells[2].window.isKeyWindow; }, ^{
+        UICollectionViewCell *cell = trackCells[2];
+        UILabel *title = (id)byIdentifier(cell, @"EncoreConsumerMobile.View.Granular.Title-internal");
+        UIView *row = title.superview.superview;
+        UIView *wrapper = byIdentifier(cell, @"Components.UI.PlayIndicator");
+        UIView *paint = wrapper.subviews.firstObject;
+        BOOL numbers = SGFlag(SGRKeyAlbumTrackNumbers, NO);
+        BOOL coldOrdinal = [NSProcessInfo.processInfo.arguments containsObject:@"cold-ordinal"];
+        BOOL resolved = numbers && ![NSProcessInfo.processInfo.arguments containsObject:@"duplicate-uri"];
+        SGRFixturePlayingTrack(@"spotify:track:5673WA8EEUSPx1ir26lhGW");
+        void (^inspect)(void) = ^{
+            [cell setNeedsLayout]; [cell layoutIfNeeded];
+            CGRect baseline = title.bounds;
+            CGPoint center = title.center;
+            UILabel *number = nil;
+            for (UIView *v in row.subviews)
+                if ([v isKindOfClass:UILabel.class] && [((UILabel *)v).text integerValue] > 0) number = (id)v;
+            HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && (resolved ? number.alpha == .5625 : !number));
+            if (coldOrdinal) {
+                HARNESS_CHECK(number && ((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+                ColdOrdinalWitness *witness = [ColdOrdinalWitness new];
+                [number addObserver:witness forKeyPath:@"alpha" options:0 context:NULL];
+                [cell setNeedsLayout]; [cell layoutIfNeeded];
+                [number removeObserver:witness forKeyPath:@"alpha"];
+                HARNESS_CHECK(witness.writes == 0);
+                HARNESS_CHECK(number.alpha == .5625 && ((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+                title.alpha = 1;
+                [cell setNeedsLayout]; [cell layoutIfNeeded];
+                HARNESS_CHECK(number.alpha == 1);
+                title.alpha = 0.9995;
+                [cell setNeedsLayout]; [cell layoutIfNeeded];
+                HARNESS_CHECK(number.alpha == title.alpha);
+            }
+            CGFloat ordinalAlpha = number.alpha;
+            barsToggle(YES);
+            SGRPlayingBarsView *bars = barsIn(cell);
+            HARNESS_CHECK(bars && bars.backgroundColor.CGColor && CGColorGetAlpha(bars.backgroundColor.CGColor) == 0);
+            HARNESS_CHECK(paint.alpha == 0 && (!resolved || number.alpha == 0));
+            HARNESS_CHECK(CGColorEqualToColor(bars.layer.sublayers.firstObject.backgroundColor, SGRAccent().CGColor));
+            [title.superview setNeedsLayout]; [title.superview layoutIfNeeded];
+            CGRect drawn = [title convertRect:title.bounds toView:row];
+            CGFloat gap = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
+                CGRectGetMinX(bars.frame) - CGRectGetMaxX(drawn) : CGRectGetMinX(drawn) - CGRectGetMaxX(bars.frame);
+            HARNESS_CHECK(fabs(gap - 6) < .1 && CGRectGetWidth(bars.frame) >= 14);
+            checkAccentDelivery(bars, YES, ^{
+                barsToggle(NO);
+                HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && (!resolved || number.alpha == ordinalAlpha));
+                HARNESS_CHECK(CGRectEqualToRect(baseline,title.bounds) && CGPointEqualToPoint(center,title.center));
+                barsToggle(YES);
+                wrapper.alpha = 0;
+                [cell setNeedsLayout]; [cell layoutIfNeeded];
+                HARNESS_CHECK((barsIn(cell) != nil) == resolved);
+                [cell prepareForReuse];
+                HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && !number.superview);
+                barsToggle(NO);
+                NSLog(@"[harness] PASS album playing bars");
+                exit(0);
+            });
+        };
+        if (numbers) {
+            extern dispatch_block_t barsIndexReply;
+            layoutWhen(@"album index request", ^BOOL { return barsIndexReply != nil; }, ^{
+                if (!coldOrdinal) barsToggle(YES);
+                UIView *pending = barsIn(cell);
+                HARNESS_CHECK(coldOrdinal ? !pending && paint.alpha == .625 : pending && paint.alpha == 0);
+                barsIndexReply();
+                barsIndexReply = nil;
+                UIView *witness = byIdentifier(trackCells[1], @"Components.UI.RetrievalRowElementUI");
+                layoutWhen(@"album index displayed", ^BOOL {
+                    for (UIView *v in witness.subviews) if ([v isKindOfClass:UILabel.class] && [((UILabel *)v).text integerValue] > 0) return YES;
+                    return NO;
+                }, ^{
+                    HARNESS_CHECK(barsIn(cell) == pending);
+                    if (!coldOrdinal) barsToggle(NO);
+                    inspect();
+                });
+            });
+        } else inspect();
+    });
+    if (!barsCase && [NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"]) layoutWhen(@"ordinal track cell mounted", ^BOOL { return trackCells[2].window != nil; }, ^{
         UICollectionViewCell *cell = trackCells[2];
         UILabel *title = (id)byIdentifier(cell, @"EncoreConsumerMobile.View.Granular.Title-internal");
         UIView *owner = title.superview, *row = owner.superview;

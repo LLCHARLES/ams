@@ -82,6 +82,8 @@
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections footer:(NSString *)footer;
 // Asks every row's `visible` again, after something other than a switch on the page changed what it reads.
 - (void)refreshVisibility;
+// Refresh dynamic rows and their displayed values without reloading the table.
+- (void)tick;
 // Rows draw their symbol on a colored tile; off, the default, they show none. Mod Settings' main page has them.
 @property (nonatomic) BOOL tiles;
 // The sections as the page was given them, every row whether it shows now or not (SGSettingsSearch reads them).

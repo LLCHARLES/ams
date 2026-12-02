@@ -4,7 +4,7 @@
 #import "Shared/AnimatedArtwork/SGMotionTicket.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "../motion/no-recording-lookup.h"
-#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "../album-covers/automatic-stills.h"
 NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
     return [uri isEqual:@"spotify:album:0000000000000000000099"] ? @{@"kind":@"edition", @"storefront":@"us", @"id":@"42"} : nil;
 }
@@ -29,10 +29,11 @@ SGMotionTicket *SGMotionRequestClip(NSString *uri, NSURL *canvas, NSString *arti
 SGMotionTicket *SGMotionRequestSongClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, NSString *song, CGFloat pixels,
                                        void (^done)(NSURL *file, NSString *source)) {
     SGMotionTicket *ticket = [SGMotionTicket new];
-    if ([NSProcessInfo.processInfo.environment[@"HARNESS_SCENARIO"] isEqual:@"background"]) {
+    NSString *scenario = NSProcessInfo.processInfo.environment[@"HARNESS_SCENARIO"];
+    if ([scenario isEqual:@"background"] || [scenario hasPrefix:@"cold-"]) {
         if (!sg_backgroundTickets) sg_backgroundTickets = [NSMutableArray array];
         [sg_backgroundTickets addObject:ticket];
-        return ticket;
+        if ([scenario isEqual:@"background"]) return ticket;
     }
     SGMotionClipFor(uri, canvas, artist, album, pixels, ^(NSURL *file, NSString *source) {
         if (!ticket.cancelled) done(file, source);

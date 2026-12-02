@@ -6,10 +6,15 @@
 // under the Visualizer and the full-screen cover, whatever was stored before them. Fails through harness-fail.h.
 #import <UIKit/UIKit.h>
 #import "Redesigned/Kit/SGRRestyle.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
+#import "Shared/Player/PlayerState.h"
+#import "Core/SGPrefs.h"
 #import "harness-fail.h"
 
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 static UIApplicationState harnessAppState = UIApplicationStateActive;
+BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+SPTPlayerState *SGPlayerState(void) { return nil; }
 static void SGRBackdropInkSetSource(UIView *source) {}
 static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 #include "kinds.inc"
@@ -63,6 +68,7 @@ static NSString *harnessPlayingURI;
 static BOOL beginTrack(NSString *track);
 
 @interface FollowerDouble : NSObject
+@property (nonatomic, copy) NSString *foundSource;
 @property (nonatomic) int restarts;
 @property (nonatomic) BOOL walks;
 @property (nonatomic) BOOL lookup;
@@ -429,6 +435,7 @@ int main(void) { @autoreleasepool {
     [overlay addSubview:field];
     inScreen = YES;
     sg_field = field;
+    fieldController = [FixtureFieldController new];
     sg_follower = [FollowerDouble new];
     tallPoster = imageOf(90, 160);
     fileA = [NSURL fileURLWithPath:@"/tmp/a.mp4"];

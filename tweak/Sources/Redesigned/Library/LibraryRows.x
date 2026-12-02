@@ -15,6 +15,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Library.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 
 // What a row leaves between its artwork and its text (03.txt:36 and :39: the artwork ends at 64, the text
 // starts at 76), and where the hairline starts with it.
@@ -71,9 +72,10 @@ static void hairline(UIView *cell, UIView *thumb) {
 
 static void style(UIView *cell) {
     UIView *thumb = SGRFindByIdentifier(cell, @"Artwork.Row.Library", &kThumbKey);
-    if (thumb) roundCorners(thumb, SGRRadiusThumb);
-    else roundCorners(SGRFindByIdentifier(cell, @"Components.UI.CardLibrary.Artwork", &kCoverKey), SGRRadiusCover);
+    UIView *art = thumb ?: SGRFindByIdentifier(cell, @"Components.UI.CardLibrary.Artwork", &kCoverKey);
+    roundCorners(art, thumb ? SGRRadiusThumb : SGRRadiusCover);
     hairline(cell, thumb);
+    [SGRExtraCovers() libraryRow:cell artwork:thumb];
 
     // The first cell that held an artwork, so the line says what was found rather than what had not loaded yet.
     static BOOL logged;
@@ -85,6 +87,16 @@ static void style(UIView *cell) {
 }
 
 %hook _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer
+- (void)prepareForReuse {
+    [SGRExtraCovers() forget:(UIView *)self];
+    %orig;
+}
+- (void)didMoveToWindow {
+    %orig;
+    UIView *cell = (UIView *)self;
+    if (!cell.window) [SGRExtraCovers() forget:cell];
+    else if (SGFlag(SGRKeyAnimatedCoversEverywhere, NO)) [cell setNeedsLayout];
+}
 - (void)layoutSubviews {
     %orig;
     style((UIView *)self);

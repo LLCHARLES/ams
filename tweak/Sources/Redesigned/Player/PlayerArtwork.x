@@ -20,7 +20,10 @@
 #import "Shared/Gestures/GestureHold.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Player.h"
+#import "PlayerCoverCD.h"
+#import "PlayerCoverSlot.h"
 #import "PlayerMix.h"
 #import "PlayerLyricLine.h"
 
@@ -44,13 +47,25 @@ static NSHashTable<UIView *> *sg_tilts;
 static NSMapTable<UIView *, UIView *> *sg_covers;
 // AutoMix's stage over the cover (SGRPlayerStageCover) and the cover it stands in for.
 static __weak UIView *sg_stage, *sg_stagedCover;
+static _Atomic(BOOL) sg_cdEnabled;
+static BOOL sg_coverKeptHidden;
+static char kCDKey;
+static NSMapTable<UIImageView *, SGRPlayerCoverCDView *> *sg_prints;
+static __weak UIView *sg_mixOrigin;
+static __weak UIScrollView *sg_mixPager;
+static NSInteger sg_originPage;
+static UIImage *sg_mixPrint;
+
+static SGRPlayerCoverCDView *cdIn(UIView *tilt) {
+    return objc_getAssociatedObject(tilt, &kCDKey);
+}
 
 // The child of the tilt view the size of the cover.
 static UIView *coverIn(UIView *tilt) {
     UIView *cover = [sg_covers objectForKey:tilt];
     if (cover.superview == tilt) return cover;
     for (UIView *sub in tilt.subviews) {
-        if (![sub isKindOfClass:SGRShadowPlate.class] && sub != sg_stage && CGSizeEqualToSize(sub.bounds.size, tilt.bounds.size)) {
+        if (![sub isKindOfClass:SGRShadowPlate.class] && sub != sg_stage && sub != cdIn(tilt) && CGSizeEqualToSize(sub.bounds.size, tilt.bounds.size)) {
             [sg_covers setObject:sub forKey:tilt];
             return sub;
         }
@@ -155,6 +170,16 @@ void SGRPlayerEmptyStripIn(UIView *host) {
     }
 }
 
+static BOOL pagerAnimating(UIScrollView *pager) {
+    if (@available(iOS 17.4, *)) return pager.scrollAnimating;
+    CALayer *visible = pager.layer.presentationLayer;
+    return visible && visible.bounds.origin.x != pager.bounds.origin.x;
+}
+
+static BOOL pagerMoving(UIScrollView *pager) {
+    return pager.dragging || pager.decelerating || pagerAnimating(pager);
+}
+
 void SGRPlayerReserveCover(UIView *tilt, CGFloat side) {
     static NSString *track;
     NSString *playing = SGKaraokePlayingTrack();
@@ -166,13 +191,7 @@ void SGRPlayerReserveCover(UIView *tilt, CGFloat side) {
     if (sameTrack) for (UIView *v = sg_reservedTilt ?: tilt; v; v = v.superview) {
         if (![v isKindOfClass:UICollectionView.class]) continue;
         UICollectionView *pager = (UICollectionView *)v;
-        if (pager.dragging || pager.decelerating) return;
-        if (@available(iOS 17.4, *)) {
-            if (pager.scrollAnimating) return;
-        } else {
-            CALayer *visible = pager.layer.presentationLayer;
-            if (visible && visible.bounds.origin.x != pager.bounds.origin.x) return;
-        }
+        if (pagerMoving(pager)) return;
         break;
     }
     UIView *prior = sg_reservedTilt;
@@ -373,6 +392,16 @@ static void scaleCover(UIView *tilt, CGFloat scale) {
     if (!cover) return;
     SGRShadowPlate *plate = SGRShadowPlateIn(tilt, &kPlateKey);
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
+    SGRPlayerCoverCDView *cd = cdIn(tilt);
+    if (cd) {
+        CGPoint center = cd.groupCenter;
+        CGAffineTransform spinGroup = transform;
+        spinGroup.tx = (center.x - cd.center.x) * (1 - scale);
+        spinGroup.ty = (center.y - cd.center.y) * (1 - scale);
+        cd.transform = spinGroup;
+        transform.tx = (center.x - cover.center.x) * (1 - scale);
+        transform.ty = (center.y - cover.center.y) * (1 - scale);
+    }
     cover.transform = transform;
     plate.transform = transform;
     if (sg_stage.superview == tilt) sg_stage.transform = transform;
@@ -383,27 +412,167 @@ static void scaleCover(UIView *tilt, CGFloat scale) {
 // The tilt view of the cover on screen: the queue is a cover per cell and the cells out of view are
 // kept hidden (player/02.txt:521), so the one showing is the one in a window with nothing hidden over it. On the first
 // open the cells off to the side are not hidden yet, so it must also sit across the screen, not a page off it.
+static UIScrollView *coverPagerOf(UIView *view);
+static BOOL centeredCell(UIView *cell, UIScrollView *pager);
+
 static UIView *showingTilt(void) {
+    UIView *visible = nil;
     for (UIView *tilt in sg_tilts) {
         UIWindow *window = tilt.window;
         if (!window) continue;
         if (!SGShownUnder(tilt, nil)) continue;
         CGFloat middle = CGRectGetMidX([tilt convertRect:tilt.bounds toView:nil]);
-        if (middle >= 0 && middle <= CGRectGetWidth(window.bounds)) return tilt;
+        if (middle < 0 || middle > CGRectGetWidth(window.bounds)) continue;
+        if (!sg_cdEnabled || centeredCell(coverCellOf(tilt), coverPagerOf(tilt))) return tilt;
+        if (!visible) visible = tilt;
+    }
+    return visible;
+}
+
+static UIScrollView *coverPagerOf(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionView.class]) return (UIScrollView *)v;
     }
     return nil;
 }
 
-UIView *SGRPlayerCoverList(void) {
-    for (UIView *v = showingTilt(); v; v = v.superview) {
-        if ([v isKindOfClass:UICollectionView.class]) return v;
-    }
-    return nil;
-}
+UIView *SGRPlayerCoverList(void) { return coverPagerOf(showingTilt()); }
 
 UIView *SGRPlayerShowingCover(void) {
     return coverIn(showingTilt());
 }
+
+static __weak UIImageView *settledHost;
+static UIImageView *bitmapIn(UIView *element) {
+    if ([element conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return nil;
+    if ([element isKindOfClass:UIImageView.class]) return (UIImageView *)element;
+    for (UIView *child in element.subviews) {
+        UIImageView *image = bitmapIn(child);
+        if (image) return image;
+    }
+    return nil;
+}
+static UIImageView *nativeHostIn(UIView *tilt) {
+    static char holderKey;
+    UIView *slot = coverIn(tilt);
+    return SGRPlayerSlotBitmap(slot) ?: bitmapIn(SGRFindByIdentifier(slot, @"Encore.ImageView", &holderKey));
+}
+static BOOL centeredCell(UIView *cell, UIScrollView *pager) {
+    if (!pager.window || ![cell isDescendantOfView:pager] || cell.hidden) return NO;
+    CGRect frame = [pager convertRect:cell.bounds fromView:cell];
+    return fabs(CGRectGetMidX(frame) - CGRectGetMidX(pager.bounds)) <= 1;
+}
+
+static BOOL settled(UIView *tilt) {
+    UIScrollView *pager = coverPagerOf(tilt);
+    return !CGRectIsEmpty(pager.bounds) && !pagerMoving(pager) && centeredCell(coverCellOf(tilt), pager);
+}
+
+static void syncPrint(SGRPlayerCoverCDView *cd, UIImageView *host) {
+    UIView *tilt = cd.superview;
+    if (!tilt || nativeHostIn(tilt) != host) return;
+    if (sg_mixPrint && tilt == sg_mixOrigin) {
+        cd.artwork = sg_mixPrint;
+        return;
+    }
+    for (UIImageView *overlay in host.subviews) {
+        if ([overlay conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) {
+            cd.artwork = overlay.image;
+            return;
+        }
+    }
+    cd.artwork = host.image;
+}
+
+static void followPrint(SGRPlayerCoverCDView *cd, UIImageView *host) {
+    if (!sg_prints) sg_prints = [NSMapTable weakToWeakObjectsMapTable];
+    if (host && [sg_prints objectForKey:host] != cd) {
+        [sg_prints setObject:cd forKey:host];
+        __weak UIImageView *source = host;
+        __weak SGRPlayerCoverCDView *disc = cd;
+        SGAlbumCoverObserveOverlay(host, ^(UIImage *image) { syncPrint(disc, source); });
+    }
+    syncPrint(cd, host);
+}
+
+static void scaleEveryCover(BOOL animated);
+static void releaseMixPrint(void);
+
+void SGRPlayerRefreshCoverSpin(void) {
+    if (!sg_cdEnabled) return;
+    SPTPlayerState *state = SGPlayerState();
+    BOOL showing = !sg_coverKeptHidden && !SGRPlayerCoverHidden() && state.isPlaying && !state.isPaused && SGRPlayerIsVisible();
+    for (UIView *tilt in sg_tilts) {
+        SGRPlayerCoverCDView *cd = cdIn(tilt);
+        if (!cd) continue;
+        cd.playbackVisible = showing && tilt.window && SGShownUnder(tilt, nil) && settled(tilt) &&
+            !SGRPlayerReplacedCoverList(coverPagerOf(tilt)) && !SGRPlayerLandscapeCovers(tilt.window);
+    }
+}
+
+void SGRPlayerCoverStyleChanged(void) {
+    static id visibility, motion;
+    sg_cdEnabled = SGFlag(SGRKeyPlayerCoverCD, NO);
+    if (sg_cdEnabled && !visibility) {
+        visibility = [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerVisibilityDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) { SGRPlayerRefreshCoverSpin(); }];
+        motion = [NSNotificationCenter.defaultCenter addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                dispatch_async(dispatch_get_main_queue(), ^{ if (sg_cdEnabled) scaleEveryCover(YES); });
+            }];
+    } else if (!sg_cdEnabled && visibility) {
+        [NSNotificationCenter.defaultCenter removeObserver:visibility];
+        [NSNotificationCenter.defaultCenter removeObserver:motion];
+        motion = nil;
+        visibility = nil;
+        releaseMixPrint();
+        for (UIImageView *host in sg_prints) SGAlbumCoverObserveOverlay(host, nil);
+        sg_prints = nil;
+    }
+    for (UIView *tilt in sg_tilts) {
+        SGRPlayerCoverCDView *cd = cdIn(tilt);
+        SGRPlayerRefreshCoverSlot(coverIn(tilt), nil);
+        if (cd && sg_cdEnabled) followPrint(cd, nativeHostIn(tilt));
+        else cd.playbackVisible = NO;
+        [tilt setNeedsLayout];
+    }
+    SGRPlayerLandscapeCoverStyleChanged();
+}
+
+static void bindPlayerHost(void) {
+    UIScrollView *list = (UIScrollView *)SGRPlayerCoverList();
+    UIScrollView *pager = list ?: coverPagerOf(settledHost);
+    if (pager.dragging || pager.decelerating || (sg_cdEnabled && pagerMoving(pager))) return;
+    UIImageView *host = nil;
+    if (list.window) {
+        for (UIView *tilt in sg_tilts) {
+            UIView *cell = coverCellOf(tilt);
+            if (!centeredCell(cell, list)) continue;
+            host = nativeHostIn(tilt);
+            if (host) break;
+        }
+    }
+    if (settledHost != host) {
+        SGAlbumCoverBindHost(settledHost, nil, nil);
+        settledHost = host;
+    }
+    SPTPlayerTrack *track = SGPlayerState().track;
+    SGAlbumCoverBindHost(host, SGURIString(track.URI), SGTrackAlbumURI(track));
+    if (host) SGRSetNowPlayingArtwork(host.image, nil, SGRArtworkQualityHigh);
+}
+
+%hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
+- (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated {
+    %orig;
+    SGRPlayerRefreshCoverSpin();
+}
+- (void)layoutSubviews {
+    %orig;
+    bindPlayerHost();
+    if (sg_mixPager == (UIScrollView *)self) SGRPlayerReconcileMixStage(sg_stage);
+    SGRPlayerRefreshCoverSpin();
+}
+%end
 
 CGRect SGRPlayerCoverFrameIn(UIView *host) {
     UIView *tilt = showingTilt();
@@ -434,9 +603,6 @@ CGRect SGRPlayerArtworkAreaIn(UIView *host) {
 
 // The cover hidden for a stand-in, so the same one comes back if the list moved on meanwhile.
 static __weak UIView *sg_hiddenCover, *sg_hiddenPlate;
-// Asked for while no cover was laid out yet (the first open): the cover is hidden in the layout pass that makes it,
-// so its first frame on screen is already hidden.
-static BOOL sg_coverKeptHidden;
 
 // The alpha of a cover no one hides: dimmed while paused under Reduce Motion, which keeps it from shrinking.
 static CGFloat restingAlpha(void) {
@@ -444,10 +610,13 @@ static CGFloat restingAlpha(void) {
 }
 
 void SGRPlayerSetCoverHidden(BOOL hidden) {
-    if (sg_hiddenCover != sg_stagedCover) sg_hiddenCover.alpha = restingAlpha();
+    if (sg_hiddenCover && sg_hiddenCover != sg_stagedCover)
+        sg_hiddenCover.alpha = [sg_tilts containsObject:sg_hiddenCover.superview] ? restingAlpha() : 1;
     sg_hiddenPlate.alpha = 1;
     sg_hiddenCover = sg_hiddenPlate = nil;
     sg_coverKeptHidden = hidden;
+    if (sg_cdEnabled) scaleEveryCover(NO);
+    SGRPlayerRefreshCoverSpin();
     if (!hidden) return;
     UIView *tilt = showingTilt();
     UIView *cover = coverIn(tilt);
@@ -474,7 +643,83 @@ static void placeStage(UIView *tilt, UIView *cover) {
 static void releaseStagedCover(void) {
     UIView *cover = sg_stagedCover;
     sg_stagedCover = nil;
+    SGRPlayerRefreshCoverSlot(cover, nil);
     if (cover && cover != sg_hiddenCover) cover.alpha = restingAlpha();
+}
+
+static void alignStage(UIView *tilt, UIView *cover) {
+    if (cover != sg_stagedCover) {
+        releaseStagedCover();
+        sg_stagedCover = cover;
+        SGRPlayerRefreshCoverSlot(cover, nil);
+        cover.alpha = 0;
+    }
+    placeStage(tilt, cover);
+}
+
+static void releaseMixPrint(void) {
+    UIView *origin = sg_mixOrigin;
+    sg_mixOrigin = nil;
+    sg_mixPager = nil;
+    sg_mixPrint = nil;
+    if (origin) syncPrint(cdIn(origin), nativeHostIn(origin));
+}
+
+static NSInteger settledPage(UIScrollView *pager) {
+    return floor(CGRectGetMidX(pager.bounds) / pager.bounds.size.width);
+}
+
+UIView *SGRPlayerReconcileMixStage(UIView *view) {
+    UIScrollView *pager = sg_mixPager;
+    if (view != sg_stage || !view || !sg_cdEnabled || !pager) return view;
+    if (pager.dragging || pager.decelerating) return nil;
+    if (pagerAnimating(pager)) return pager;
+    if (CGRectIsEmpty(pager.bounds)) return view;
+    BOOL originPage = settledPage(pager) == sg_originPage;
+    if (originPage && sg_mixOrigin == view.superview && coverIn(sg_mixOrigin) == sg_stagedCover &&
+        centeredCell(coverCellOf(sg_mixOrigin), pager)) return view;
+    static char kDestination;
+    UIView *tilt = SGFindRemembered(pager, &kDestination, ^BOOL(UIView *candidate) {
+        return [candidate isKindOfClass:%c(_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView)] &&
+            candidate.bounds.size.width >= kCoverMinWidth && centeredCell(coverCellOf(candidate), pager) &&
+            SGShownUnder(candidate, nil);
+    });
+    if (!tilt) return view;
+    if (!cdIn(tilt)) {
+        // Spotify sizes the sleeve in its first layout; that layout reconciles again once the CD is ready.
+        static __weak UIView *preparing;
+        if (tilt != view.superview && tilt != preparing) {
+            preparing = tilt;
+            [tilt setNeedsLayout];
+            [tilt layoutIfNeeded];
+            preparing = nil;
+        }
+        return view;
+    }
+    UIView *cover = coverIn(tilt);
+    if (!cover) return view;
+    if (!originPage) releaseMixPrint();
+    else if (tilt != sg_mixOrigin) {
+        UIView *old = sg_mixOrigin;
+        sg_mixOrigin = tilt;
+        if (old) syncPrint(cdIn(old), nativeHostIn(old));
+    }
+    alignStage(tilt, cover);
+    followPrint(cdIn(tilt), nativeHostIn(tilt));
+    return view;
+}
+
+UIView *SGRPlayerMixOutgoingSnapshot(UIView *cover) {
+    UIView *snapshot = [cover snapshotViewAfterScreenUpdates:NO];
+    if (snapshot || !sg_cdEnabled) return snapshot;
+    // UIKit has no snapshot until the first render. The prepared sleeve already has its cell's print.
+    UIImage *print = cdIn(cover.superview).artwork;
+    if (!print) return nil;
+    UIImageView *still = [UIImageView new];
+    SGAlbumCoverMarkOwnedImageView(still);
+    still.contentMode = UIViewContentModeScaleAspectFill;
+    still.image = print;
+    return still;
 }
 
 BOOL SGRPlayerStageCover(UIView *stage) {
@@ -482,12 +727,25 @@ BOOL SGRPlayerStageCover(UIView *stage) {
     sg_stage = nil;
     [old removeFromSuperview];
     releaseStagedCover();
+    releaseMixPrint();
     if (!stage) return YES;
     UIView *tilt = showingTilt();
     UIView *cover = coverIn(tilt);
     if (!cover) return NO;
+    if (sg_cdEnabled) {
+        UIImageView *host = nativeHostIn(tilt);
+        SGRPlayerCoverCDView *cd = cdIn(tilt);
+        if (!cd || !host || [sg_prints objectForKey:host] != cd || !settled(tilt)) return NO;
+        syncPrint(cd, host);
+        if (!cd.artwork) return NO;
+        sg_mixPrint = cd.artwork;
+        sg_mixOrigin = tilt;
+        sg_mixPager = coverPagerOf(tilt);
+        sg_originPage = settledPage(sg_mixPager);
+    }
     sg_stage = stage;
     sg_stagedCover = cover;
+    SGRPlayerRefreshCoverSlot(cover, nil);
     placeStage(tilt, cover);
     cover.alpha = 0;
     return YES;
@@ -495,15 +753,19 @@ BOOL SGRPlayerStageCover(UIView *stage) {
 
 #pragma mark - the paused shrink
 
+static void applyCoverAppearance(UIView *tilt, CGFloat scale) {
+    scaleCover(tilt, scale);
+    UIView *cover = coverIn(tilt);
+    CGFloat alpha = restingAlpha();
+    if (cover != sg_hiddenCover && cover != sg_stagedCover) cover.alpha = alpha;
+    cdIn(tilt).alpha = sg_coverKeptHidden ? 0 : alpha;
+}
+
 static void scaleEveryCover(BOOL animated) {
     CGFloat scale = SGRPlayerCoverScale();
     NSArray<UIView *> *tilts = sg_tilts.allObjects;
     void (^apply)(void) = ^{
-        for (UIView *tilt in tilts) {
-            scaleCover(tilt, scale);
-            UIView *cover = coverIn(tilt);
-            if (cover != sg_hiddenCover && cover != sg_stagedCover) cover.alpha = restingAlpha();
-        }
+        for (UIView *tilt in tilts) applyCoverAppearance(tilt, scale);
     };
     if (animated) SGRAnimate(SGRReduceMotion() ? SGRMotionRespond : SGRMotionLayout, apply, nil);
     else apply();
@@ -530,6 +792,7 @@ static char kHoldKey, kBadgeGlassKey;
 
 - (void)sgr_held {
     UIView *cover = self.view;
+    if (cdIn(cover)) cover = coverIn(cover);
     if (self.state == UIGestureRecognizerStateBegan) {
         CGFloat x = [self locationInView:cover].x, third = cover.bounds.size.width / 3;
         if ((x > third && x < 2 * third) || !SGPlayerSpeedAllowed()) {
@@ -641,11 +904,31 @@ static void fillParts(UIView *holder) {
 }
 
 %hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
+- (void)didAddSubview:(UIView *)view {
+    %orig;
+    UIView *tilt = (id)self;
+    if ([sg_tilts containsObject:tilt] && view == coverIn(tilt)) SGRPlayerRefreshCoverSlot(view, nil);
+}
+- (void)willRemoveSubview:(UIView *)view {
+    SGRPlayerRefreshCoverSlot(view, view);
+    %orig;
+}
+- (void)didMoveToSuperview {
+    %orig;
+    UIView *tilt = (id)self;
+    if ([sg_tilts containsObject:tilt]) SGRPlayerRefreshCoverSlot(coverIn(tilt), nil);
+}
 // A cover laid out out of a window had no safe area to be lifted under.
 - (void)didMoveToWindow {
     %orig;
     if (((UIView *)self).window) [(UIView *)self setNeedsLayout];
-    else followTilt((UIView *)self, nil);
+    else {
+        followTilt((UIView *)self, nil);
+        if ([settledHost isDescendantOfView:(UIView *)self]) {
+            SGAlbumCoverBindHost(settledHost, nil, nil);
+            settledHost = nil;
+        }
+    }
 }
 
 // The cover's touches (the hold, Spotify's own) are where it is drawn, lifted above the tilt view's top, not under it.
@@ -669,7 +952,26 @@ static void fillParts(UIView *holder) {
     UIView *tilt = (UIView *)self;
     UIView *cell = coverCellOf(tilt);
     %orig;
-    if (tilt.bounds.size.width < kCoverMinWidth || !cell) return;
+    SGRPlayerCoverCDView *cd = cdIn(tilt);
+    BOOL excluded = tilt.bounds.size.width < kCoverMinWidth || !cell;
+    if (excluded) SGRPlayerRefreshCoverSlot(coverIn(tilt), coverIn(tilt));
+    if (cd && !sg_cdEnabled) {
+        [cd removeFromSuperview];
+        objc_setAssociatedObject(tilt, &kCDKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (excluded) {
+            UIView *sleeve = coverIn(tilt);
+            // Stopping the blend rechecks eligible covers synchronously.
+            [sg_tilts removeObject:tilt];
+            if (sg_stage.superview == tilt) SGRPlayerMixStageLostCover();
+            if (sleeve != sg_hiddenCover) sleeve.alpha = 1;
+            sleeve.transform = CGAffineTransformIdentity;
+            sleeve.bounds = (CGRect){sleeve.bounds.origin, tilt.bounds.size};
+            sleeve.center = CGPointMake(CGRectGetMidX(tilt.bounds), CGRectGetMidY(tilt.bounds));
+            [(UIView *)objc_getAssociatedObject(tilt, &kPlateKey) removeFromSuperview];
+            followTilt(tilt, nil);
+            return;
+        }
+    } else if (excluded) return;
     UIView *cover = coverIn(tilt);
     if (!cover) return;
     [sg_tilts addObject:tilt];
@@ -682,7 +984,10 @@ static void fillParts(UIView *holder) {
         [UIView performWithoutAnimation:^{ SGRPlayerSetCoverHidden(YES); }];
     }
     watchHold(tilt);
-    SGRPlayerMixCoverLaidOut();
+    UIImageView *native = nativeHostIn(tilt);
+    SGRPlayerRefreshCoverSlot(cover, nil);
+    if (native != settledHost) SGAlbumCoverBindHost(native, nil, nil);
+    bindPlayerHost();
     // The cover fills the tilt view (01.txt:37), lifted to the Music app's top; bounds and center, unlike a frame, hold
     // under the scale.
     CGRect bounds = CGRectMake(0, 0, tilt.bounds.size.width, tilt.bounds.size.height);
@@ -704,12 +1009,24 @@ static void fillParts(UIView *holder) {
         middle.y += (side - bounds.size.height) / 2;
         bounds.size = CGSizeMake(side, side);
     }
-    if (!CGSizeEqualToSize(cover.bounds.size, bounds.size)) cover.bounds = (CGRect){cover.bounds.origin, bounds.size};
-    if (!CGPointEqualToPoint(cover.center, middle)) cover.center = middle;
+    BOOL preparingCD = sg_cdEnabled && !cd;
+    if (sg_cdEnabled) {
+        if (!cd) {
+            cd = [SGRPlayerCoverCDView new];
+            [tilt insertSubview:cd belowSubview:cover];
+            objc_setAssociatedObject(tilt, &kCDKey, cd, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        CGRect slot = CGRectOffset(bounds, middle.x - bounds.size.width / 2, middle.y - bounds.size.height / 2);
+        [cd placeBehindSleeve:cover inSlot:slot];
+        followPrint(cd, native);
+    } else {
+        if (!CGSizeEqualToSize(cover.bounds.size, bounds.size)) cover.bounds = (CGRect){cover.bounds.origin, bounds.size};
+        if (!CGPointEqualToPoint(cover.center, middle)) cover.center = middle;
+    }
     // A cell pass can reset just the bitmap. Matching outer frames do not
     // imply its descendants were laid out. Size all three in this transaction.
     for (UIView *proxy in cover.subviews) {
-        if (!side) {
+        if (!side && !cd) {
             // The ordinary issue #21 layout: only re-place a proxy whose own frame is stale.
             if (!CGRectEqualToRect(proxy.frame, cover.bounds)) { proxy.bounds = proxy.bounds; proxy.center = proxy.center; }
             continue;
@@ -729,14 +1046,15 @@ static void fillParts(UIView *holder) {
     plate.bounds = cover.bounds;
     plate.center = cover.center;
     // The same value an animation in flight is heading to, so a layout pass never cuts one short.
-    scaleCover(tilt, SGRPlayerCoverScale());
+    if (sg_cdEnabled) applyCoverAppearance(tilt, SGRPlayerCoverScale());
+    else scaleCover(tilt, SGRPlayerCoverScale());
     // The stage goes with the cover showing: a new song can scroll the list to another cell during the mix.
-    if (sg_stage && cover != sg_stagedCover && showingTilt() == tilt) {
-        releaseStagedCover();
-        sg_stagedCover = cover;
-        cover.alpha = 0;
-    }
-    if (sg_stage && cover == sg_stagedCover) placeStage(tilt, cover);
+    if (sg_mixPrint) {
+        SGRPlayerReconcileMixStage(sg_stage);
+        if (cover == sg_stagedCover) placeStage(tilt, cover);
+    } else if (sg_stage && (cover == sg_stagedCover || (showingTilt() == tilt && (!sg_cdEnabled || settled(tilt)))))
+        alignStage(tilt, cover);
+    SGRPlayerMixCoverLaidOut(preparingCD);
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"redesign player: cover %@ rounded %.0f with a shadow plate, scale %.2f", NSStringFromClass(cover.class), SGRRadiusArtwork, SGRPlayerCoverScale()); });
@@ -771,6 +1089,15 @@ static UIView *coverOfImage(UIView *image) {
 
 %group SGRImageProxyHooks
 %hook SGRImageProxy
+- (void)willMoveToSuperview:(UIView *)parent {
+    UIView *proxy = (id)self;
+    if (parent != proxy.superview) SGRPlayerRefreshCoverSlot(SGRPlayerEncoreSlot(proxy, NULL), proxy);
+    %orig;
+}
+- (void)didMoveToSuperview {
+    %orig;
+    SGRPlayerRefreshCoverSlot(SGRPlayerEncoreSlot((id)self, NULL), nil);
+}
 - (void)setFrame:(CGRect)frame {
     UIView *box = coverOfImage((UIView *)self);
     %orig(box ? box.bounds : frame);
@@ -794,13 +1121,19 @@ static UIView *coverOfImage(UIView *image) {
 %end
 %end
 
-%hook _TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView
-- (void)layoutSubviews {
-    %orig;
-    UIView *view = (UIView *)self;
-    if ([view.superview isKindOfClass:imageProxyClass] && coverOfImage(view.superview)) fillParts(view);
+UIView *SGRPlayerEncoreSlot(UIView *proxy, BOOL *ordinary) {
+    UIView *slot = [proxy isKindOfClass:imageProxyClass] ? coverOfImage(proxy) : nil;
+    if (ordinary) {
+        UIView *tilt = slot.superview;
+        *ordinary = slot && [sg_tilts containsObject:tilt] && tilt.bounds.size.width >= kCoverMinWidth &&
+            coverCellOf(tilt) && !sg_cdEnabled && slot != sg_stagedCover && !SGRPlayerMotionOwnsSlot(slot);
+    }
+    return slot;
 }
-%end
+
+void SGRPlayerCoverRolesChanged(void) {
+    for (UIView *tilt in sg_tilts) SGRPlayerRefreshCoverSlot(coverIn(tilt), nil);
+}
 
 
 @interface SGRPlayerArtworkWatcher : NSObject <SGPlayerStateObserver>
@@ -815,11 +1148,25 @@ static UIView *playerImageHolder(UIView *part) {
     if (![holder isKindOfClass:encore]) return nil;
     UIView *proxy = holder.superview;
     UIView *tilt = proxy.superview.superview;
-    return tilt && (tilt == sg_reservedTilt || objc_getAssociatedObject(tilt, &kStripFillKey)) &&
+    return tilt && (tilt == sg_reservedTilt || objc_getAssociatedObject(tilt, &kStripFillKey) || cdIn(tilt)) &&
            [proxy isKindOfClass:imageProxyClass] && coverOfImage(proxy) ? holder : nil;
 }
 
 %hook UIImageView
+- (void)setImage:(UIImage *)image {
+    %orig;
+    if (NSThread.isMainThread) SGRPlayerCoverSourceDelivered(self);
+    if (NSThread.isMainThread && self == settledHost) bindPlayerHost();
+    if (!sg_cdEnabled) return;
+    if (NSThread.isMainThread) syncPrint([sg_prints objectForKey:self], self);
+    else {
+        __weak UIImageView *source = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIImageView *host = source;
+            if (host) syncPrint([sg_prints objectForKey:host], host);
+        });
+    }
+}
 - (void)setFrame:(CGRect)frame {
     UIView *holder = playerImageHolder(self);
     %orig(holder ? holder.bounds : frame);
@@ -844,7 +1191,10 @@ static UIView *playerImageHolder(UIView *part) {
     return self;
 }
 
+- (void)playerStateDidReport:(SPTPlayerState *)state { bindPlayerHost(); SGRPlayerRefreshCoverSpin(); }
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    bindPlayerHost();
+    SGRPlayerRefreshCoverSpin();
     NSInteger paused = state.isPaused ? 1 : 0;
     if (paused == _paused) return;
     _paused = paused;
@@ -865,6 +1215,7 @@ static SGRPlayerArtworkWatcher *sg_artworkWatcher;
     sg_tilts = [NSHashTable weakObjectsHashTable];
     sg_covers = [NSMapTable weakToWeakObjectsMapTable];
     sg_artworkWatcher = [SGRPlayerArtworkWatcher new];
+    SGRPlayerCoverStyleChanged();
     SGAddPlayerStateObserver(sg_artworkWatcher);
     SGRequireClasses(@[
         @"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView",

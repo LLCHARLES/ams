@@ -15,8 +15,9 @@ static UIImage *symbolImage(NSString *name) {
 static UIView *encoreView(NSString *name, UIColor *color) {
     Class icon = NSClassFromString(@"SPTEncoreIcon");
     Class view = NSClassFromString(@"SPTEncoreIconView");
-    SEL glyphSel = NSSelectorFromString(name.length ? name : @"star");
-    if (!icon || !view || ![icon respondsToSelector:glyphSel]) return nil;
+    name = name.length ? name : @"star";
+    if (!view || ![SGEncoreGlyphNames() containsObject:name]) return nil;
+    SEL glyphSel = NSSelectorFromString(name);
     id glyph = ((id (*)(id, SEL))objc_msgSend)(icon, glyphSel);
     SPTEncoreIconView *encore = glyph ? [[view alloc] initWithIcon:glyph] : nil;
     [encore setForegroundColor:color];

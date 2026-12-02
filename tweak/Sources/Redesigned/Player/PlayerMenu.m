@@ -14,9 +14,7 @@
 //                             what the effects are doing under its name, as Mod Settings' row reads it
 //     Share Song Card         a song's cover, title and artist as a picture, through the share sheet (ShareCards.h)
 //     Search Lyrics           LRCLIB searched by hand for the song, its pick pinned to it (Redesigned/Lyrics/LyricsTools.h)
-//     Show Fluid Artwork, Show Animated Artwork, Show Visualizer
-//                             a button for each of the two the background is not, while it is one of the
-//                             three, named for what it switches to
+//     Background              the background and visualizer controls, without leaving the player
 //     Lyrics Source           a song's lyrics from another source than the one the order chose (issue #67), in a
 //                             popover from the ⋯ that asks every source and lists each as it answers
 //
@@ -39,11 +37,16 @@
 #import "Shared/AudioEffects/AudioEffectsPage.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRRefinements.h"
+#import "PlayerBackgroundSheet.h"
 
-static __weak UIView *sg_moreButton;   // the ⋯ the panels come from: the mod's, beside the title
+static __weak UIView *sg_moreButton;
 static __weak UIView *sg_spotifyMore;  // Spotify's own ⋯ in the header, whose action brings its sheet up
 // The title row's buttons the ⋯ took the place of: the add button (a UIButton) and the X (an Encore button, a UIControl).
-static __weak UIControl *sg_addButton, *sg_banButton;
+static char kAddKey, kBanKey;
+static UIControl *rowControl(UIView *row, NSString *identifier, const void *key) {
+    UIView *view = SGRFindByIdentifier(row, identifier, key);
+    return [view isKindOfClass:UIControl.class] ? (UIControl *)view : nil;
+}
 
 static UIImage *symbol(NSString *name) {
     return [UIImage systemImageNamed:name];
@@ -68,20 +71,20 @@ static BOOL pitchFollowing(void) {
 }
 
 // One item for the three, which says what is not as Spotify plays it, or Normal.
-static UIAction *soundMenu(void) {
+static UIAction *soundMenu(__weak UIView *source) {
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     if (SGPlayerSpeedAllowed() && fabs(SGPlayerSpeed() - 1) >= 0.01) [changed addObject:speedText(SGPlayerSpeed())];
     if (SGPlayerPitchAvailable() && !pitchFollowing() && SGPlayerPitch() != 0) [changed addObject:semitonesText(SGPlayerPitch())];
     if (SGPlayerReverb() > 0) [changed addObject:[NSString stringWithFormat:@"Reverb %.0f%%", SGPlayerReverb()]];
     UIAction *open = [UIAction actionWithTitle:SGL(@"settings.player.sound_menu", @"Speed, Pitch & Reverb") image:symbol(@"slider.horizontal.3") identifier:nil
-                                       handler:^(UIAction *action) { SGPlayerShowSpeedPitchPanel(sg_moreButton); }];
+                                       handler:^(UIAction *action) { SGPlayerShowSpeedPitchPanel(source); }];
     open.subtitle = changed.count ? [changed componentsJoinedByString:@", "] : @"Normal";
     return open;
 }
 
-static UIAction *audioEffectsItem(void) {
+static UIAction *audioEffectsItem(__weak UIView *source) {
     UIAction *open = [UIAction actionWithTitle:SGL(@"settings.main.audio_effects.title", @"Audio effects") image:symbol(@"slider.vertical.3") identifier:nil
-                                       handler:^(UIAction *action) { SGDSPShowSettingsSheet(sg_moreButton); }];
+                                       handler:^(UIAction *action) { SGDSPShowSettingsSheet(source); }];
     open.subtitle = SGDSPSummary();
     return open;
 }
@@ -244,14 +247,14 @@ UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) {
     return [UIMenu menuWithChildren:@[lyricsSourceItem(track, glyph), sync]];
 }
 
-static NSArray<UIMenuElement *> *playerItems(void) {
-    NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObjects:soundMenu(), audioEffectsItem(), nil];
+static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
+    NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObjects:soundMenu(button), audioEffectsItem(button), nil];
     SPTPlayerTrack *track = SGPlayerState().track;
     NSString *uri = SGURIString(track.URI);
     if ([uri hasPrefix:@"spotify:track:"]) {
         // The song as a picture to share: its cover, title and artist (ShareCards.h).
         [items addObject:[UIAction actionWithTitle:SGL(@"settings.player.song_card.menu", @"Share Song Card") image:symbol(@"photo.on.rectangle")
-                                        identifier:nil handler:^(UIAction *action) { SGRShareSongCard(sg_moreButton); }]];
+                                        identifier:nil handler:^(UIAction *action) { SGRShareSongCard(button); }]];
         BOOL blocked = SGSongBlocked(uri);
         NSString *title = track.trackTitle;
         NSString *artist = track.artistName;
@@ -262,32 +265,26 @@ static NSArray<UIMenuElement *> *playerItems(void) {
         [items addObject:block];
     }
     [items addObject:[UIAction actionWithTitle:SGLyricsPiPMenuTitle() image:symbol(@"pip") identifier:nil
-        handler:^(UIAction *action) { SGLyricsPiPToggle(sg_moreButton); }]];
+        handler:^(UIAction *action) { SGLyricsPiPToggle(button); }]];
     // What plays after this, a song's or an episode's (PlayerQueue.m).
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.player.queue.menu", @"Playing Next") image:symbol(@"list.bullet") identifier:nil
-        handler:^(UIAction *action) { SGRPlayerShowQueue(sg_moreButton); }]];
+        handler:^(UIAction *action) { SGRPlayerShowQueue(button, NO); }]];
     // Not for a podcast: LRCLIB has songs.
     UIAction *search = [sheetKind() isEqualToString:@"episode"] ? nil : SGRLyricsSearchAction(SGKaraokePlayingTrack());
     if (search) [items addObject:search];
     if (![sheetKind() isEqualToString:@"episode"])
         [items addObject:SGRLyricsStyleMenu(SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"))];
-    if (SGPlayerMenuOffersAnimatedArtwork()) {
-        // Buttons named for what they do, not checkmarks: the HIG's changeable label for a toggled item.
-        NSArray<NSArray *> *backgrounds = @[
-            @[@(SGRPlayerBackgroundFluid), SGL(@"settings.player.menu.show_fluid", @"Show Fluid Artwork"), @"drop"],
-            @[@(SGRPlayerBackgroundAnimated), SGL(@"settings.player.menu.show_animated", @"Show Animated Artwork"), @"play.rectangle.on.rectangle"],
-            @[@(SGRPlayerBackgroundVisualiser), SGL(@"settings.player.menu.show_visualizer", @"Show Visualizer"), @"waveform"],
-        ];
-        SGRPlayerBackgroundKind current = SGRPlayerBackground();
-        for (NSArray *background in backgrounds) {
-            SGRPlayerBackgroundKind kind = [background[0] integerValue];
-            if (kind == current) continue;
-            [items addObject:[UIAction actionWithTitle:background[1] image:symbol(background[2]) identifier:nil
-                                               handler:^(UIAction *action) { SGRPlayerMenuSetBackground(kind); }]];
-        }
-    }
+    __weak UIView *row = button.superview;
+    dispatch_block_t present = SGRPlayerBackgroundPresentation(button, ^BOOL(UIView *source) { return row && source.superview == row; });
+    UIAction *background = [UIAction actionWithTitle:SGL(@"settings.player.background.a11y", @"Background") image:symbol(@"photo")
+        identifier:nil handler:^(UIAction *action) { present(); }];
+    SGRPlayerBackgroundKind kind = SGRPlayerBackground();
+    NSString *name = SGRPlayerPrimaryBackgroundNames()[kind];
+    background.subtitle = kind == SGRPlayerBackgroundVisualiser ? [NSString stringWithFormat:@"%@ · %@", name,
+        SGRVisualiserStyleNames()[[SGRVisualiserStyleIDs() indexOfObject:SGRVisualiserStyle()]]] : name;
+    [items addObject:background];
     NSString *lyricsTrack = lyricsMenuTrack();
-    if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, sg_moreButton)];
+    if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, button)];
     return items;
 }
 
@@ -331,10 +328,11 @@ static UIAction *titleRowAction(UIControl *button, NSString *title, NSString *sy
 // Spotify's plus or circled tick. Left out with Star add button on, the button then on the row itself. Then
 // Spotify's X, in Spotify's words, while Spotify shows it. Each fires its button, and stands aside for Spotify's row
 // that does the same.
-static NSArray<UIMenuElement *> *titleRowItems(void) {
+static NSArray<UIMenuElement *> *titleRowItems(UIButton *button) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
-    UIControl *add = sg_addButton, *ban = sg_banButton;
-    UIView *row = sg_moreButton.superview;
+    UIView *row = button.superview;
+    UIControl *add = rowControl(row, @"Components.UI.AddToButton", &kAddKey);
+    UIControl *ban = rowControl(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
     if (add && !SGRStarAddOn() && shownBySpotify(add, row)) {
         BOOL saved = add.isSelected;
         NSString *title = saved ? SGL(@"player.menu.add.saved", @"Change Where It's Saved") : SGL(@"player.menu.add.save", @"Save to Your Library");
@@ -345,8 +343,8 @@ static NSArray<UIMenuElement *> *titleRowItems(void) {
     return items;
 }
 
-static SGRMenuItems sg_leadItems = ^NSArray<UIMenuElement *> *{ return titleRowItems(); };
-static SGRMenuItems sg_playerItems = ^NSArray<UIMenuElement *> *{ return playerItems(); };
+static SGRMenuItems sg_leadItems = ^NSArray<UIMenuElement *> *(UIButton *button) { return titleRowItems(button); };
+static SGRMenuItems sg_playerItems = ^NSArray<UIMenuElement *> *(UIButton *button) { return playerItems(button); };
 static SGRMenuKind sg_kind = ^NSString *{ return sheetKind(); };
 
 void SGRPlayerMenuWatch(UIView *button) {
@@ -363,7 +361,6 @@ static const CGFloat kMoreSlot = 48;
 // The Music app's ⋯ stands this much nearer the title than the slot's middle puts it: measured over two animated covers
 // (402 by 874 pt), its dots end 39.3 pt in from the screen's trailing edge, where the slot's ended 37.3.
 static const CGFloat kMoreTowardTitle = 2;
-static char kAddKey, kBanKey;
 
 // `button`'s slot in `row`: the arranged view holding it (Spotify's ElementView).
 static UIView *slotIn(UIView *button, UIView *row) {
@@ -383,10 +380,8 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     UIView *row = title.superview;
     if (!row) return;
     [row layoutIfNeeded];
-    UIView *add = SGRFindByIdentifier(row, @"Components.UI.AddToButton", &kAddKey);
-    UIView *ban = SGRFindByIdentifier(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
-    sg_addButton = [add isKindOfClass:UIControl.class] ? (UIControl *)add : nil;
-    sg_banButton = [ban isKindOfClass:UIControl.class] ? (UIControl *)ban : nil;
+    UIControl *add = rowControl(row, @"Components.UI.AddToButton", &kAddKey);
+    UIControl *ban = rowControl(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
     UIButton *more = SGRSystemMenuButtonIn(row, sg_spotifyMore, sg_leadItems, sg_playerItems, sg_kind);
     if (!more) return;
     if (sg_moreButton != more) {
@@ -394,12 +389,12 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
         UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kMoreGlyphSize weight:UIImageSymbolWeightSemibold];
         [more setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:size] forState:UIControlStateNormal];
         more.tintColor = SGRPrimary();
-        SGLog(@"redesign player: the ⋯ beside the title, %@%@", !sg_addButton ? @"in place of no add button"
+        SGLog(@"redesign player: the ⋯ beside the title, %@%@", !add ? @"in place of no add button"
               : SGRStarAddOn() ? @"in the row's end after the add button's star" : @"in place of the add button",
-              sg_banButton ? @" and Spotify's X" : @"");
+              ban ? @" and Spotify's X" : @"");
     }
     // Star add button keeps the add button's slot as Spotify draws it, the star on Spotify's own button.
-    UIView *slot = SGRStarAddOn() ? nil : slotIn(sg_addButton, row), *banSlot = slotIn(sg_banButton, row);
+    UIView *slot = SGRStarAddOn() ? nil : slotIn(add, row), *banSlot = slotIn(ban, row);
     if (slot) hideForMore(slot);
     if (banSlot) hideForMore(banSlot);
     // In the add button's slot, else the row's trailing one, PlayerTitle.x holding the row's arranged views in before it.

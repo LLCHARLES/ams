@@ -38,8 +38,7 @@ void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIV
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     [background viewWillAppear:NO];
     [background viewDidAppear:NO];
-    SGRSetPlayerBackground(SGRPlayerBackgroundAnimated);
-    SGRPlayerBackgroundDidChange();
+    SGRSelectPlayerBackground(SGRPlayerBackgroundAnimated, nil, nil);
     SGRHarnessSetTrack(@"spotify:track:foreground", nil, NO);
     SGMotionTicket *foreground = SGRHarnessMotionTickets().lastObject;
     check(foreground && !foreground.cancelled, @"visible player starts current lookup");
@@ -96,8 +95,7 @@ void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIV
     [host removeFromSuperview];
 
     // No artwork ready: inside the outgoing window AutoMix must wait, but not while inactive.
-    SGRSetPlayerBackground(SGRPlayerBackgroundFluid);
-    SGRPlayerBackgroundDidChange();
+    SGRSelectPlayerBackground(SGRPlayerBackgroundFluid, nil, nil);
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyAutoMixArtwork];
     [center postNotificationName:SGAutoMixPlayerOptionsDidChangeNotification object:nil];
     SGRHarnessSetTrack(@"spotify:track:mix-from", nil, NO);

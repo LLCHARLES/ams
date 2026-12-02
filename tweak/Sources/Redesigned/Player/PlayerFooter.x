@@ -1102,7 +1102,7 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
         glyph.onTap = ^{
             if (SGRPlayerTwoColumns()) SGRPlayerToggleQueueSide();
             else if (SGRPlayerQueueStyle() == SGRPlayerQueueStyleMusic) SGRPlayerToggleQueuePage();
-            else SGRPlayerShowQueue(weakGlyph);
+            else SGRPlayerShowQueue(weakGlyph, NO);
         };
         footerPress(glyph);
         objc_setAssociatedObject(host, &kQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

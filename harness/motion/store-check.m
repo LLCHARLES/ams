@@ -5,6 +5,7 @@
 #import <unistd.h>
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGMotionTicket.h"
+#import "../harness-fail.h"
 
 #define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #value); exit(1); } } while (0)
 static NSURL *root;
@@ -185,6 +186,13 @@ static void checkCancellation(void) {
     __block BOOL delivered = NO;
     Method method = class_getClassMethod(NSURLSession.class, @selector(sessionWithConfiguration:delegate:delegateQueue:));
     IMP original = method_setImplementation(method, (IMP)sessionFactory);
+    __block BOOL miss = NO;
+    SGMotionPeekFile([NSURL URLWithString:@"https://fixture.invalid/not-kept"], ^(NSURL *file) {
+        HARNESS_CHECK(!file);
+        miss = YES;
+    });
+    waitFor(^BOOL { return miss || sessions.count; });
+    HARNESS_CHECK(miss && sessions.count == 0);
     NSURL *url = [NSURL URLWithString:@"https://fixture.invalid/shared.mp4"];
     __block NSURL *retainedFile;
     SGMotionTicket *first = SGMotionRequestFile(url, ^(NSURL *file) { CHECK(NO); });
@@ -340,13 +348,15 @@ int main(int argc, const char **argv) {
             ofItemAtPath:cached.path error:nil]);
         watch = YES;
         __block NSUInteger replies = 0;
-        for (NSUInteger i = 0; i < 2; i++) SGMotionFile(remote, ^(NSURL *file) {
+        void (^read)(NSURL *) = ^(NSURL *file) {
             CHECK(NSThread.isMainThread && [file isEqual:cached]);
             CHECK([[NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] isEqual:@"clip"]);
             NSDate *modified = [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil][NSFileModificationDate];
             CHECK([modified timeIntervalSince1970] > 1);
             replies++;
-        });
+        };
+        SGMotionFile(remote, read);
+        SGMotionPeekFile(remote, read);
         // Main stays held: the hit has queued its delivery, then more than one cache's
         // worth of writes trims before the consumer can even receive the handoff.
         dispatch_semaphore_t written = dispatch_semaphore_create(0);
@@ -362,6 +372,27 @@ int main(int argc, const char **argv) {
         waitFor(^BOOL { return replies == 2; });
         checkCancellation();
         watch = NO;
+        __block BOOL cleared = NO;
+        void (^clear)(void) = ^{
+            cleared = NO;
+            SGMotionStoreClear(^(BOOL ok) { HARNESS_CHECK(ok); cleared = YES; });
+            waitFor(^BOOL { return cleared; });
+        };
+        clear();
+        HARNESS_CHECK([@"pinned" writeToURL:cached atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        @autoreleasepool {
+            __block NSURL *lease;
+            SGMotionPeekFile(remote, ^(NSURL *file) { lease = file; });
+            waitFor(^BOOL { return lease != nil; });
+            __block BOOL invalidated = NO;
+            SGMotionPeekFile(remote, ^(NSURL *file) { HARNESS_CHECK(!file); invalidated = YES; });
+            clear();
+            waitFor(^BOOL { return invalidated; });
+            HARNESS_CHECK([[NSString stringWithContentsOfURL:lease encoding:NSUTF8StringEncoding error:nil] isEqual:@"pinned"]);
+            lease = nil;
+        }
+        clear();
+        HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:cached.path]);
         CHECK([NSFileManager.defaultManager removeItemAtURL:root error:nil]);
         puts("motion store: pure names, background creation/trim and asynchronous cached lookup passed");
         return 0;

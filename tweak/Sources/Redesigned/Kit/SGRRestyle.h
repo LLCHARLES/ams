@@ -83,6 +83,7 @@ BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view));
 // Hidden, alpha, window and superview changes of this view or any ancestor, including an ancestor
 // reparented within the same window. One callback per target; nil removes it. Main thread only.
 void SGRObserveVisibility(UIView *view, dispatch_block_t changed);
+void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed);
 
 static inline CGRect SGRVisibleRectInWindow(UIView *view) {
     UIWindow *window = view.window;

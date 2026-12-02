@@ -14,6 +14,7 @@
 // Threading: views and the prepared cache are main-thread only. Reading, decoding and brightness
 // measurement run off main; import generations and file commits share one serial queue.
 #import <PhotosUI/PhotosUI.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -31,8 +32,9 @@ static UIImage *sg_photo;
 static BOOL sg_photoRead, sg_photoLoading;
 static CGFloat sg_photoBright;
 static NSMutableArray<void (^)(BOOL)> *sg_photoWaiters;
-static NSUInteger sg_importGeneration;   // main: selections and completion delivery
-static NSUInteger sg_storeGeneration;    // photoQueue: generation admission and file commits
+static NSUInteger sg_importGeneration;   // main: picker selections
+static NSUInteger sg_storeGeneration;    // photoQueue: latest admitted selection
+static _Atomic(NSUInteger) sg_committedGeneration;
 
 static dispatch_queue_t photoQueue(void) {
     static dispatch_queue_t queue;
@@ -67,6 +69,7 @@ static void publishPhoto(UIImage *image, CGFloat brightness) {
     NSArray<void (^)(BOOL)> *waiters = sg_photoWaiters;
     sg_photoWaiters = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerPhotoDidChangeNotification object:nil];
+    if (SGRPlayerBackground() == SGRPlayerBackgroundPhoto) SGRPlayerBackdropLaidOut(SGRPlayerField());
     for (void (^done)(BOOL) in waiters) done(image != nil);
 }
 
@@ -195,9 +198,10 @@ static UIImage *storedPhoto(void) {
 static __weak SGRPlayerBackdropView *sg_backdrop;
 
 void SGRPlayerBackdropLaidOut(SGRArtworkField *field) {
-    if (!field) return;
+    if (!field.window) return;
     SGRPlayerBackdropView *view = objc_getAssociatedObject(field, &kBackdropKey);
     if (SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) {
+        sg_backdrop = nil;
         field.backdropCovered = NO;
         if (!view) return;
         [view removeFromSuperview];
@@ -252,13 +256,12 @@ UIView *SGRPlayerBackdropPreview(void) {
 @property (nonatomic, copy) void (^done)(BOOL stored);
 @end
 
-static SGRPlayerPhotoPicker *sg_picker;   // kept while the picker is up; its delegate is weak
+static char kPickerDelegate;
 
 @implementation SGRPlayerPhotoPicker
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     void (^done)(BOOL) = self.done;
-    sg_picker = nil;
     [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *provider = results.firstObject.itemProvider;
     if (![provider canLoadObjectOfClass:UIImage.class]) {
@@ -283,14 +286,16 @@ static SGRPlayerPhotoPicker *sg_picker;   // kept while the picker is up; its de
                 NSError *failure = error;
                 BOOL stored = data && url && [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&failure]
                     && [data writeToURL:url options:NSDataWritingAtomic error:&failure];
+                if (stored) atomic_store(&sg_committedGeneration, generation);
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (stored) {
+                    BOOL current = stored && generation == atomic_load(&sg_committedGeneration);
+                    if (current) {
                         publishPhoto(image, brightness);
                         SGLog(@"redesign player: a photo of %lu KB stored for behind the player", (unsigned long)(data.length / 1024));
-                    } else {
+                    } else if (!stored) {
                         SGLog(@"redesign player: the picked photo could not be stored: %@", failure);
                     }
-                    if (done) done(stored && generation == sg_importGeneration);
+                    if (done) done(current);
                 });
             });
         });
@@ -308,9 +313,10 @@ void SGRPlayerPickPhoto(UIViewController *from, void (^done)(BOOL stored)) {
     configuration.filter = PHPickerFilter.imagesFilter;
     configuration.selectionLimit = 1;
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
-    sg_picker = [SGRPlayerPhotoPicker new];
-    sg_picker.done = done;
-    picker.delegate = sg_picker;
+    SGRPlayerPhotoPicker *delegate = [SGRPlayerPhotoPicker new];
+    delegate.done = done;
+    picker.delegate = delegate;
+    objc_setAssociatedObject(picker, &kPickerDelegate, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGPresentDark(picker);
     [from presentViewController:picker animated:YES completion:nil];
 }

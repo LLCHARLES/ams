@@ -47,6 +47,8 @@
 // still this file's) when the picture is replaced or gone, the row is laid out anywhere but an album's page, or a pass
 // runs while the app is not active. The button, its action, its menu and what VoiceOver reads are Spotify's.
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRPlayingBarsView.h"
+#import "Shared/Player/PlayerState.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRCoverRead.h"
@@ -881,15 +883,18 @@ static void restoreOrdinal(UIView *cell) {
     [number removeFromSuperview];
 }
 
-static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page) {
+static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL bars, UIView *indicator, BOOL *mark) {
     SGRAlbumTrackIndex *index = objc_getAssociatedObject(page, &kTrackIndex);
-    if (!index) return nil;
+    if (!bars && !(sg_trackNumbers && index)) return nil;
     UILabel *title = titleOf(row);
     if (!title.text.length || !CGAffineTransformIsIdentity(title.transform)) return nil;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
     NSString *uri = SGRAlbumTrackURIFromMenuIdentifier(menu.accessibilityIdentifier);
-    NSNumber *position = [index numberForURI:uri title:title.text];
-    if (!position) return nil;
+    NSNumber *position = sg_trackNumbers ? [index numberForURI:uri title:title.text] : nil;
+    bars = bars && [uri isEqual:SGURIString(SGPlayerState().track.URI)] &&
+        (indicator || ([objc_getAssociatedObject(page, &kIndexAlbum) isEqual:pageAlbumURI(page)] &&
+                    [index numberForURI:uri title:nil] != nil));
+    if (!position && !bars) return nil;
     SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
     if (!number) {
         number = [SGROrdinal new];
@@ -899,20 +904,38 @@ static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page) {
     number.text = position.stringValue;
     number.font = SGMonospacedDigitsFont(title.font);
     number.textColor = title.textColor;
-    number.alpha = title.alpha;
-    CGFloat width = ceil(number.intrinsicContentSize.width), lead = width + 6;
+    if (position) {
+        if (SGRHasMountedBars(cell)) SGRApplyOrdinalAlpha(cell, number, title.alpha);
+        else if (number.alpha != title.alpha) number.alpha = title.alpha;
+    }
+    CGFloat ordinalWidth = position ? ceil(number.intrinsicContentSize.width) : 0;
+    CGFloat width = bars ? MAX(ordinalWidth, SGRInlineBarsWidth) : ordinalWidth;
     CGRect frame = title.frame;
-    if (frame.size.width <= lead) return nil;
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     number.original = titleGeometry(title);
     CGRect inRow = [title.superview convertRect:frame toView:row];
-    number.frame = CGRectMake(rtl ? CGRectGetMaxX(inRow) - width : CGRectGetMinX(inRow), inRow.origin.y, width, inRow.size.height);
+    CGFloat reserved = 0;
+    if (bars && indicator) {
+        CGRect signal = [indicator convertRect:indicator.bounds toView:row];
+        if (rtl ? CGRectGetMinX(signal) >= CGRectGetMaxX(inRow) : CGRectGetMaxX(signal) <= CGRectGetMinX(inRow))
+            reserved = MIN(width + 6, rtl ? CGRectGetMaxX(signal) - CGRectGetMaxX(inRow) : CGRectGetMinX(inRow) - CGRectGetMinX(signal));
+    }
+    CGFloat lead = width + 6 - reserved;
+    if (bars && frame.size.width <= lead && position) {
+        bars = NO;
+        reserved = 0;
+        width = ordinalWidth;
+        lead = width + 6;
+    }
+    if (frame.size.width <= lead || (bars && frame.size.height <= 0)) return nil;
+    number.frame = CGRectMake(rtl ? CGRectGetMaxX(inRow) + reserved - width : CGRectGetMinX(inRow) - reserved, inRow.origin.y, width, inRow.size.height);
     frame.size.width -= lead;
     if (!rtl) frame.origin.x += lead;
     title.frame = frame; // Identity transform here, before applyCredit.
     number.inset = titleGeometry(title);
     [row addSubview:number];
     number.titleLabel = title;
+    *mark = bars;
     return number;
 }
 
@@ -920,6 +943,7 @@ static void applyRow(UIView *cell, UIView *page) {
     clearSurface(cell);
     UIView *row = SGRFindByIdentifier(cell, @"Components.UI.RetrievalRow*", &kRowKey);
     if (!row) {
+        SGRForgetBarsRow(cell, SGRBarsAlbum);
         restoreMore(cell);
         return;
     }
@@ -939,11 +963,17 @@ static void applyRow(UIView *cell, UIView *page) {
     applyHairline(row);
     offerMotionRow((UICollectionViewCell *)cell, row, page);
     // Settle Spotify's text constraints once, before any decorator measures or insets the title.
-    if (sg_trackNumbers || hidesCredits() || countsPlace() == SGRAlbumPlayCountsInRow)
+    SGRWatchBarsRow(cell, SGRBarsAlbum);
+    BOOL bars = SGRPlayingBarsEnabled() && cell.window && [row.accessibilityIdentifier isEqual:@"Components.UI.RetrievalRowElementUI_Loaded"];
+    if (sg_trackNumbers || bars || hidesCredits() || countsPlace() == SGRAlbumPlayCountsInRow)
         [((UICollectionViewCell *)cell).contentView layoutIfNeeded];
     if (countsPlace() == SGRAlbumPlayCountsInRow) applyCount(cell, row, page);
     else if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
-    SGROrdinal *number = sg_trackNumbers ? applyOrdinal(cell, row, page) : nil;
+    BOOL mark = NO;
+    UIView *wrapper = bars ? SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL) : nil;
+    SGRObserveIndicator(cell, wrapper, row, nil, nil, nil);
+    UIView *indicator = SGRVisibleThroughRow(wrapper, row) ? wrapper : nil;
+    SGROrdinal *number = sg_trackNumbers || bars ? applyOrdinal(cell, row, page, bars, indicator, &mark) : nil;
     if (hidesCredits()) applyCredit(cell, row, page);
     if (number) {
         UILabel *title = number.titleLabel;
@@ -967,6 +997,8 @@ static void applyRow(UIView *cell, UIView *page) {
             })) number.observedOwner = title.superview;
         }
     }
+    if (mark) SGRMountBars(cell, row, number.frame, 0, kCACornerCurveContinuous, YES, indicator, number.text.length ? number : nil);
+    else SGRWithdrawBars(cell);
     applyMore(cell, row, page);
 }
 
@@ -1005,8 +1037,9 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 %hook _TtC12Element_List18CollectionViewCell
 - (void)layoutSubviews {
     // In the reverse of the order they were made: the artist line's change measured the narrowed title.
+    BOOL hadSlot = ((SGROrdinal *)objc_getAssociatedObject(self, &kOrdinal)).superview != nil;
     restoreCredit((UIView *)self);
-    if (sg_trackNumbers) restoreOrdinal((UIView *)self);
+    if (sg_trackNumbers || hadSlot) restoreOrdinal((UIView *)self);
     restoreCount((UIView *)self);
     // Flagged again below while it is still an album's track row.
     unwatch((UIView *)self);
@@ -1014,19 +1047,29 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     UIView *page = SGRIsTrackContent(cell.contentView.subviews.firstObject) ? SGRAlbumPageOf(cell) : nil;
     if (page) applyRow(cell, page);
-    else restoreMore(cell);
+    else {
+        SGRForgetBarsRow(cell, SGRBarsAlbum);
+        restoreMore(cell);
+    }
     // A pass that draws no badge drops the picture the last one kept.
     if (!((SGRCreditChange *)objc_getAssociatedObject(cell, &kChangeKey)).drawnBadge) dropDrawnBadge(cell);
 }
 
-- (void)prepareForReuse {
+- (void)didMoveToWindow {
     %orig;
+    SGRBarsRowMoved((UIView *)self);
+}
+- (void)prepareForReuse {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
+    BOOL barsSlot = ((SGROrdinal *)objc_getAssociatedObject(cell, &kOrdinal)).superview && (!sg_trackNumbers || SGRHasMountedBars(cell));
+    SGRForgetBarsRow(cell, SGRBarsAlbum);
+    if (!barsSlot) %orig;
     unwatch(cell);
     dropDrawnBadge(cell);
     BOOL changed = restoreCredit(cell);
-    if (sg_trackNumbers) restoreOrdinal(cell);
+    if (sg_trackNumbers || barsSlot) restoreOrdinal(cell);
     changed = restoreCount(cell) || changed;
+    if (barsSlot) %orig;
     if (changed || SGRIsTrackContent(cell.contentView.subviews.firstObject)) [cell setNeedsLayout];
 }
 %end

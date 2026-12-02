@@ -19,8 +19,12 @@
 // A dropped cell is 0 tall but what it holds keeps the height it measured at, hidden and cut off by the
 // cell: content squeezed to 0 breaks Spotify's required constraints on every pass (Album/AlbumSections.x).
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Artist.h"
+#import "Redesigned/Kit/SGRPlayingBarsView.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 
 static char kSettledKey, kKindsKey, kDroppedKey, kInvalidateKey;
 
@@ -192,6 +196,79 @@ static void forgetKinds(UICollectionView *list) {
 %end
 
 static NSMutableSet<NSString *> *sg_loggedMessages;
+static UIView *itemView(UIView *view, BOOL (^matches)(UIView *)) {
+    if (!view || [view isKindOfClass:UIScrollView.class]) return nil;
+    if (matches(view)) return view;
+    for (UIView *child in view.subviews) {
+        UIView *found = itemView(child, matches);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static UIView *itemIdentifier(UIView *view, NSString *identifier) {
+    return itemView(view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqual:identifier]; });
+}
+
+static NSString *visiblePopularURI(UIView *cell, UIView **listRow, UIView **art, UIView **wrapper, UIView **rank) {
+    UIView *loaded = itemIdentifier(cell, @"Components.UI.RetrievalRowElementUI_Loaded");
+    UIView *row = itemView(loaded, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"Encore.ListRow"] || [NSStringFromClass(v.class) hasSuffix:@"ListRow"];
+    });
+    UIView *leading = itemView(row, ^BOOL(UIView *v) {
+        return [NSStringFromClass(v.class) containsString:@"LeadingView"] || [v.accessibilityIdentifier hasSuffix:@".LeadingView"];
+    });
+    if (!itemView(leading, ^BOOL(UIView *sub) {
+        return [sub isKindOfClass:UILabel.class] && ((UILabel *)sub).text.integerValue > 0;
+    })) return nil;
+    *art = itemIdentifier(row, @"Encore.ImageView");
+    if (!*art) return nil;
+    NSString *prefix = @"Components.UI.ContextMenuButton-";
+    NSString *menu = itemView(row, ^BOOL(UIView *v) { return [v.accessibilityIdentifier hasPrefix:prefix]; }).accessibilityIdentifier;
+    if (!menu) return nil;
+    NSString *uri = [@"spotify:track:" stringByAppendingString:[menu substringFromIndex:prefix.length]];
+    if (!SGSpotifyValidURI(uri, @"track")) return nil;
+    *wrapper = itemIdentifier(row, @"Components.UI.PlayIndicator");
+    if (!*wrapper) return nil;
+    *listRow = row;
+    if (rank) *rank = leading;
+    // A faded rank still needs its watch: it can reappear without a cell layout.
+    return SGRVisibleThroughRow(leading, row) ? uri : nil;
+}
+
+static void popularBars(UICollectionViewCell *cell) {
+    if ([SGRExtraCovers() watch:cell]) {
+        UIView *row, *art, *wrapper;
+        NSString *uri = visiblePopularURI(cell, &row, &art, &wrapper, NULL);
+        __weak UIView *weakCell = cell, *weakArt = art;
+        [SGRExtraCovers() trackRow:cell artwork:uri ? art : nil track:uri valid:^BOOL {
+            UIView *liveRow, *liveArt, *liveWrapper;
+            NSString *live = visiblePopularURI(weakCell, &liveRow, &liveArt, &liveWrapper, NULL);
+            return [uri isEqual:live] && liveArt == weakArt;
+        }];
+    }
+    SGRWatchBarsRow(cell, SGRBarsArtist);
+    if (SGRPlayingBarsEnabled()) {
+        UIView *row, *art, *wrapper, *leading;
+        NSString *uri = visiblePopularURI(cell, &row, &art, &wrapper, &leading);
+        UICollectionView *list = listOf(cell);
+        SGRObserveIndicator(cell, wrapper, row, leading, list, uri);
+        if ([uri isEqual:SGURIString(SGPlayerState().track.URI)] && SGRVisibleThroughRow(wrapper, row)) {
+            for (UICollectionViewCell *other in list.visibleCells) {
+                if (other == cell) continue;
+                UIView *otherRow, *otherArt, *otherWrapper;
+                if ([uri isEqual:visiblePopularURI(other, &otherRow, &otherArt, &otherWrapper, NULL)] && SGRVisibleThroughRow(otherWrapper, otherRow)) {
+                    SGRWithdrawBars(other);
+                    SGRWithdrawBars(cell);
+                    return;
+                }
+            }
+            SGRArtworkBars(cell, row, art, wrapper);
+            return;
+        }
+    }
+    SGRWithdrawBars(cell);
+}
 #define kLogFormat @"redesign artist: %@"
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -231,14 +308,21 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     NSNumber *settled = objc_getAssociatedObject(self, &kSettledKey);
     if (settled) SGRCollapseCell(cell, settled.doubleValue, &kSettledKey);
     if (onPageList(cell)) {
+        popularBars(cell);
         // What the cell paints over the field -- the "You liked" row, every carousel's collection and the
         // fade Popular's "See more" draws over its last track (device, trees/continuous/3.txt 2026-09-18).
         SGRClearCellPaint(cell);
         clearLikedBadge(cell);
-    }
+    } else SGRForgetBarsRow(cell, SGRBarsArtist);
 }
 
+- (void)didMoveToWindow {
+    %orig;
+    SGRBarsRowMoved((UIView *)self);
+}
 - (void)prepareForReuse {
+    [SGRExtraCovers() forget:(UIView *)self];
+    SGRForgetBarsRow((UIView *)self, SGRBarsArtist);
     %orig;
     if (objc_getAssociatedObject(self, &kSettledKey)) SGRRestoreCell((UICollectionViewCell *)self, &kSettledKey);
 }

@@ -59,8 +59,9 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
 }
 
 - (void)coverChanged:(NSNotification *)note {
+    if (!SGAlbumCoverMotionChanged(note)) return;
     SPTPlayerState *state = SGPlayerState();
-    if ([note.object isEqual:SGTrackAlbumURI(state.track)]) { [self restart]; return; }
+    if (!note.object || [note.object isEqual:SGTrackAlbumURI(state.track)]) { [self restart]; return; }
     if ([note.object isEqual:SGTrackAlbumURI(SGPlayerUpNextIn(state))]) {
         _ahead = nil;
         [self fetchAhead];
@@ -68,6 +69,7 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
 }
 
 - (BOOL)foundChosenCover { return [_source isEqual:SGAlbumCoverSource]; }
+- (NSString *)foundSource { return _source; }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     [self playerStateDidReport:state];

@@ -15,6 +15,8 @@ NSUInteger sgHarnessTabBarRefreshes = 0;
 BOOL sgHarnessTabBarRefreshedOffMain = NO;
 
 #ifndef HARNESS_COMPOSED
+NSDictionary *SGRTabPresentation(UIView *source) { return nil; }
+NSString *SGRLastStockID(UIView *source) { return nil; }
 void SGRComposeTabBar(UIView *tabBar) {}
 NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar) { return nil; }
 
@@ -89,6 +91,6 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     return nil;
 }
 void SGRPlayerShowLyricsOnOpen(void) {}
-void SGRPlayerShowQueue(UIView *from) {}
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 // Shared/Player/PlayerEvents.x, which TabBarMinimize.x listens to.
 NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";

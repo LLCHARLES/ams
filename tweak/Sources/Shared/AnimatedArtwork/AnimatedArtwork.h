@@ -54,6 +54,8 @@ void SGMotionAlbumCover(NSString *artist, NSString *album, CGFloat pixels,
 
 // The artist's logo from Apple Music, a transparent PNG `pixels` wide, or nil. Main queue.
 void SGMotionArtistLogo(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo));
+// A nil, non-definitive result is a failed lookup, not evidence that the artist has no logo.
+void SGMotionArtistLogoLookup(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo, BOOL definitive));
 
 // The width a full-screen clip is downloaded at: three quarters of the screen's pixels. A tall cover at the
 // screen's full width ran to 29 MB a song; at this width it was 7 MB and looks the same in motion.
@@ -85,6 +87,9 @@ void SGMotionClipFor(NSString *uri, NSURL *canvas, NSString *artist, NSString *a
 - (void)cancel;
 @end
 SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file));
+#define SGMotionLocalAvailabilityChanged @"app.retrine.motion.localAvailability"
+SGMotionTicket *SGMotionPeekFile(NSURL *remote, void (^done)(NSURL *file));
+NSURL *SGMotionHandoffAddress(NSURL *file);
 SGMotionTicket *SGMotionRequestAlbumCover(NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *file));
 SGMotionTicket *SGMotionRequestClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, CGFloat pixels,
                                    void (^done)(NSURL *file, NSString *source));
@@ -123,6 +128,7 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
 @interface SGMotionFollower : NSObject
 // Valid inside found, including when the selected cover supplied no file.
 @property (nonatomic, readonly) BOOL foundChosenCover;
+@property (nonatomic, readonly) NSString *foundSource;
 - (instancetype)initWithBegin:(BOOL (^)(NSString *uri, SPTPlayerState *state))begin
                         found:(void (^)(NSString *uri, NSURL *file))found;
 // The track is walked again from the player's last state: a setting it depends on changed.

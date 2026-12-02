@@ -123,11 +123,30 @@ static void afterVisibleCompletion(void) {
     });
 }
 static void runChecks(void) {
+    extern UIImage *SGTitleHarnessArtwork;
+    SGTitleHarnessArtwork = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [UIColor.redColor setFill]; UIRectFill(CGRectMake(0, 0, 8, 8));
+    }];
     SGTitleHarnessState(@"spotify:track:A", @"Song A", @"Artist A", NO);
+    SGTitleHarnessMissingLines = YES;
     screen = [SGRLandscapeLyricsController new];
     [screen loadViewIfNeeded];
     screen.view.frame = CGRectMake(0, 0, 844, 390);
     [screen.view layoutIfNeeded];
+    UIImageView *cover = field(@"cover");
+    UIView *disc = field(@"cd");
+    HARNESS_CHECK(disc && disc.superview == cover.superview);
+    SGTitleHarnessMissingLines = NO;
+    SGTitleHarnessState(@"spotify:track:A", @"Song A", @"Artist A", NO);
+    [screen.view layoutIfNeeded];
+    HARNESS_CHECK(!disc.superview && CGRectGetWidth(cover.frame) == CGRectGetHeight(cover.frame) &&
+                  CGRectGetMaxY(cover.frame) < CGRectGetMinY([field(@"title") frame]));
+    UIView *backdrop = field(@"field");
+    id oldPixels = backdrop.layer.contents;
+    HARNESS_CHECK(cover.image == SGTitleHarnessArtwork && oldPixels);
+    SGTitleHarnessArtwork = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+    check(!cover.image && backdrop.layer.contents != oldPixels, @"clearing landscape artwork removes the cover and resets its field");
     textIs(@"Song A", @"Artist A", @"viewDidLoad displays original metadata");
     SGTitleHarnessAnswer(@"A", @"번역 A", @"가수 A");
     textIs(@"Song A", @"Artist A", @"provider answer alone cannot update labels before notification");

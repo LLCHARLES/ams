@@ -350,10 +350,13 @@ static UIView *withChevron(UIView *view) {
 typedef NS_ENUM(NSInteger, SGAddTabSection) {
     SGAddTabSectionName,
     SGAddTabSectionCustomize,
-    SGAddTabSectionRemove,   // editing only
+    SGAddTabSectionVisibility,
+    SGAddTabSectionPlacement,
+    SGAddTabSectionOrganizedRemove,
 };
 
 @interface SGAddTabPage : SGPage <UITextFieldDelegate>
+@property (nonatomic, readonly) BOOL organized;
 - (instancetype)initWithPresets:(NSArray<NSDictionary *> *)presets add:(void (^)(NSDictionary *tab))add;
 @end
 
@@ -363,20 +366,41 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
     void (^_add)(NSDictionary *tab);
     void (^_remove)(void);   // set while editing a tab, which the sheet then offers to remove
     UITextField *_name;
+    BOOL _stock, _visible, _apart;
+    NSString *_automaticName;
+    void (^_commit)(NSDictionary *, BOOL, BOOL);
+}
+
+- (instancetype)initWithKind:(SGTabEditorKind)kind presets:(NSArray *)presets tab:(NSDictionary *)tab automaticName:(NSString *)name
+                     visible:(BOOL)visible apart:(BOOL)apart save:(void (^)(NSDictionary *, BOOL, BOOL))save remove:(void (^)(void))remove {
+    if (!(self = [self initWithPresets:presets add:nil])) return nil;
+    _organized = YES;
+    _stock = kind == SGTabEditorStock;
+    _automaticName = [name copy];
+    _visible = visible;
+    _apart = apart;
+    _commit = [save copy];
+    _remove = [remove copy];
+    [self loadTab:tab];
+    return self;
 }
 
 // The same sheet over a tab already on the bar: its name, link and icon filled in, Save in place of Add.
 - (instancetype)initWithTab:(NSDictionary *)tab presets:(NSArray<NSDictionary *> *)presets save:(void (^)(NSDictionary *tab))save remove:(void (^)(void))remove {
     if (!(self = [self initWithPresets:presets add:save])) return nil;
+    _remove = [remove copy];
+    [self loadTab:tab];
+    return self;
+}
+
+- (void)loadTab:(NSDictionary *)tab {
     self.title = SGL(@"settings.addtab.edit_tab.title", @"Edit Tab");
     _draft.title = tab[SGTabTitle];
     _draft.uri = tab[SGTabURI];
-    _draft.icon = tab[SGTabIcon] ?: @"star";
+    _draft.icon = tab[SGTabIcon] ?: (_stock ? nil : @"star");
     _draft.symbols = [tab[SGTabIconSet] isEqual:SGTabIconSetSymbols];
     // A link picked from the presets now leaves the name and the icon the tab has.
     _draft.iconChosen = YES;
-    _remove = [remove copy];
-    return self;
 }
 
 - (instancetype)initWithPresets:(NSArray<NSDictionary *> *)presets add:(void (^)(NSDictionary *tab))add {
@@ -396,11 +420,11 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:_remove ? SGL(@"common.save", @"Save") : SGL(@"common.add", @"Add") style:UIBarButtonItemStyleDone target:self action:@selector(addTab)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(_organized || _remove) ? SGL(@"common.save", @"Save") : SGL(@"common.add", @"Add") style:UIBarButtonItemStyleDone target:self action:@selector(addTab)];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
 
     _name = [UITextField new];
-    _name.placeholder = SGL(@"settings.addtab.name.placeholder", @"Name");
+    _name.placeholder = _automaticName ?: SGL(@"settings.addtab.name.placeholder", @"Name");
     _name.accessibilityLabel = SGL(@"settings.addtab.name.a11y", @"Name");
     _name.font = SGTitleFont();
     _name.textColor = UIColor.whiteColor;
@@ -415,7 +439,7 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if (![_name.text isEqualToString:_draft.title ?: @""]) _name.text = _draft.title;
-    self.navigationItem.rightBarButtonItem.enabled = _draft.uri.length > 0;
+    self.navigationItem.rightBarButtonItem.enabled = _stock || _draft.uri.length > 0;
     [self.tableView reloadData];
 }
 
@@ -433,31 +457,41 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
 }
 
 - (void)addTab {
-    if (!_draft.uri.length) return;
+    if (!_stock && !_draft.uri.length) return;
+    NSMutableDictionary *tab = [NSMutableDictionary dictionary];
     NSString *title = [_name.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSMutableDictionary *tab = [@{SGTabTitle: title.length ? title : _draft.uri, SGTabURI: _draft.uri, SGTabIcon: _draft.icon ?: @"star"} mutableCopy];
-    if (_draft.symbols) tab[SGTabIconSet] = SGTabIconSetSymbols;
+    tab[SGTabTitle] = title.length ? title : _draft.uri;
+    tab[SGTabURI] = _draft.uri;
+    tab[SGTabIcon] = _draft.icon;
+    if (_draft.symbols && _draft.icon) tab[SGTabIconSet] = SGTabIconSetSymbols;
     SGLog(@"add tab: %@", tab);
     void (^add)(NSDictionary *) = _add;
     [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+    if (_organized) _commit(tab, _visible, _apart);
     if (add) add(tab);
 }
 
+- (NSInteger)removeSection {
+    return _organized ? SGAddTabSectionOrganizedRemove : SGAddTabSectionCustomize + 1;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-    return _remove ? 3 : 2;
+    return self.removeSection + (_remove != nil);
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (_organized && section == SGAddTabSectionPlacement) return 2;
     return section == SGAddTabSectionCustomize ? 2 : 1;
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    if (section == SGAddTabSectionRemove) return nil;
+    if (section == self.removeSection || section == SGAddTabSectionVisibility) return nil;
+    if (section == SGAddTabSectionPlacement) return SGSectionHeader(table, SGL(@"settings.addtab.placement", @"Placement"));
     return SGSectionHeader(table, section == SGAddTabSectionName ? SGL(@"settings.addtab.name.header", @"Name") : SGL(@"settings.addtab.customize.header", @"Customize"));
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return section == SGAddTabSectionRemove ? SGSectionGap : SGSectionHeaderHeight();
+    return section == self.removeSection || section == SGAddTabSectionVisibility ? SGSectionGap : SGSectionHeaderHeight();
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
@@ -481,7 +515,23 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
         }
         return cell;
     }
-    if (path.section == SGAddTabSectionRemove) {
+    if (_organized && path.section == SGAddTabSectionVisibility) {
+        UITableViewCell *cell = SGDequeueCell(table, @"visible");
+        SGFillCell(cell, SGL(@"settings.addtab.visible", @"Show on bar"), nil, nil, nil);
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = _visible;
+        [toggle addTarget:self action:@selector(visibilityChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        return cell;
+    }
+    if (_organized && path.section == SGAddTabSectionPlacement) {
+        UITableViewCell *cell = SGDequeueCell(table, @"placement");
+        SGFillCell(cell, path.row ? SGL(@"settings.tabbar.placement.apart", @"Apart, on the right") : SGL(@"settings.tabbar.placement.main", @"Main bar"), nil, nil, nil);
+        cell.accessoryType = path.row == _apart ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
+    }
+    if (path.section == self.removeSection) {
         UITableViewCell *cell = SGDequeueCell(table, @"remove");
         SGFillCell(cell, SGL(@"settings.addtab.remove_tab.title", @"Remove Tab"), nil, SGRed(), nil);
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -489,21 +539,33 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
         return cell;
     }
     UITableViewCell *cell = SGDequeueCell(table, @"customize");
-    if (path.row == 0) {
+    if (_stock && path.row == 1) {
+        SGFillCell(cell, SGL(@"settings.addtab.automatic_icon", @"Use automatic icon"), nil, nil, nil);
+    } else if (!_stock && path.row == 0) {
         SGFillCell(cell, SGL(@"settings.addtab.link.title", @"Link"), _draft.uri ?: SGL(@"settings.addtab.link.placeholder", @"Choose a page or paste a link"), nil, @"link");
         cell.accessoryView = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
     } else {
-        SGFillCell(cell, SGL(@"settings.addtab.icon.title", @"Icon"), iconSummary(_draft), nil, @"square.grid.2x2");
-        cell.accessoryView = withChevron(previewOf(_draft.icon, _draft.symbols, 24));
+        SGFillCell(cell, SGL(@"settings.addtab.icon.title", @"Icon"), _draft.icon ? iconSummary(_draft) : SGL(@"settings.addtab.automatic", @"Automatic"), nil, @"square.grid.2x2");
+        cell.accessoryView = _draft.icon ? withChevron(previewOf(_draft.icon, _draft.symbols, 24)) : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
     }
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
 
+- (void)visibilityChanged:(UISwitch *)toggle {
+    _visible = toggle.on;
+}
+
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
-    if (path.section == SGAddTabSectionRemove) {
+    if (path.section == self.removeSection) {
         [self confirmRemove];
+        return;
+    }
+    if (_organized && path.section == SGAddTabSectionVisibility) return;
+    if (_organized && path.section == SGAddTabSectionPlacement) {
+        _apart = path.row != 0;
+        [table reloadSections:[NSIndexSet indexSetWithIndex:path.section] withRowAnimation:UITableViewRowAnimationNone];
         return;
     }
     if (path.section != SGAddTabSectionCustomize) {
@@ -511,7 +573,13 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
         return;
     }
     [_name resignFirstResponder];
-    UIViewController *page = path.row == 0 ? [[SGTabLinkPage alloc] initWithDraft:_draft presets:_presets]
+    if (_stock && path.row == 1) {
+        _draft.icon = nil;
+        _draft.symbols = NO;
+        [table reloadData];
+        return;
+    }
+    UIViewController *page = !_stock && path.row == 0 ? [[SGTabLinkPage alloc] initWithDraft:_draft presets:_presets]
                                            : [[SGTabIconPage alloc] initWithDraft:_draft];
     [self.navigationController pushViewController:page animated:YES];
 }
@@ -527,7 +595,7 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
         if (remove) remove();
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    alert.popoverPresentationController.sourceView = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:SGAddTabSectionRemove]];
+    alert.popoverPresentationController.sourceView = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:self.removeSection]];
     SGPresentDark(alert);
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -546,7 +614,7 @@ static void presentSheet(UIViewController *owner, SGAddTabPage *page) {
         return MIN(height, context.maximumDetentValue);
     }];
     sheet.detents = @[compact, UISheetPresentationControllerDetent.largeDetent];
-    sheet.selectedDetentIdentifier = kCompactDetent;
+    sheet.selectedDetentIdentifier = page.organized ? UISheetPresentationControllerDetentIdentifierLarge : kCompactDetent;
     sheet.prefersGrabberVisible = YES;
     sheet.prefersScrollingExpandsWhenScrolledToEdge = YES;
     [owner presentViewController:nav animated:YES completion:nil];
@@ -559,4 +627,11 @@ void SGPresentAddTabSheet(UIViewController *owner, NSArray<NSDictionary *> *pres
 void SGPresentEditTabSheet(UIViewController *owner, NSArray<NSDictionary *> *presets, NSDictionary *tab,
                            void (^save)(NSDictionary *tab), void (^remove)(void)) {
     presentSheet(owner, [[SGAddTabPage alloc] initWithTab:tab presets:presets save:save remove:remove]);
+}
+
+void SGPresentOrganizeTabSheet(UIViewController *owner, SGTabEditorKind kind, NSArray<NSDictionary *> *presets,
+                               NSDictionary *tab, NSString *automaticName, BOOL visible, BOOL apart,
+                               void (^save)(NSDictionary *, BOOL, BOOL), void (^remove)(void)) {
+    presentSheet(owner, [[SGAddTabPage alloc] initWithKind:kind presets:presets tab:tab automaticName:automaticName
+                                                  visible:visible apart:apart save:save remove:remove]);
 }

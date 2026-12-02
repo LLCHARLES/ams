@@ -186,7 +186,8 @@ static SGRPagePreview *artistPreview(NSDictionary<NSString *, NSString *> *names
         header.cover = photo;
         showCutOut(play, fill);
         NSMutableArray<NSString *> *headerNames = [NSMutableArray array];
-        for (NSString *key in @[SGRKeyArtistLogo, SGRKeyArtistMotion, SGRKeyArtistApplePhoto, SGRKeyArtistCutOutPlay]) if (on(key)) [headerNames addObject:names[key]];
+        if (logo) [headerNames addObject:SGL(@"settings.artist.preview.logos", @"Artist logos")];
+        for (NSString *key in @[SGRKeyArtistMotion, SGRKeyArtistApplePhoto, SGRKeyArtistCutOutPlay]) if (on(key)) [headerNames addObject:names[key]];
         header.part.accessibilityLabel = SGRPreviewList(headerNames);
         [preview setPart:tabs shown:!on(SGRKeyArtistHideTabs)];
         [preview setPart:countdown shown:!on(SGRKeyArtistHideCountdown)];
@@ -199,7 +200,7 @@ static SGRPagePreview *artistPreview(NSDictionary<NSString *, NSString *> *names
 
 UIViewController *SGRArtistSettingsPage(void) {
     NSArray<SGModRow *> *appleMusic = @[
-        SGSwitchRow(SGL(@"settings.artist.logos.title", @"Artist logos"), SGL(@"settings.artist.logos.subtitle", @"In place of the name on an artist's page"), SGRKeyArtistLogo),
+        SGSwitchRow(SGL(@"settings.artist.logos.title", @"Use Apple Music logos"), SGL(@"settings.artist.logos.subtitle", @"Touch and hold an artist’s name or logo to choose your own."), SGRKeyArtistLogo),
         SGSwitchRow(SGL(@"settings.artist.motion.title", @"Animated artist artwork"), nil, SGRKeyArtistMotion),
         SGOptionRow(SGL(@"settings.artist.apple_photo.title", @"Apple Music artist photo"), nil, SGRKeyArtistApplePhoto),
     ];

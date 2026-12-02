@@ -30,6 +30,7 @@
 #import "Redesigned/Kit/SGRPress.h"
 #import "Settings/SGMarquee.h"
 #import "NowPlayingBar.h"
+#import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRestyle.h"
@@ -315,7 +316,7 @@ static void unmaskVideoCover(UIView *video) {
 
 static void restyleCardContent(UIView *card) {
     // The video is looked for again on every pass, and only while there is no square cover.
-    if (sg_cardArtwork && sg_cardArtwork == sg_videoCover) sg_cardArtwork = nil;
+    __block UIView *shownArtwork = nil;
     __block BOOL squareCover = NO;
     SGForEachView(card, ^(UIView *v) {
         if (inStrip(v, card)) return;
@@ -329,12 +330,12 @@ static void restyleCardContent(UIView *card) {
         // The shape asked for is there already: nothing to change, as on every layout after the first.
         CGFloat radius = artworkRadius(size.width, card.bounds.size.height);
         if (v.layer.cornerRadius == radius) {
-            if (!sg_cardArtwork && shown) sg_cardArtwork = v;
+            if (!shownArtwork && shown) shownArtwork = v;
             return;
         }
         // Round already, and not by this file: Spotify's own round cover is left as it is.
         if (!objc_getAssociatedObject(v, &kRoundedKey) && v.layer.cornerRadius >= size.width / 2) {
-            if (!sg_cardArtwork && shown) sg_cardArtwork = v;
+            if (!shownArtwork && shown) shownArtwork = v;
             return;
         }
         UIView *outer = v;
@@ -344,9 +345,15 @@ static void restyleCardContent(UIView *card) {
             if (!objc_getAssociatedObject(u, &kRoundedKey)) objc_setAssociatedObject(u, &kRoundedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             outer = u;
         }
-        if (shown) sg_cardArtwork = outer;
+        if (shown) shownArtwork = outer;
     });
+    SGRAnimatedCovers *arbiter = SGRExtraCovers();
     UIView *video = squareCover ? nil : videoCoverIn(card);
+    __weak UIView *weakCard = card;
+    if (shownArtwork || sg_cardArtwork == sg_videoCover || ![sg_cardArtwork isDescendantOfView:card]) sg_cardArtwork = shownArtwork;
+    [arbiter barCard:card shape:shownArtwork admission:^BOOL {
+        return weakCard && !videoCoverIn(weakCard) && ![arbiter hasOtherVideo:weakCard.layer];
+    }];
     if (sg_videoCover && sg_videoCover != video) unmaskVideoCover(sg_videoCover);
     sg_videoCover = video;
     if (video) {
@@ -735,7 +742,7 @@ static NSArray<SGRBarCapsuleButton *> *makeCapsuleButtons(void) {
         if (!SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing"])) SGLog(@"now playing bar: the player could not be opened for its lyrics");
     });
     SGRBarCapsuleButton *queue = capsuleButton(@"list.bullet", SGL(@"settings.player.ipad.queue", @"Queue"), kQueueId, ^(UIView *button) {
-        SGRPlayerShowQueue(button);
+        SGRPlayerShowQueue(button, YES);
     });
     sg_shuffle = shuffle;
     sg_repeat = repeat;

@@ -102,16 +102,59 @@ class CrashDiagnostics(unittest.TestCase):
 
 
 class BuildInputSelection(unittest.TestCase):
+    def test_local_cover_election_inputs(self):
+        index = planner.build_index()
+        for name in ("Kit/SGRAnimatedCovers.m", "Kit/SGRPlayingBarsView.m", "Kit/SGRHeaderClip.m", "Library/LibraryRows.x",
+                     "NowPlayingBar/NowPlayingBar.x", "Player/PlayerQueue.m", "Player/PlayerMorph.x"):
+            selected, _, _ = planner.plan(index, ["tweak/Sources/Redesigned/" + name], False)
+            self.assertIn("Local cover election", {entry["name"] for entry in selected}, name)
+
+    def test_artist_logo_choices_inputs_independently_select_host_check(self):
+        index = planner.build_index()
+        groups = {
+            "tweak/Sources/Shared/AnimatedArtwork": ["SGArtistLogos.h", "SGArtistLogos.m", "SGArtistLogoMedia.h", "SGArtistLogoMedia.m"],
+            "tweak/Sources/Redesigned/Artist": ["ArtistLogoBinding.h", "ArtistLogoBinding.m"],
+            "tweak/Sources/App/About": ["AboutSettings.m"],
+            "harness/artist-logos": ["check.py", "check.m"],
+        }
+        for directory, files in groups.items():
+            for filename in files:
+                path = f"{directory}/{filename}"
+                with self.subTest(path=path):
+                    selected, _, _ = planner.plan(index, [path], False)
+                    self.assertIn("Artist logo choices", {entry["name"] for entry in selected})
+
+    def test_artist_logo_editor_inputs_independently_select_its_simulator(self):
+        index = planner.build_index()
+        groups = {
+            "tweak/Sources/Redesigned/Artist": ["ArtistHeader.x", "ArtistLogoBinding.h", "ArtistLogoBinding.m", "ArtistLogoEditor.m"],
+            "tweak/Sources/Redesigned/Kit": ["SGRHeaderInfo.h", "SGRHeaderInfo.m"],
+            "tweak/Sources/Shared/AnimatedArtwork": ["SGArtistLogos.h", "SGArtistLogos.m", "SGArtistLogoMedia.h", "SGArtistLogoMedia.m"],
+            "harness/artist": ["build.sh", "main.m", "logo-check.h", "logo-editor-fixture.m", "title-check.py"],
+        }
+        for directory, files in groups.items():
+            for filename in files:
+                path = f"{directory}/{filename}"
+                with self.subTest(path=path):
+                    selected, _, _ = planner.plan(index, [path], False)
+                    self.assertIn("Artist logo editor", {entry["name"] for entry in selected})
+
     def test_layout_hooks_select_their_catalyst_checks(self):
         index = planner.build_index()
         for source, name in [
             ("Playlist/PlaylistRows.x", "Playlist chip row"),
+            ("Kit/SGRPlayingBarsView.m", "Page playing bars"),
+            ("Kit/SGRPlayingBarsView.m", "Queue playing bars"),
             ("Player/PlayerLyricLine.x", "Player lyric preview margin"),
             ("Player/PlayerFooter.x", "Player lyric preview margin"),
         ]:
             with self.subTest(source=source):
                 selected, _, _ = planner.plan(index, ["tweak/Sources/Redesigned/" + source], False)
                 self.assertIn(name, {entry["name"] for entry in selected})
+
+    def test_arrangement_changes_select_all_three_tab_consumers(self):
+        selected, _, _ = planner.plan(planner.build_index(), ["tweak/Sources/Redesigned/Navbar/NavbarLayout.m"], False)
+        self.assertLessEqual({"Tab organizer backup", "Tab organizer editor", "Tab bar rendering"}, {entry["name"] for entry in selected})
 
     def test_reading_source_does_not_compile_its_imports(self):
         index = planner.build_index()
@@ -128,16 +171,18 @@ class BuildInputSelection(unittest.TestCase):
         paths = [
             "tweak/Sources/Redesigned/Player/PlayerMix.x",
             "tweak/Sources/Redesigned/Player/PlayerSettings.m",
+            "tweak/Sources/Redesigned/Player/PlayerBackgroundSheet.m",
             "tweak/Sources/Redesigned/Player/PlayerControls.x",
             "tweak/Sources/Redesigned/Player/PlayerQueue.m",
             "tweak/Sources/Redesigned/Player/PlayerArtwork.x",
+            "tweak/Sources/Redesigned/Player/PlayerCoverCD.m",
             "tweak/Sources/Shared/AutoMix/AutoMixSettings.m",
         ]
         for path in paths:
             with self.subTest(path=path):
                 selected, _, _ = planner.plan(index, [path], False)
                 self.assertLessEqual(
-                    {"Player settings", "Player AutoMix UI"},
+                    {"Player settings", "Player background sheet", "Player AutoMix UI", "Player CD cover"},
                     {entry["name"] for entry in selected},
                 )
 

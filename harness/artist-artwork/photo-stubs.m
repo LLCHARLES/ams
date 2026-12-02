@@ -4,6 +4,19 @@
 #import "motion-view-stubs.h"
 #import "../shared/no-music-spectrum.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+#if __has_include("ArtistLogoBinding.h")
+#import "ArtistLogoBinding.h"
+@implementation SGRArtistLogoBinding
+- (instancetype)initWithInfo:(SGRHeaderInfo *)info current:(BOOL (^)(NSString *, NSString *))current
+                      choose:(SGRLogoChoose)choose { return [super init]; }
+- (BOOL)ownsInfo:(SGRHeaderInfo *)info { return NO; }
+- (void)detach {}
+- (void)retire {}
+- (void)bindURI:(NSString *)uri name:(NSString *)name {}
+@end
+void SGRChooseArtistLogo(UIView *anchor, SGArtistLogoEdit *edit, NSString *name, UIColor *field, BOOL (^current)(void)) {}
+#endif
+NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) { return nil; }
 
 const CGFloat SGRHeaderInfoBottom = 14;
 const CGFloat SGRHeaderInfoTitleRise = 56;

@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 @class SGMotionTicket;
 BOOL SGMotionValidEdition(id storefront, id identifier);
+NSURL *SGMotionCachedAlbumAddress(NSString *albumURI, NSDictionary *edition, CGFloat pixels);
 SGMotionTicket *SGMotionExactEdition(NSString *storefront, NSString *identifier, CGFloat pixels, void (^done)(NSURL *));
 
 // Main queue. Only an unambiguous, exact artist AND edition match supplies notes.

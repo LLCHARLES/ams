@@ -9,6 +9,7 @@ static void recordRestart(void) { restartCount++; }
 #undef SGRestartSpotify
 #undef NSTemporaryDirectory
 #import "../harness-fail.h"
+#import "Redesigned/Navbar/Navbar.h"
 #import "flag-conversions.inc"
 static id oldOverride;
 id SGForcedFlagValue(NSString *key) { return oldOverride; }
@@ -37,6 +38,7 @@ UIViewController *SGTopController(void) { return owner; }
 @interface ImportPresenter : UIViewController <UIAdaptivePresentationControllerDelegate>
 @property (nonatomic) BOOL suppliesPresentationDelegate;
 @property (nonatomic) NSUInteger alertPresentations;
+@property (nonatomic, copy) void (^attach)(void);
 @end
 @implementation ImportPresenter
 - (UIViewController *)presentedViewController { return nil; }
@@ -45,9 +47,25 @@ UIViewController *SGTopController(void) { return owner; }
         controller.presentationController.delegate = self;
     }
     if ([controller isKindOfClass:UIAlertController.class]) self.alertPresentations++;
-    ((ImportNavigation *)self.navigationController).modal = controller;
-    if (completion) completion();
+    HARNESS_CHECK(!self.attach);
+    ImportNavigation *nav = (ImportNavigation *)self.navigationController;
+    self.attach = ^{
+        nav.modal = controller;
+        if (completion) completion();
+    };
 }
+- (void)attachModal {
+    HARNESS_CHECK(self.attach != nil);
+    self.attach();
+    self.attach = nil;
+}
+@end
+
+@interface AbandoningPresenter : ImportPresenter
+@property (nonatomic, weak) UIView *settingsView;
+@end
+@implementation AbandoningPresenter
+- (UIView *)viewIfLoaded { return self.settingsView; }
 @end
 
 @interface DismissingPicker : UIDocumentPickerViewController
@@ -77,6 +95,7 @@ static void waitForPickerStatusRead(DismissingPicker *picker) {
 
 static UIDocumentPickerViewController *startImport(ImportPresenter *presenter, ImportNavigation *nav) {
     SGImportSettings(presenter);
+    [presenter attachModal];
     HARNESS_CHECK([nav.modal isKindOfClass:UIDocumentPickerViewController.class]);
     UIDocumentPickerViewController *picker = (UIDocumentPickerViewController *)nav.modal;
     HARNESS_CHECK(picker.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
@@ -84,11 +103,19 @@ static UIDocumentPickerViewController *startImport(ImportPresenter *presenter, I
     return picker;
 }
 
-static UIAlertController *waitForImportAlert(ImportNavigation *nav, NSString *title) {
+static void waitForAlertRequest(ImportPresenter *presenter) {
     NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 4;
-    while (![nav.modal isKindOfClass:UIAlertController.class] && NSProcessInfo.processInfo.systemUptime < deadline) {
+    while (!presenter.attach && NSProcessInfo.processInfo.systemUptime < deadline) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
     }
+    HARNESS_CHECK(presenter.attach != nil);
+}
+
+static UIAlertController *waitForImportAlert(ImportNavigation *nav, NSString *title) {
+    ImportPresenter *presenter = (ImportPresenter *)nav.topViewController;
+    waitForAlertRequest(presenter);
+    SGImportSettings(presenter);
+    [presenter attachModal];
     HARNESS_CHECK([nav.modal isKindOfClass:UIAlertController.class]);
     UIAlertController *alert = (UIAlertController *)nav.modal;
     HARNESS_CHECK(alert.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
@@ -123,6 +150,7 @@ static void checkImport(void) {
     [defaults setPersistentDomain:@{SGKeySponsorBlock: @NO} forName:domain];
 
     presenter.suppliesPresentationDelegate = YES;
+    SGImportSettings(presenter);
     UIDocumentPickerViewController *picker = startImport(presenter, nav);
     HARNESS_CHECK(picker.presentationController.delegate == presenter);
     presenter.suppliesPresentationDelegate = NO;
@@ -131,13 +159,14 @@ static void checkImport(void) {
     [delegate documentPicker:picker didPickDocumentsAtURLs:@[valid]];
     nav.modal = nil;
     UIAlertController *alert = waitForImportAlert(nav, SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import settings?"));
-    HARNESS_CHECK(![defaults boolForKey:SGKeySponsorBlock]);
+    HARNESS_CHECK(![defaults boolForKey:SGKeySponsorBlock] && restartCount == 0 && presenter.alertPresentations == 1);
     chooseAlertAction(alert.actions.firstObject);
     HARNESS_CHECK([defaults boolForKey:SGKeySponsorBlock] && restartCount == 1 && !delegate.pending);
     nav.modal = nil;
-    if (saved) [defaults setPersistentDomain:saved forName:domain];
-    else [defaults removePersistentDomainForName:domain];
+    NSDictionary *beforeCancel = @{SGKeySponsorBlock: @NO};
+    [defaults setPersistentDomain:beforeCancel forName:domain];
 
+    SGImportSettings(presenter);
     picker = startImport(presenter, nav);
     DismissingPicker *dismissing = [[DismissingPicker alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];
     dismissing.remotelyDismissing = YES;
@@ -162,6 +191,9 @@ static void checkImport(void) {
     HARNESS_CHECK(presenter.alertPresentations == previousAlerts + 1 && dismissing.dismissalCalls == 0);
     chooseAlertAction(alert.actions.lastObject);
     HARNESS_CHECK(!delegate.pending);
+    HARNESS_CHECK([[defaults persistentDomainForName:domain] isEqual:beforeCancel] && restartCount == 1);
+    if (saved) [defaults setPersistentDomain:saved forName:domain];
+    else [defaults removePersistentDomainForName:domain];
     nav.modal = nil;
 
     picker = startImport(presenter, nav);
@@ -182,10 +214,34 @@ static void checkImport(void) {
     nav.modal = nil;
     HARNESS_CHECK(delegate.picker == detachedPicker && delegate.pending);
     picker = startImport(presenter, nav);
-    HARNESS_CHECK(picker != detachedPicker && delegate.picker == picker);
+    previousAlerts = presenter.alertPresentations;
+    [delegate documentPicker:detachedPicker didPickDocumentsAtURLs:@[invalid]];
+    [delegate documentPickerWasCancelled:detachedPicker];
+    [delegate presentationControllerDidDismiss:detachedPicker.presentationController];
+    [delegate documentPicker:picker didPickDocumentsAtURLs:@[valid]];
+    nav.modal = nil;
+    alert = waitForImportAlert(nav, SGL(@"settings.mod.backup.import_confirm.alert.title", @"Import settings?"));
+    HARNESS_CHECK(presenter.alertPresentations == previousAlerts + 1);
+    nav.modal = nil;
+    @autoreleasepool {
+        picker = startImport(presenter, nav);
+        [delegate documentPicker:picker didPickDocumentsAtURLs:@[valid]];
+        nav.modal = nil;
+        waitForAlertRequest(presenter);
+        presenter.attach = nil;
+    }
+    picker = startImport(presenter, nav);
     [delegate documentPickerWasCancelled:picker];
     HARNESS_CHECK(!delegate.pending);
     nav.modal = nil;
+    __attribute__((objc_precise_lifetime)) void (^abandonedPresentation)(void);
+    @autoreleasepool {
+        AbandoningPresenter *original = [AbandoningPresenter new];
+        original.settingsView = presenter.view;
+        SGImportSettings(original);
+        abandonedPresentation = original.attach;
+        HARNESS_CHECK(abandonedPresentation != nil);
+    }
     picker = startImport(presenter, nav);
     [delegate presentationControllerDidDismiss:picker.presentationController];
     HARNESS_CHECK(!delegate.pending);
@@ -222,6 +278,35 @@ static void checkPresetBackups(NSUserDefaults *store, NSString *suite) {
     [store removePersistentDomainForName:suite];
 }
 
+void SGRRefreshTabBar(void) {}
+
+static void checkMovingCustomTab(NSDictionary *entry, NSString *main, NSString *apart, NSString *legacy) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *domain = NSBundle.mainBundle.bundleIdentifier;
+    NSDictionary *saved = [defaults persistentDomainForName:domain];
+    [defaults setObject:@[entry] forKey:main];
+    [defaults removeObjectForKey:apart];
+    [defaults setObject:@[] forKey:legacy];
+    __block BOOL lostEntry = NO;
+    BOOL savedBothMoves = YES;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
+        object:defaults queue:nil usingBlock:^(NSNotification *note) {
+            NSDictionary *state = [defaults persistentDomainForName:domain];
+            if (![state[main] containsObject:entry] && ![state[apart] containsObject:entry]) lostEntry = YES;
+        }];
+    for (NSNumber *place in @[@1, @0]) {
+        SGRNavbarGroups *groups = @[[NSMutableArray array], [NSMutableArray array]];
+        [groups[place.unsignedIntegerValue] addObject:entry];
+        SGRSaveNavbarGroups(groups);
+        NSDictionary *state = [defaults persistentDomainForName:domain];
+        savedBothMoves &= [state[main] isEqual:groups[0]] && [state[apart] isEqual:groups[1]] && !state[legacy];
+    }
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    if (saved) [defaults setPersistentDomain:saved forName:domain];
+    else [defaults removePersistentDomainForName:domain];
+    HARNESS_CHECK(!lostEntry && savedBothMoves);
+}
+
 static void runChecks(void) {
     @autoreleasepool {
         NSArray *messages = @[@{@"composedMessage": @"[spotifyglass]"},
@@ -238,6 +323,21 @@ static void runChecks(void) {
         }
         NSString *suite = [@"retrine.backup.check." stringByAppendingString:NSUUID.UUID.UUIDString];
         NSUserDefaults *store = [[NSUserDefaults alloc] initWithSuiteName:suite];
+        NSString *main = @"spotifyglass.redesign.navbar.layout", *apart = @"spotifyglass.redesign.navbar.apart";
+        NSString *legacy = @"spotifyglass.redesign.navbar.split", *stock = @"spotifyglass.redesign.navbar.stock";
+        NSDictionary *home = @{@"id":@"Home", @"hidden":@YES};
+        NSDictionary *search = @{@"id":@"검색하기", @"title":@"Find music", @"icon":@"house", @"iconSet":@"symbols"};
+        NSDictionary *own = @{@"id":@"7D66B003-742F-4DC3-A988-84EE985E946A", @"title":@"Queue",
+                              @"uri":@"spotify:queue", @"icon":@"queue"};
+        NSDictionary *old = @{main:@[home, search, own], legacy:@[@"Home", @"검색하기", @"Create"]};
+        checkMovingCustomTab(own, main, apart, legacy);
+        [store setPersistentDomain:old forName:suite];
+        HARNESS_CHECK(([SGRReadNavbarGroups(store, @[]) isEqual:@[@[home, own], @[search, @{@"id":@"Create", @"title":@"Create"}]]]));
+        HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:old]);
+        [store setObject:@[] forKey:apart];
+        HARNESS_CHECK(([SGRReadNavbarGroups(store, @[]) isEqual:@[old[main], @[]]]));
+        [store setObject:@[search, search] forKey:apart];
+        HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"Library"]) isEqual:@[@[home, own, @{@"id":@"Library", @"title":@"Library"}], @[search]]]));
         checkPresetBackups(store, suite);
         NSString *wg = @"spotifyglass.wireguard", *server = SGKeySponsorBlockServer;
         NSString *ordinary = SGKeySponsorBlock;
@@ -281,6 +381,7 @@ static void runChecks(void) {
         HARNESS_CHECK([portable[@"spotifyglass.registered"] isEqual:@2] && [portable[@"spotifyglass.flag.bad"] isEqual:@YES] &&
             [portable[@"spotifyglass.artistBlock.list"] count] == 1 && !portable[@"spotifyglass.motion.sources"]);
         NSDictionary *choices = @{@"spotifyglass.homeGradientTint":@3, @"spotifyglass.homeGradientStrength":@2,
+            main:@[own, search], apart:@[@{@"id":@"Create", @"title":@"New", @"icon":@"plus"}, home],
             @"spotifyglass.lockscreen.lyricsSize":@2, @"spotifyglass.lockscreen.keepWidgetCover":@YES,
             @"spotifyglass.homeGradientHeight":@1, @"spotifyglass.navbar.layout":@[@{@"id":@"home", @"hidden":@NO}],
             @"spotifyglass.navbar.split":@[@"home"], @"spotifyglass.redesign.fluid.speed":@125,
@@ -290,12 +391,16 @@ static void runChecks(void) {
             @"spotifyglass.redesign.fluid.renderer":@1, @"spotifyglass.redesign.haptics.controls.strength":@2,
             SGRKeyPlayerNoClipBackground:@(SGRPlayerBackgroundColours), SGRKeyPlayerHoldNoClip:@YES, @"spotifyglass.redesign.liveActivity":@YES, @"spotifyglass.flag.bad":@NO};
         NSMutableDictionary *snapshot = [choices mutableCopy];
+        snapshot[stock] = @[@"Source install"];
         [snapshot addEntriesFromDictionary:install];
         snapshot[@"spotifyglass.unknown.unschematized"] = @[];
         NSDictionary *full = exportSettings(snapshot);
         NSData *document = [NSJSONSerialization dataWithJSONObject:full options:0 error:nil];
-        importSettings([NSJSONSerialization JSONObjectWithData:document options:0 error:nil], store, @{});
-        HARNESS_CHECK([full isEqual:choices] && [[store persistentDomainForName:suite] isEqual:choices]);
+        [store setObject:@[@"Local install"] forKey:stock];
+        importSettings([NSJSONSerialization JSONObjectWithData:document options:0 error:nil], store, @{stock:@[@"Local install"]});
+        NSMutableDictionary *restored = [choices mutableCopy];
+        restored[stock] = @[@"Local install"];
+        HARNESS_CHECK([full isEqual:choices] && [[store persistentDomainForName:suite] isEqual:restored]);
         NSDictionary *boolWeights = [NSJSONSerialization JSONObjectWithData:
             [@"{\"spotifyglass.lyrics.pip.original.weight\":true,\"spotifyglass.lyrics.pip.translation.weight\":false}"
              dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];

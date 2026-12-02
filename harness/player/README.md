@@ -112,6 +112,10 @@ Presentation and dismissal advance from UIKit completions, and delayed last-song
 advances from a held reply and the displayed image, not a one-second download allowance.
 Chip text is laid out before checking its bounds.
 
+`python3 harness/player/ui-check.py timerow` checks the painted progress split at 0%, 0.5%, 2%, 50%,
+98%, 99.5% and 100% in both directions, tap-to-seek at those splits, and the held rail. It runs without artwork
+so the translucent-ink expectations have no changing backdrop.
+
 `python3 harness/player/ui-check.py share share-system` links the real `ShareCards.m` and
 `LyricCardPicker.m`. It shares a song card, shares a lyric card through the picker's action,
 and launches a fresh process for a plain UIKit text share. It checks card pixel dimensions
@@ -160,10 +164,10 @@ come late, out of order, or not at all.
   track after it takes those touches again with one band. Lyrics stays on the row both when the footer grows
   to fit the Agent prompt and when it shrinks back. The log ends with `look checks: n of 25 right -- PASS`
   or `FAIL`, and the app exits with it; on the sources before the fix it read 6 of 23.
-- `artwork` is issue #58. Tracks change while the covers on screen lag behind (3.5 s late, past the
-  Kit's last look), two skips come in a row with the older picture answering last, and one track plays
-  offline. Each step checks by color that the Kit and the field show that track's picture, and the log
-  ends with `artwork checks: n of 4 right -- PASS` or `FAIL`. Before the fix it read 1 of 4.
+- `artwork` switches tracks while the native cover lags, delivers an older request after two skips,
+  and plays a track offline. It checks the bridge and field by color, including a swipe where an
+  untagged bitmap arrives late and the displayed owner must not change.
+  Run `python3 harness/player/ui-check.py artwork` for the verdict and simulator cleanup.
 - `python3 harness/player/ui-check.py landscape-owner` counts ticks on both real karaoke pages. While the
   landscape window fades in or out, both pages must tick. With landscape opaque, portrait must not tick;
   once portrait is key and rendering again, the retired page must not tick.
@@ -288,7 +292,7 @@ come late, out of order, or not at all.
   to Still and then Fluid, the hold switch, and the existing Full-screen cover and Visualizer preferences.
   It also covers Low Power Mode, the pinned card's layout and accessibility, and cleanup when the page closes.
   Run `sh harness/player/settings-check.sh` for the scenario verdict.
-- `preview` opens the Player page with the background Still at launch, so the player looks up no clip, and picks
+- `preview` hides the live player's background plane, opens the Player page in Still, and picks
   Animated on it. The card looks the track's clip up itself: nothing is asked for before the page or while Still
   shows, the card is Fluid while the clip comes (`HARNESS_CANVAS_DELAY`, 2 s), then the clip is in it with its
   poster and the field held, the player still without one, and the file in the store, where `SGMotionFile` finds
@@ -343,8 +347,8 @@ come late, out of order, or not at all.
   no chosen tint, it expects black at 0.22 with no reading or over a dark backdrop, 0.48 over a light one. Pass launch
   arguments `-spotifyglass.redesign.glass.material 0|1` (Regular|Clear) and `-spotifyglass.redesign.glass.tint 0|1|2`
   (None|Light|Dark) to exercise the choices. It also checks the native look's badge and system dark popover
-  as they were. The log ends with `timerow checks: n of 36 right -- PASS` or `FAIL`; on the sources before the time
-  row's change it read 3 of 10.
+  as they were. Track-image state changes are checked against an unmodified slider. The log ends with
+  `timerow checks: n of 70 right -- PASS` or `FAIL`.
 
 - `sponsorblock` is SponsorBlock's marks on the `timerow` mock of Spotify's bar as the redesign draws it
   (`PlayerControls.x`, `Shared/SponsorBlock/SponsorBlockMarkers.m`), run by `../sponsorblock/markers-check.m`: the
@@ -450,6 +454,17 @@ come late, out of order, or not at all.
   `automix checks: n of n right -- PASS` or `FAIL`. `automix-mutation-check.py` breaks a rule of each area (two for
   the stage) in a copy of the sources and expects the check that guards it to say WRONG; it runs by hand when the
   check or the rule it guards changes, not in CI.
+- `cold-still` and `cold-colors` launch with those artwork defaults, then switch the existing field to a playing
+  clip, Visualizer, Black and Photo. They check stale poster rejection and that a retained, detached field does
+  not acquire a visualizer until it returns to the window.
+- `background-sheet` opens the real sheet and exercises its menu controls, slider tracking, presentation and
+  dismissal. `sheet-photo` checks cancellation and delayed imports against the visible wallpaper and saved JPEG;
+  `sheet-photo-sound` checks that reselecting Animated in the sound panel supersedes an import without restarting the clip.
+  Run `python3 harness/player/ui-check.py cold-still cold-colors background-sheet sheet-photo sheet-photo-sound`.
+- `python3 harness/player/background-mutation-check.py <booted-udid> <portrait.mp4>` restores each of the old
+  launch, field, layout-only backdrop and same-mode sound-panel defects in a temporary source tree. Use a portrait clip generated by
+  `harness/player/settings-clip.m`. Each mutant must fail its own assertion; it installs under a separate bundle
+  identifier and is uninstalled after the run.
 
 `stubs-tickets.m` stands in for `MotionSources.m`'s `SGMotionRequestClip` and is compiled only where the sources have
 `Shared/AnimatedArtwork/SGMotionTicket.m`.

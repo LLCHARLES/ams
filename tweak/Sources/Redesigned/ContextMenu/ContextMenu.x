@@ -681,7 +681,7 @@ static void raiseHost(UIWindow *window) {
     UIMenu *lead = [self leadGroup];
     if (lead) [children addObject:lead];
     [children addObject:[UIMenu menuWithTitle:@"" image:nil identifier:kMoreMenu options:UIMenuOptionsDisplayInline children:@[[self deferredRows]]]];
-    NSArray<UIMenuElement *> *ours = self.items();
+    NSArray<UIMenuElement *> *ours = self.items(self.anchor);
     if (ours.count) [children addObject:inlineGroup(ours)];
     return [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:children];
 }
@@ -879,7 +879,7 @@ static NSString *storedKey(NSString *kind) {
 
 // The lead items, made once, as the menu opened.
 - (NSArray<UIMenuElement *> *)leadItems {
-    if (!_leadItems) _leadItems = self.lead ? self.lead() : @[];
+    if (!_leadItems) _leadItems = self.lead ? self.lead(self.anchor) : @[];
     return _leadItems;
 }
 

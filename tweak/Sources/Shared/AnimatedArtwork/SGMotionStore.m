@@ -16,6 +16,7 @@
 static const NSUInteger kFiles = 40;
 static const uint64_t kStoreBytes = 300 * 1000 * 1000;
 static NSCountedSet<NSString *> *sg_inUse; // store queue only; counts retained handoff URLs
+static BOOL sg_trimPending;
 // Bumped by each clear. A file the mod was asked to make before a clear is not made after it.
 static _Atomic uint64_t sg_clearGeneration;
 static void trim(void);
@@ -25,16 +26,9 @@ static NSURL *folder(void) {
     return [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"Motion" isDirectory:YES];
 }
 
-static dispatch_queue_t storeQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("retrine.motion.store", DISPATCH_QUEUE_SERIAL); });
-    return queue;
-}
-
 // An existing cache can be over budget even if artwork is never requested this launch.
 __attribute__((constructor)) static void scheduleLaunchTrim(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), storeQueue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), SGMotionStoreQueue(), ^{
         NSURL *directory = folder();
         if (!directory) return;
         // Local generators run synchronously on this queue; no partial here can be active.
@@ -51,24 +45,29 @@ __attribute__((constructor)) static void scheduleLaunchTrim(void) {
 // URL, so dropping the last consumer releases the pin without a second lifecycle API.
 @interface SGMotionFileLease : NSObject
 @property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) NSURL *remote;
 @end
 @implementation SGMotionFileLease
 - (void)dealloc {
     NSString *path = _path;
-    dispatch_async(storeQueue(), ^{
+    dispatch_async(SGMotionStoreQueue(), ^{
         [sg_inUse removeObject:path];
-        trim();
+        if (sg_trimPending) trim();
     });
 }
 @end
 
-static void handOff(NSURL *file) {
+static char leaseKey;
+NSURL *SGMotionHandoffAddress(NSURL *file) {
+    return ((SGMotionFileLease *)objc_getAssociatedObject(file, &leaseKey)).remote;
+}
+static void handOff(NSURL *file, NSURL *remote) {
     [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: NSDate.date} ofItemAtPath:file.path error:nil];
     [file removeCachedResourceValueForKey:NSURLContentModificationDateKey];
-    static char leaseKey;
     if (objc_getAssociatedObject(file, &leaseKey)) return;
     if (!sg_inUse) sg_inUse = [NSCountedSet set];
     SGMotionFileLease *lease = [SGMotionFileLease new];
+    lease.remote = remote;
     // Directory enumeration resolves aliases (for example /tmp to /private/tmp).
     // Use the same physical identity for both handoffs and trimming.
     lease.path = file.URLByResolvingSymlinksInPath.path;
@@ -94,14 +93,14 @@ NSURL *SGMotionMadeFile(NSString *key) {
 
 void SGMotionMakeFile(NSURL *file, BOOL (^write)(void), void (^done)(BOOL)) {
     uint64_t generation = atomic_load(&sg_clearGeneration);
-    dispatch_async(storeQueue(), ^{
+    dispatch_async(SGMotionStoreQueue(), ^{
         if (!file || generation != atomic_load(&sg_clearGeneration)) { done(NO); return; }
         BOOL ok = [NSFileManager.defaultManager fileExistsAtPath:file.path];
         if (!ok) {
             ok = [NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil];
             if (ok) { trim(); ok = write(); }
         }
-        if (ok) { handOff(file); trim(); }
+        if (ok) { handOff(file, nil); trim(); }
         done(ok);
     });
 }
@@ -194,11 +193,11 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
     BOOL closed = self.output && [self.output closeAndReturnError:&closeError];
     self.output = nil;
     __block BOOL kept = NO;
-    if (!self.rejected && !error && closed && self.status == 200 && self.received > 0) dispatch_sync(storeQueue(), ^{
+    if (!self.rejected && !error && closed && self.status == 200 && self.received > 0) dispatch_sync(SGMotionStoreQueue(), ^{
         if (self.cancelled) return;
         if (![NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil]) return;
         kept = [NSFileManager.defaultManager moveItemAtURL:self.temporary toURL:self.local error:nil];
-        if (kept) { handOff(self.local); trim(); }
+        if (kept) { handOff(self.local, self.remote); trim(); }
     });
     if (!kept && self.temporary) {
         NSError *cleanup = nil;
@@ -219,6 +218,7 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
             return;
         }
         NSArray *waiting = [self.waiters copy];
+        if (kept) [NSNotificationCenter.defaultCenter postNotificationName:SGMotionLocalAvailabilityChanged object:self.remote];
         [self.waiters removeAllObjects];
         [sg_downloads removeObjectForKey:self.remote];
         for (SGMotionWaiter *waiter in waiting) {
@@ -244,6 +244,23 @@ static void download(SGMotionDownload *owner) {
     request.allowsConstrainedNetworkAccess = SGFlag(SGKeyMotionLowData, NO);
     owner.task = [session dataTaskWithRequest:request];
     [owner.task resume];
+}
+
+SGMotionTicket *SGMotionPeekFile(NSURL *remote, void (^done)(NSURL *file)) {
+    SGMotionTicket *ticket = [SGMotionTicket new];
+    uint64_t generation = atomic_load(&sg_clearGeneration);
+    dispatch_block_t read = dispatch_block_create(0, ^{
+        NSURL *local = remote ? localFor(remote.absoluteString) : nil;
+        BOOL exists = local && [NSFileManager.defaultManager fileExistsAtPath:local.path];
+        if (exists) handOff(local, remote);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ticket.onCancel = nil;
+            if (!ticket.cancelled) done(exists && generation == atomic_load(&sg_clearGeneration) ? local : nil);
+        });
+    });
+    ticket.onCancel = ^{ dispatch_block_cancel(read); };
+    dispatch_async(SGMotionStoreQueue(), read);
+    return ticket;
 }
 
 SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file)) {
@@ -278,10 +295,10 @@ SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file)) {
         [active.task cancel];
     };
     if (joined) return ticket;
-    dispatch_async(storeQueue(), ^{
+    dispatch_async(SGMotionStoreQueue(), ^{
         NSURL *local = localFor(remote.absoluteString);
         BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:local.path];
-        if (exists) handOff(local);
+        if (exists) handOff(local, remote);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (sg_downloads[remote] != owner) return;
             owner.local = local;
@@ -345,6 +362,7 @@ static void trim(void) {
     NSUInteger count = files.count;
     uint64_t bytes = 0;
     for (NSURL *file in files) bytes += clipBytes(file);
+    sg_trimPending = NO;
     if (count <= kFiles && bytes <= kStoreBytes) return;
     NSArray *oldestFirst = [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
         NSDate *left = nil, *right = nil;
@@ -360,10 +378,11 @@ static void trim(void) {
         bytes -= size;
         if (count <= kFiles && bytes <= kStoreBytes) break;
     }
+    sg_trimPending = count > kFiles || bytes > kStoreBytes;
 }
 
 void SGMotionStoreBytes(void (^done)(uint64_t bytes)) {
-    dispatch_async(storeQueue(), ^{
+    dispatch_async(SGMotionStoreQueue(), ^{
         uint64_t total = 0;
         for (NSURL *file in ownedClips(NULL)) total += clipBytes(file);
         dispatch_async(dispatch_get_main_queue(), ^{ done(total); });
@@ -372,6 +391,7 @@ void SGMotionStoreBytes(void (^done)(uint64_t bytes)) {
 
 void SGMotionStoreClear(void (^done)(BOOL complete)) {
     atomic_fetch_add(&sg_clearGeneration, 1);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGMotionLocalAvailabilityChanged object:nil];
     // A download from before the clear may not land afterwards, nor may a request after it join one:
     // its consumers get nothing and the next request fetches again.
     NSArray<SGMotionDownload *> *stale = sg_downloads.allValues;
@@ -388,7 +408,7 @@ void SGMotionStoreClear(void (^done)(BOOL complete)) {
             if (completion) completion(nil);
         }
     }
-    dispatch_async(storeQueue(), ^{
+    dispatch_async(SGMotionStoreQueue(), ^{
         NSError *listing = nil;
         BOOL complete = YES;
         for (NSURL *file in ownedClips(&listing)) {

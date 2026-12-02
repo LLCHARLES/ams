@@ -1,4 +1,5 @@
 #import "SGRHeaderClip.h"
+#import "SGRAnimatedCovers.h"
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 
@@ -72,6 +73,7 @@ static char kReplica, kFrame;
 @implementation SGRHeaderClip {
     void (^_appearance)(BOOL, BOOL);
     AVQueuePlayer *_player;
+    NSObject *_claim;
     AVPlayerLooper *_looper;
     AVPlayerItem *_replica;
     AVPlayerItemVideoOutput *_output;
@@ -113,6 +115,7 @@ static char kReplica, kFrame;
     _replica = nil;
     _looper = nil;
     _player = nil;
+    if (_claim) { [SGRExtraCovers() claim:_claim active:NO]; _claim = nil; }
 }
 
 - (void)invalidate {
@@ -259,6 +262,8 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     // A hold needs a static frame, not a running clock. A saved frame
     // already provides it; otherwise prepare the first frame paused.
     if (!_player && active && (_mayPlay || !_layer.contents)) {
+        _claim = [NSObject new];
+        [SGRExtraCovers() claim:_claim active:YES];
         _player = [AVQueuePlayer new];
         _player.muted = YES;
         _player.preventsDisplaySleepDuringVideoPlayback = NO;

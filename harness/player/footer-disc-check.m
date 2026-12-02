@@ -80,7 +80,7 @@ UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image;
 SGRAccentToken *SGRAccentImageSource(UIImage *image) { return nil; }
 UIColor *SGRPlayerImageInk(UIImage *image) { return nil; }
 #endif
-void SGRPlayerShowQueue(UIView *from) {}
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 
 #pragma mark - Spotify's glyph view, a stand-in
 
@@ -252,7 +252,7 @@ static CGPoint holeMiddle(Pixels shape, Pixels *outside, CGPoint middle) {
 }
 
 // A point of the disc the glyph does not cover, for the disc's own color.
-static CGPoint discPoint(Pixels shape, UIView *disc, UIView *root) {
+static CGPoint discPoint(Pixels shape, Pixels *otherShape, UIView *disc, UIView *root) {
     CGPoint middle = [root convertPoint:CGPointMake(CGRectGetMidX(disc.bounds), CGRectGetMidY(disc.bounds)) fromView:disc];
     for (CGFloat r = 10; r < 17; r += 0.5) {
         for (int step = 0; step < 32; step++) {
@@ -261,7 +261,8 @@ static CGPoint discPoint(Pixels shape, UIView *disc, UIView *root) {
             BOOL clear = YES;
             int x = (int)floor(point.x * kScale), y = (int)floor(point.y * kScale);
             for (int dy = -3; dy <= 3 && clear; dy++)
-                for (int dx = -3; dx <= 3 && clear; dx++) clear = !covered(shape, x + dx, y + dy) && shape.bytes[((size_t)(y + dy) * shape.width + x + dx) * 4 + 3] == 0;
+                for (int dx = -3; dx <= 3 && clear; dx++)
+                    clear = !touched(shape, x + dx, y + dy) && !(otherShape && touched(*otherShape, x + dx, y + dy));
             if (clear) return point;
         }
     }
@@ -351,7 +352,7 @@ static BOOL holeShowsBackdrop(UIView *root, UIView *drawn, UIView *disc, CGPoint
     rgbOf(backdrop, bg);
     over(bg, 255, 0.46, discWant);
     Pixels p = scene(root), shape = shapeOf(drawn, root);
-    CGPoint inDisc = discPoint(shape, disc, root);
+    CGPoint inDisc = discPoint(shape, NULL, disc, root);
     const uint8_t *pixel = at(p, hole), *discPixel = at(p, inDisc);
     int black, shown, total;
     countDisc(p, disc, root, bg, &black, &shown, &total);
@@ -408,7 +409,6 @@ static void runChecks(UIWindow *window) {
     CGPoint middle = [root convertPoint:CGPointMake(CGRectGetMidX(lyrics.glyph.bounds), CGRectGetMidY(lyrics.glyph.bounds)) fromView:lyrics.glyph];
     Pixels shape = shapeOf(lyrics.glyph, root);
     CGPoint hole = holeMiddle(shape, NULL, middle);
-    free(shape.bytes);
     holeShowsBackdrop(root, lyrics.glyph, disc, hole, blue, @"blue");
     holeShowsBackdrop(root, lyrics.glyph, disc, hole, gray, @"gray");
 
@@ -448,7 +448,7 @@ static void runChecks(UIWindow *window) {
               [NSString stringWithFormat:@"contrast: the glyph is black on the disc %@", described(pixel)]);
         check(disc.layer.mask.contents == nil && disc.layer.mask.cornerRadius == 19, @"contrast: the mask is the whole round");
         Pixels s = shapeOf(lyrics.glyph, root);
-        const uint8_t *white = at(p, discPoint(s, disc, root));
+        const uint8_t *white = at(p, discPoint(s, NULL, disc, root));
         check(white[0] > 250 && white[1] > 250 && white[2] > 250, [NSString stringWithFormat:@"contrast: the disc is white %@", described(white)]);
         free(s.bytes);
         free(p.bytes);
@@ -466,16 +466,26 @@ static void runChecks(UIWindow *window) {
     holeShowsBackdrop(root, lyrics.glyph, disc, hole, blue, @"contrast off, blue");
 
     // 5. Off: the disc gone, the glyph in the rest ink.
+    Pixels on = scene(root);
     sg_lyricsOpen = NO;
     SGRPlayerLyricsChanged();
     check(disc.alpha == 0, [NSString stringWithFormat:@"off: the disc is gone (alpha %.2f)", disc.alpha]);
     check([lyrics.glyph.tintColor isEqual:rest], [NSString stringWithFormat:@"off: the glyph is in the rest ink %@", lyrics.glyph.tintColor]);
     {
-        CGFloat bg[3];
+        CGFloat bg[3], ink[3];
         rgbOf(blue, bg);
+        over(bg, 255, 0.46, ink);
         Pixels p = scene(root);
-        const uint8_t *pixel = at(p, hole);
-        check(near(pixel, bg, 3), [NSString stringWithFormat:@"off: no disc over the backdrop at the hole %@", described(pixel)]);
+        Pixels outline = shapeOf(lyrics.glyph, root);
+        CGPoint point = discPoint(outline, &shape, disc, root);
+        const uint8_t *onPixel = at(on, point);
+        check(near(onPixel, ink, 4), [NSString stringWithFormat:@"on: the off-state sample %@ carried disc ink (%.0f, %.0f, %.0f)",
+                                      described(onPixel), ink[0], ink[1], ink[2]]);
+        const uint8_t *pixel = at(p, point);
+        check(near(pixel, bg, 3), [NSString stringWithFormat:@"off: no disc over the backdrop %@", described(pixel)]);
+        free(outline.bytes);
+        free(shape.bytes);
+        free(on.bytes);
         free(p.bytes);
     }
 

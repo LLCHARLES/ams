@@ -556,7 +556,7 @@ static void askCatalogJSON(NSString *address, BOOL renew, void (^done)(NSDiction
 
 static void askCatalog(NSString *address, NSString *path, BOOL renew, void (^done)(NSArray *, BOOL)) {
     askCatalogJSON(address, renew, ^(NSDictionary *json, NSInteger status) {
-        BOOL answered = status == 200;
+        BOOL answered = status == 200 && json != nil;
         id found = dig(json, path);
         done(answered ? ([found isKindOfClass:NSArray.class] ? found : @[]) : nil, answered);
     });
@@ -570,12 +570,12 @@ static void search(NSString *type, NSString *term, NSString *extend, BOOL renew,
 
 // Runs `look` once per key and launch. `look` calls `answer` exactly once; `keep` is NO for a failure
 // worth asking again.
-static void lookUp(NSString *key, void (^done)(id value), void (^look)(void (^answer)(id value, BOOL keep))) {
+static void lookUpWithStatus(NSString *key, void (^done)(id value, BOOL definitive), void (^look)(void (^answer)(id value, BOOL keep))) {
     setUp();
-    if (!sg_kept) { done(nil); return; }
+    if (!sg_kept) { done(nil, NO); return; }
     id kept = sg_kept[key];
     if (kept) {
-        done(kept == NSNull.null ? nil : kept);
+        done(kept == NSNull.null ? nil : kept, YES);
         return;
     }
     NSMutableArray *waiting = sg_waiting[key];
@@ -594,8 +594,12 @@ static void lookUp(NSString *key, void (^done)(id value), void (^look)(void (^an
                       || ([key hasPrefix:@"album-records\n"] && [value isKindOfClass:NSArray.class]))) keepAlbumAnswer(key, value);
             [sg_waiting removeObjectForKey:key];
         }
-        for (void (^caller)(id) in [callers copy]) caller(value);
+        for (void (^caller)(id, BOOL) in [callers copy]) caller(value, keep);
     });
+}
+
+static void lookUp(NSString *key, void (^done)(id value), void (^look)(void (^answer)(id value, BOOL keep))) {
+    lookUpWithStatus(key, ^(id value, BOOL definitive) { done(value); }, look);
 }
 
 #pragma mark - album covers
@@ -685,9 +689,12 @@ void SGAlbumCoverEditions(NSString *artist, NSString *album, void (^done)(NSArra
     });
 }
 
+static NSString *editionKey(NSString *store, NSString *identifier, CGFloat pixels) {
+    return [NSString stringWithFormat:@"album\nedition\n%@\n%@\n%.0f", store, identifier, pixels];
+}
 static void requestEditionFile(SGMotionTicket *ticket, NSString *store, NSString *identifier, CGFloat pixels,
                                NSUInteger generation, NSURL *failed, void (^done)(NSURL *)) {
-    NSString *key = [NSString stringWithFormat:@"album\nedition\n%@\n%@\n%.0f", store, identifier, pixels];
+    NSString *key = editionKey(store, identifier, pixels);
     setUp();
     BOOL reused = sg_kept[key] != nil;
     lookUp(key, ^(NSURL *remote) {
@@ -1062,13 +1069,19 @@ static NSArray *inYear(NSArray *records, NSNumber *year) {
 
 static NSString *identifierKey(NSString *uri) { return [@"album\nverified4\n" stringByAppendingString:uri]; }
 
-static NSURL *verifiedClip(NSString *uri) {
-    if (!SGSpotifyValidURI(uri, @"album")) return nil;
-    NSString *key = identifierKey(uri);
+static NSURL *cachedAddress(NSString *key) {
     id kept = sg_kept[key];
     if ([kept isKindOfClass:NSURL.class]) return kept;
     NSString *url = sg_albumAnswers[key][@"url"];
     return url.length ? [NSURL URLWithString:url] : nil;
+}
+static NSURL *verifiedClip(NSString *uri) {
+    return SGSpotifyValidURI(uri, @"album") ? cachedAddress(identifierKey(uri)) : nil;
+}
+NSURL *SGMotionCachedAlbumAddress(NSString *uri, NSDictionary *edition, CGFloat pixels) {
+    if (!edition && !SGMotionAppleMusicOn()) return nil;
+    setUp();
+    return edition ? cachedAddress(editionKey(edition[@"storefront"], edition[@"id"], pixels)) : verifiedClip(uri);
 }
 
 static void identifierCover(NSString *uri, NSString *album, NSString *track, CGFloat pixels, void (^done)(NSURL *, SGMotionIdentifierOutcome)) {
@@ -1135,6 +1148,7 @@ static void keepDownloadedRelease(NSString *uri, NSURL *remote) {
     if (![sg_kept[key] isEqual:remote]) {
         keepValue(key, remote);
         keepAlbumAnswer(key, remote);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGMotionLocalAvailabilityChanged object:uri];
     }
 }
 
@@ -1478,16 +1492,20 @@ static NSURL *logoURL(id logo, CGFloat pixels) {
 }
 
 void SGMotionArtistLogo(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo)) {
+    SGMotionArtistLogoLookup(artist, pixels, ^(UIImage *logo, BOOL definitive) { done(logo); });
+}
+
+void SGMotionArtistLogoLookup(NSString *artist, CGFloat pixels, void (^done)(UIImage *logo, BOOL definitive)) {
     if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ SGMotionArtistLogo(artist, pixels, done); });
+        dispatch_async(dispatch_get_main_queue(), ^{ SGMotionArtistLogoLookup(artist, pixels, done); });
         return;
     }
     NSString *artistKey = SGMotionNameKey(artist);
     if (!artistKey.length) {
-        done(nil);
+        done(nil, YES);
         return;
     }
-    lookUp([@"logo\n" stringByAppendingString:artistKey], ^(UIImage *logo) { done(logo); }, ^(void (^answer)(id, BOOL)) {
+    lookUpWithStatus([@"logo\n" stringByAppendingString:artistKey], done, ^(void (^answer)(id, BOOL)) {
         artistRecords(artist, ^(NSArray *found) {
             if (!found) {
                 answer(nil, NO);
@@ -1506,7 +1524,7 @@ void SGMotionArtistLogo(NSString *artist, CGFloat pixels, void (^done)(UIImage *
                 return;
             }
             fetch(requestFor(url), ^id(NSData *data) { return [UIImage imageWithData:data]; }, ^(UIImage *logo, NSInteger status) {
-                answer(logo, status == 200);
+                answer(logo, logo != nil && status == 200);
             });
         });
     });

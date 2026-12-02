@@ -3,30 +3,41 @@
 // Shared/Navigation/Links.h). SGRBridges.h names the hook and why it is the one.
 #import "Core/SGCore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
+#import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "SGRBridges.h"
 #import "SGRField.h"
 #include <stdatomic.h>
 #import "SGRedesign.h"
 #import "SGRRestyle.h"
+#import "SGRAnimatedCovers.h"
 
 #pragma mark - now playing artwork
 
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"spotifyglass.redesign.nowPlayingArtworkDidChange";
 
-// The picture published, the track it was published for, the picture it is (its key) and how it was had.
-static UIImage *sg_artwork;
-static NSString *sg_artworkURI, *sg_artworkKey;
-static SGRArtworkQuality sg_artworkQuality;
-static NSUInteger sg_artworkSerial;
-// The playing track and the picture its metadata names.
-static NSString *sg_wantedURI, *sg_wantedKey;
-// Every picture published, held weakly, with the key it was published as. A view still showing one of
-// these while another picture is wanted is showing the last track's.
-static NSMapTable<UIImage *, NSString *> *sg_published;
+@interface SGRWantedArtwork : NSObject
+@property(nonatomic, copy) NSString *track, *album, *source, *revision;
+@property(nonatomic, copy) NSSet<NSString *> *metadataKeys;
+@property(nonatomic) unsigned long generation;
+@end
+@implementation SGRWantedArtwork
+@end
+
+@interface SGRDisplayedArtwork : NSObject
+@property(nonatomic, copy) NSString *track, *album, *source, *revision, *identity;
+@property(nonatomic) SGRArtworkQuality quality;
+@property(nonatomic, strong) UIImage *image;
+@end
+@implementation SGRDisplayedArtwork
+@end
+
+static SGRWantedArtwork *wanted;
+static SGRDisplayedArtwork *displayed;
+static __weak UIImageView *sg_barCover;
 static NSURLSessionDataTask *sg_fetch;
 static atomic_ulong sg_fetchGeneration;
-static BOOL sg_pendingFetch, sg_resignedActive;
+static BOOL sg_resignedActive;
 
 static BOOL artworkIsActive(void) {
     return !sg_resignedActive && SGRArtworkAppIsActive();
@@ -39,7 +50,7 @@ static void cancelFetch(void) {
 }
 
 static BOOL canPublishFetch(unsigned long generation) {
-    return generation == atomic_load(&sg_fetchGeneration) && artworkIsActive();
+    return wanted && generation == wanted.generation && generation == atomic_load(&sg_fetchGeneration) && artworkIsActive();
 }
 
 // Retries of a fetch that failed, and how long before each.
@@ -65,40 +76,55 @@ static NSString *imageIDIn(id value) {
     return nil;
 }
 
+static NSString *choiceKey(NSString *album, NSString *token) {
+    return token ? [NSString stringWithFormat:@"choice:%@:%@", album, token] : nil;
+}
+
 // The picture a track names, largest first, and where it can be fetched from. A local file's cover the
 // user picked (Shared/LocalFiles) is a file of its own, named afresh for every new one, so its name is
 // the picture.
 static NSString *pictureOf(SPTPlayerTrack *track, NSURL **url) {
+    NSString *album = SGTrackAlbumURI(track);
+    NSURL *custom = SGAlbumCoverStillURL(album);
+    if (custom) {
+        if (url) *url = custom;
+        return choiceKey(album, custom.lastPathComponent);
+    }
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
     if (![metadata isKindOfClass:NSDictionary.class]) return nil;
     for (NSString *field in @[@"image_xlarge_url", @"image_large_url", @"image_url", @"image_small_url"]) {
         NSString *stored = SGLocalFileCoverInURL(metadata[field]);
         if (stored) {
             if (url) *url = [NSURL fileURLWithPath:stored];
-            return [@"local:" stringByAppendingString:stored.lastPathComponent];
+            return [@"local:" stringByAppendingString:stored];
         }
         NSString *value = metadata[field], *identifier = imageIDIn(value);
         if (!identifier) continue;
-        if (url) *url = [value hasPrefix:@"https://"] ? [NSURL URLWithString:value]
-                                                     : [NSURL URLWithString:[@"https://i.scdn.co/image/" stringByAppendingString:identifier]];
-        // Every size of one picture shares its last 24 digits; the first 16 are the size.
-        return identifier.length == 40 ? [identifier substringFromIndex:16] : identifier;
+        NSURL *remote = [value hasPrefix:@"https://"] ? [NSURL URLWithString:value]
+            : [NSURL URLWithString:[@"https://i.scdn.co/image/" stringByAppendingString:identifier]];
+        if (url) *url = remote;
+        return remote.absoluteString;
     }
     return nil;
 }
 
+static void display(SGRDisplayedArtwork *next) {
+    displayed = next;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+}
 static void publish(UIImage *image, NSString *key, SGRArtworkQuality quality) {
-    sg_artwork = image;
-    sg_artworkURI = sg_wantedURI;
-    sg_artworkKey = key;
-    sg_artworkQuality = quality;
-    sg_artworkSerial++;
-    [sg_published setObject:key forKey:image];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil userInfo:@{
-        @"image": image,
-        @"trackURI": sg_wantedURI ?: @"",
-        @"quality": @(quality),
-    }];
+    if (![wanted.source isEqual:key]) return;
+    if ([displayed.track isEqual:wanted.track] && [displayed.source isEqual:key] &&
+        (quality < displayed.quality || (quality == displayed.quality && image == displayed.image))) return;
+    SGRDisplayedArtwork *next = [SGRDisplayedArtwork new];
+    next.track = wanted.track;
+    next.album = wanted.album;
+    next.source = key;
+    next.revision = wanted.revision;
+    next.image = image;
+    next.quality = quality;
+    next.identity = quality == SGRArtworkQualityExact ? [key stringByAppendingString:@"#exact"] : NSUUID.UUID.UUIDString;
+    display(next);
 }
 
 static NSURLSession *artworkSession(void) {
@@ -118,6 +144,12 @@ static NSURLSession *artworkSession(void) {
 }
 
 // A stored cover is read and decoded off the main thread; there is nothing to try again.
+static void followPlayer(BOOL force);
+static void finishPicture(unsigned long generation, NSString *key, UIImage *image) {
+    if (!canPublishFetch(generation)) return;
+    followPlayer(NO);
+    if (canPublishFetch(generation)) publish(image, key, SGRArtworkQualityExact);
+}
 static void loadStoredPicture(NSString *key, NSURL *url) {
     unsigned long generation = atomic_load(&sg_fetchGeneration);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -129,7 +161,7 @@ static void loadStoredPicture(NSString *key, NSURL *url) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!canPublishFetch(generation)) return;
             if (!image) artworkLog(@"%@ not read, the screens stand in", key);
-            else if ([key isEqualToString:sg_wantedKey]) publish(image, key, SGRArtworkQualityExact);
+            else finishPicture(generation, key, image);
         });
     });
 }
@@ -156,14 +188,14 @@ static void fetchPicture(NSString *key, NSURL *url, NSUInteger attempt) {
                 artworkLog(@"%@ not fetched (%ld, %@), attempt %lu", key, (long)status, error.localizedDescription, (unsigned long)attempt + 1);
                 if (attempt + 1 >= kFetchAttempts) return;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFetchRetry * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (canPublishFetch(generation) && !([sg_artworkKey isEqualToString:key] && sg_artworkQuality == SGRArtworkQualityExact)) {
+                    if (canPublishFetch(generation) && !([displayed.track isEqual:wanted.track] && [displayed.source isEqual:key] && displayed.quality == SGRArtworkQualityExact)) {
                         fetchPicture(key, url, attempt + 1);
                     }
                 });
                 return;
             }
             artworkLog(@"%@ fetched %.0fx%.0f in %.0f ms", key, image.size.width, image.size.height, (CACurrentMediaTime() - started) * 1000);
-            publish(image, key, SGRArtworkQualityExact);
+            finishPicture(generation, key, image);
         });
     }];
     [sg_fetch resume];
@@ -174,82 +206,67 @@ static void fetchPicture(NSString *key, NSURL *url, NSUInteger attempt) {
 // replaces it. A cover picked in Edit info is named by the metadata and never gets here. NO when there
 // is none to publish.
 static BOOL publishLocalCover(void) {
-    if (![sg_wantedKey hasPrefix:@"track:"]) return NO;
+    if (![wanted.source hasPrefix:@"track:"]) return NO;
     BOOL isMetadata = NO;
     UIImage *cover = SGLocalFileFallbackCover(SGPlayerState().track, &isMetadata);
     if (!cover) return NO;
     SGRArtworkQuality quality = isMetadata ? SGRArtworkQualityExact : SGRArtworkQualityLow;
-    BOOL samePicture = [sg_wantedKey isEqualToString:sg_artworkKey];
-    if (samePicture && quality < sg_artworkQuality) return YES;
-    if (!samePicture || cover != sg_artwork || quality != sg_artworkQuality)
-        publish(cover, sg_wantedKey, quality);
+    publish(cover, wanted.source, quality);
     return YES;
 }
 
 // Brings the playing track's picture up to date with the player's state, and fetches a picture newly
 // wanted. Called on every state report and before any view read is believed, whichever comes first.
-static void followPlayer(void) {
+static void followPlayer(BOOL force) {
     SPTPlayerTrack *track = SGPlayerState().track;
     NSString *uri = SGURIString(track.URI);
+    if (displayed.revision && ![displayed.revision isEqual:SGAlbumCoverStillToken(displayed.album)]) display(nil);
     if (!uri) {
-        if (sg_wantedURI) cancelFetch();
-        sg_wantedURI = sg_wantedKey = nil;
+        [SGRExtraCovers() barImage:nil track:nil album:nil keys:nil];
+        if (wanted) cancelFetch();
+        wanted = nil;
+        SGAlbumCoverBindHost(sg_barCover, nil, nil);
         return;
     }
-    BOOL active = artworkIsActive();
-    BOOL resume = active && sg_pendingFetch;
-    // The same track is looked at again only while its metadata has named no picture yet.
-    if (!resume && (active || sg_pendingFetch) && [uri isEqualToString:sg_wantedURI] &&
-        ![sg_wantedKey hasPrefix:@"track:"]) return;
-    sg_wantedURI = uri;
+    NSString *album = SGTrackAlbumURI(track);
+    SGAlbumCoverBindHost(sg_barCover, uri, album);
     NSURL *url = nil;
-    // A track whose metadata names no picture is its own key: only the screens can show it then.
     NSString *key = pictureOf(track, &url) ?: [@"track:" stringByAppendingString:uri];
-    BOOL samePicture = [key isEqualToString:sg_wantedKey];
-    sg_wantedKey = key;
-    if (!active) {
-        if (!sg_pendingFetch || !samePicture) cancelFetch();
-        sg_pendingFetch = YES;
+    NSSet *keys = [NSSet setWithArray:SGAlbumCoverMetadataKeys(track.metadata)];
+    [SGRExtraCovers() barImage:sg_barCover track:uri album:album keys:keys];
+    if (!force && [wanted.track isEqual:uri] && (wanted.album == album || [wanted.album isEqual:album]) &&
+        [wanted.source isEqual:key] && [wanted.metadataKeys isEqual:keys]) {
+        if (artworkIsActive()) publishLocalCover();
         return;
     }
-    sg_pendingFetch = NO;
-    // Two tracks may name the same cover. Keep its pixels and quality, but publish who it now belongs
-    // to before either reuse path returns, including a return to an exact cover still on screen.
-    if (sg_artwork && [key isEqualToString:sg_artworkKey] && ![uri isEqualToString:sg_artworkURI])
-        publish(sg_artwork, key, sg_artworkQuality);
-    if (samePicture && !resume) return;
     cancelFetch();
-    if ([key isEqualToString:sg_artworkKey] && sg_artworkQuality == SGRArtworkQualityExact) return;
+    wanted = [SGRWantedArtwork new];
+    wanted.track = uri; wanted.album = album; wanted.source = key; wanted.metadataKeys = keys;
+    wanted.revision = [key hasPrefix:@"choice:"] ? url.lastPathComponent : nil;
+    wanted.generation = atomic_load(&sg_fetchGeneration);
+    if (!artworkIsActive()) return;
+    if ([key isEqual:displayed.source] && displayed.quality == SGRArtworkQualityExact) {
+        publish(displayed.image, key, SGRArtworkQualityExact);
+        return;
+    }
     if (url) fetchPicture(key, url, 0);
     else publishLocalCover();
 }
 
 void SGRSetNowPlayingArtwork(UIImage *image, NSString *trackURI, SGRArtworkQuality quality) {
-    if (!image || !trackURI || !artworkIsActive()) return;
-    followPlayer();
-    // Read for a track that is no longer playing.
-    if (![trackURI isEqualToString:sg_wantedURI]) return;
-    NSString *key = sg_wantedKey;
-    NSString *publishedAs = [sg_published objectForKey:image];
-    // The screen still shows a picture published for another one.
-    if (publishedAs && ![publishedAs isEqualToString:key]) {
-        artworkLog(@"%@ still on screen while %@ is wanted, not believed", publishedAs, key);
-        return;
-    }
-    if ([key isEqualToString:sg_artworkKey] && (image == sg_artwork || quality < sg_artworkQuality)) return;
-    publish(image, key, MIN(quality, SGRArtworkQualityHigh));
+    if (!image || !artworkIsActive()) return;
+    followPlayer(NO);
+    if (!wanted || wanted.revision || (trackURI && ![trackURI isEqual:wanted.track])) return;
+    NSString *digest = SGAlbumCoverDigest(image);
+    if (!(digest && [wanted.metadataKeys containsObject:digest]) &&
+        !(trackURI && [wanted.source hasPrefix:@"track:"])) return;
+    publish(image, wanted.source, MIN(quality, SGRArtworkQualityHigh));
 }
 
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
-    if (trackURI) *trackURI = sg_artworkURI;
-    // A fetched picture is known for what it is; one read off a screen is only what it looked like then,
-    // so each of those is a picture of its own and a field redraws it.
-    if (identity) {
-        *identity = !sg_artwork ? nil : sg_artworkQuality == SGRArtworkQualityExact
-            ? [sg_artworkKey stringByAppendingString:@"#exact"]
-            : [NSString stringWithFormat:@"%@#%lu", sg_artworkKey, (unsigned long)sg_artworkSerial];
-    }
-    return sg_artwork;
+    if (trackURI) *trackURI = displayed.track;
+    if (identity) *identity = displayed.identity;
+    return displayed.image;
 }
 
 // The player's reports, in the order they come.
@@ -257,8 +274,11 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
 @end
 
 @implementation SGRArtworkFollower
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    followPlayer(NO);
+}
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    followPlayer();
+    followPlayer(NO);
 }
 @end
 
@@ -269,58 +289,32 @@ static __weak UIView *sg_barView;
 
 static void publishBarArtwork(void) {
     if (!artworkIsActive()) return;
-    followPlayer();
-    if (publishLocalCover()) return;
     UIView *card = SGRFindByIdentifier(sg_barView, @"SPTNowPlayingBar", &kBarCardKey);
     UIView *holder = SGRFindByIdentifier(card, @"Encore.ImageView", &kBarImageKey);
     UIImageView *cover = nil;
     for (UIView *sub in holder.subviews) {
         if ([sub isKindOfClass:UIImageView.class]) cover = (UIImageView *)sub;
     }
-    UIImage *image = cover.image;
-    NSString *uri = SGURIString(SGPlayerState().track.URI);
-    if (!image || !uri) return;
-    SGRSetNowPlayingArtwork(image, uri, SGRArtworkQualityLow);
-}
-
-// The bar sets its picture without laying out when the image arrives. Check again after a track
-// change or activation while the bar catches up.
-@interface SGRBarArtworkWatcher : NSObject <SGPlayerStateObserver>
-- (void)invalidatePendingReads;
-@end
-
-@implementation SGRBarArtworkWatcher {
-    NSString *_track;
-    NSUInteger _generation;
-}
-
-- (void)invalidatePendingReads {
-    _generation++;
-    _track = nil;
-}
-
-- (void)playerStateDidChange:(SPTPlayerState *)state {
-    if (!artworkIsActive()) return;
-    NSString *track = SGURIString(state.track.URI);
-    if (!track || [track isEqualToString:_track]) return;
-    _track = track;
-    NSUInteger generation = ++_generation;
-    for (NSNumber *delay in @[@0, @0.3, @1, @2.5]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (generation != self->_generation || !artworkIsActive() ||
-                ![track isEqualToString:SGURIString(SGPlayerState().track.URI)]) return;
-            if (sg_artworkQuality == SGRArtworkQualityExact && [track isEqualToString:sg_artworkURI] &&
-                [sg_wantedKey isEqualToString:sg_artworkKey]) return;
-            publishBarArtwork();
-        });
+    if (sg_barCover != cover) {
+        UIImageView *old = sg_barCover;
+        sg_barCover = cover;
+        SGAlbumCoverBindHost(old, nil, nil);
     }
+    followPlayer(NO);
+    SGRSetNowPlayingArtwork(cover.image, nil, SGRArtworkQualityLow);
 }
-
-@end
-
-static SGRBarArtworkWatcher *sg_barWatcher;
 
 %group SGRBarArtworkHooks
+%hook UIImageView
+- (void)setImage:(UIImage *)image {
+    %orig;
+    if (SGFlag(SGRKeyAnimatedCoversEverywhere, NO)) {
+        if (NSThread.isMainThread) [SGRExtraCovers() imageChanged:self];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [SGRExtraCovers() imageChanged:self]; });
+    }
+    if (NSThread.isMainThread && self == sg_barCover) SGRSetNowPlayingArtwork(self.image, nil, SGRArtworkQualityLow);
+}
+%end
 %hook _TtC18NowPlaying_BarImpl27NowPlayingBarViewController
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -371,33 +365,29 @@ void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    // By pointer: two images of one picture are still two reads.
-    sg_published = [[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
-                                             valueOptions:NSPointerFunctionsStrongMemory capacity:16];
     // Ahead of the watchers, so the picture a track wants is known before any screen is read for it.
     sg_follower = [SGRArtworkFollower new];
     SGAddPlayerStateObserver(sg_follower);
-    sg_barWatcher = [SGRBarArtworkWatcher new];
-    SGAddPlayerStateObserver(sg_barWatcher);
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if ([note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+        if (NSThread.isMainThread) followPlayer(NO);
+        else dispatch_async(dispatch_get_main_queue(), ^{ followPlayer(NO); });
+    }];
     [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_resignedActive = YES;
-        [sg_barWatcher invalidatePendingReads];
-        sg_pendingFetch = YES;
         cancelFetch();
     }];
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_resignedActive = NO;
-        followPlayer();
-        [sg_barWatcher playerStateDidChange:SGPlayerState()];
+        followPlayer(YES);
+        publishBarArtwork();
     }];
     // A cover picked or removed for the local file playing changes the picture with no new track, so the
     // track is looked at again. Posted on the main thread.
     [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
-        if (![note.object isEqual:sg_wantedURI]) return;
-        sg_wantedURI = nil;
-        followPlayer();
+        if ([note.object isEqual:wanted.track]) followPlayer(YES);
     }];
     %init(SGRBarArtworkHooks);
     SGRequireClasses(@[@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController"]);
