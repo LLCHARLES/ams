@@ -2,6 +2,19 @@
 #import "Core/SGCore.h"
 #import "PlayerState.h"
 #import <os/lock.h>
+#import <stdatomic.h>
+#import <math.h>
+
+static _Atomic uint64_t sg_reportIngress;
+static os_unfair_lock sg_sourceLock = OS_UNFAIR_LOCK_INIT;
+static _Atomic uint64_t sg_sourceDomain;
+static __weak id sg_reportingPlayer;
+static BOOL sg_platformReported, sg_identifiedSource;
+static uint64_t sg_publishedDomain, sg_publishedTicket, sg_fenceTicket;
+static double sg_publishedWall = NAN;
+static void publish(SPTPlayerState *state);
+
+#ifndef SG_PLAYER_REPORT_FIXTURE
 
 NSString *SGURIString(id uri) {
     if ([uri isKindOfClass:NSString.class]) return uri;
@@ -46,8 +59,6 @@ static SPTPlayerState *sg_playerState;
 static __weak id sg_playerInstance;
 static NSString *sg_stateKey;
 static NSString *sg_upNextURI, *sg_upNextCurrentURI;
-// Set once the now playing platform has reported; the mod's own observer on the player stands down.
-static BOOL sg_platformReported = NO;
 
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     if (!observer) return;
@@ -90,24 +101,89 @@ static void publish(SPTPlayerState *state) {
     sg_stateKey = key;
     for (id<SGPlayerStateObserver> observer in sg_stateObservers.allObjects) [observer playerStateDidChange:state];
 }
+#endif
 
-static void report(id state, BOOL platform) {
-    if (![state isKindOfClass:objc_getClass("SPTPlayerState")]) return;
-    dispatch_block_t apply = ^{
-        if (platform) sg_platformReported = YES;
-        else if (sg_platformReported) return;
-        publish(state);
-    };
+static void publishReport(id player, SPTPlayerState *state, uint64_t domain, uint64_t ticket) {
+    if (domain != atomic_load(&sg_sourceDomain)) return;
+    if (domain != sg_publishedDomain) {
+        sg_publishedDomain = domain;
+        sg_fenceTicket = sg_publishedTicket = 0;
+        sg_publishedWall = NAN;
+    }
+    if (ticket <= sg_fenceTicket) return;
+    double wall = state.timestamp ? state.timestamp.timeIntervalSinceReferenceDate : NAN;
+    BOOL newer = ticket > sg_publishedTicket;
+    BOOL conflict = isfinite(wall) && isfinite(sg_publishedWall) && wall != sg_publishedWall && (wall > sg_publishedWall) != newer;
+    if (conflict && [player respondsToSelector:@selector(state)]) {
+        uint64_t fence = atomic_load(&sg_reportIngress);
+        id current = [(id<SPTPlayer>)player state];
+        if (domain != atomic_load(&sg_sourceDomain) || sg_publishedTicket > fence || sg_fenceTicket >= fence) return;
+        if ([current isKindOfClass:objc_getClass("SPTPlayerState")]) {
+            sg_fenceTicket = sg_publishedTicket = fence;
+            SPTPlayerState *snapshot = current;
+            sg_publishedWall = snapshot.timestamp ? snapshot.timestamp.timeIntervalSinceReferenceDate : NAN;
+            if (snapshot != SGPlayerState()) publish(snapshot);
+            return;
+        }
+    }
+    if (!newer) return;
+    sg_publishedTicket = ticket;
+    sg_publishedWall = wall;
+    publish(state);
+}
+
+static dispatch_block_t captureReport(id player, id state, BOOL platform) {
+    if (![state isKindOfClass:objc_getClass("SPTPlayerState")]) return nil;
+    os_unfair_lock_lock(&sg_sourceLock);
+    if (!platform && sg_platformReported) {
+        os_unfair_lock_unlock(&sg_sourceLock);
+        return nil;
+    }
+    if ((platform && !sg_platformReported) || (player && sg_identifiedSource && player != sg_reportingPlayer)) {
+        ++sg_sourceDomain;
+        sg_reportingPlayer = nil;
+        sg_identifiedSource = NO;
+    }
+    if (platform) sg_platformReported = YES;
+    if (player) {
+        sg_reportingPlayer = player;
+        sg_identifiedSource = YES;
+    }
+    uint64_t domain = sg_sourceDomain;
+    uint64_t ticket = atomic_fetch_add(&sg_reportIngress, 1) + 1;
+    os_unfair_lock_unlock(&sg_sourceLock);
+    return ^{ publishReport(player, state, domain, ticket); };
+}
+
+static void deliverReport(dispatch_block_t apply) {
+    if (!apply) return;
     if (NSThread.isMainThread) apply();
     else dispatch_async(dispatch_get_main_queue(), apply);
 }
 
+static void report(id player, id state, BOOL platform) {
+    deliverReport(captureReport(player, state, platform));
+}
+
+static void platformCallback(id player, id state, dispatch_block_t original) {
+    dispatch_block_t captured = captureReport(player, state, YES);
+    original();
+    deliverReport(captured);
+}
+
+#ifdef SG_PLAYER_REPORT_FIXTURE
+void SGRHarnessPlatformCallback(id player, id state, dispatch_block_t original) {
+    platformCallback(player, state, original);
+}
+#endif
+
+#ifndef SG_PLAYER_REPORT_FIXTURE
 @interface SGPlayerObserver : NSObject
 @end
 
 @implementation SGPlayerObserver
 - (void)player:(id)player stateDidChange:(id)state {
-    report(state, NO);
+    report(player, state, NO);
 }
 @end
 
@@ -120,12 +196,11 @@ id SGPlayer(void) {
 
 %hook _TtC23NowPlaying_PlatformImpl28StatefulPlayerImplementation
 - (void)player:(id)player stateDidChange:(id)state {
-    %orig;
+    platformCallback(player, state, ^{ %orig(player, state); });
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SGLog(@"player state: from %@, a %@, on the main thread %d", [player class], [state class], NSThread.isMainThread);
     });
-    report(state, YES);
 }
 %end
 
@@ -144,7 +219,7 @@ id SGPlayer(void) {
             sg_ownObserver = [SGPlayerObserver new];
             [(id<SPTPlayer>)player addPlayerObserver:sg_ownObserver];
             id state = [player respondsToSelector:@selector(state)] ? [(id<SPTPlayer>)player state] : nil;
-            if (state) report(state, NO);
+            if (state) report(player, state, NO);
         });
     }
     os_unfair_lock_unlock(&lock);
@@ -224,3 +299,4 @@ static SGPlayerConnectObserver *sg_connectObserver;
         method_getNumberOfArguments(local) != 2 || method_getNumberOfArguments(add) != 3) return;
     %init(SGPlayerConnectLocationHooks);
 }
+#endif

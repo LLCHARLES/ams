@@ -116,6 +116,13 @@ Chip text is laid out before checking its bounds.
 98%, 99.5% and 100% in both directions, tap-to-seek at those splits, and the held rail. It runs without artwork
 so the translucent-ink expectations have no changing backdrop.
 
+`python3 harness/player/ui-check.py rail-tail` models Spotify 9.2.0 build 920002054's receiver fields. It freezes
+position writes 2.1 pt from the end, delivers incoming models and equal maximum setters, then advances a controlled
+monotonic clock and fires the tail display-link double. It checks the rendered split before layout, including the
+endpoint, pause, handoff, backward seek and release. Cold opens and remounts stay on the native cut until a
+suppressed advancing update reaches that mount. `python3 harness/player/rail-mutation-check.py UDID`
+runs its mutations on a booted simulator. Neither check measures Spotify's on-device model delivery cadence.
+
 `python3 harness/player/ui-check.py share share-system` links the real `ShareCards.m` and
 `LyricCardPicker.m`. It shares a song card, shares a lyric card through the picker's action,
 and launches a fresh process for a plain UIKit text share. It checks card pixel dimensions

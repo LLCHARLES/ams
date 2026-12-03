@@ -25,7 +25,7 @@ can be given. `SGRedesignAvailable()` (`Core/SGUIMode.h`) says whether this OS h
 redesign runs only after a warning that it is untested there (`SGKeyRedesignUntested`, stored by
 `SGSetRedesignedUI` in `App/Pages.m`), and a launch with it that hangs (issue #37) is followed by one in
 the native look with both switches off. All supported Spotify IPAs require iOS 16.1, the native look's
-floor. Retrine supports Spotify 9.1.90, 9.2.0 and 9.2.2; 9.2.0 is the release base (`SGSpotifyMadeFor`).
+floor. Retrine supports Spotify 9.1.90, 9.2.0 and 9.2.2; 9.2.2 is the release base (`SGSpotifyMadeFor`).
 Pixie admits all three; 9.2.2's profile (Eevee `8c08046`) was checked on a phone.
 Other versions get the generic install warning, not a launch block. A new version goes in one of the two lists
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text
@@ -76,7 +76,7 @@ Rules:
   remain Go-free by default. At runtime it stays off until a profile is imported or a proxy saved,
   explicitly enabled and the app restarted. It is not a leak-proof or device-wide VPN; see
   `docs/wireguard.md` for uncovered paths and the enforcement lost with `WIREGUARD=0`.
-- Handing over an IPA: shared builds include Pixie (`make release`, `out/retrine-<version>-pixie.ipa` on 9.2.0).
+- Handing over an IPA: shared builds include Pixie (`make release`, `out/retrine-<version>-pixie.ipa` on 9.2.2).
   Upload it with `rclone copy <ipa> dropbox:Vitrine/` (the shared folder keeps its name, so existing links stay
   valid), confirm it with `rclone check <ipa> dropbox:Vitrine/ --one-way`, and give the `rclone link` URL with `dl=0`
   changed to `dl=1`. Then delete that IPA from `out/` (leave `out/extension/`, the extension build cache). Never

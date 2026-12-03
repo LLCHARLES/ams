@@ -191,6 +191,8 @@ HARNESSES = [
      "run": "sh harness/player/volume-layout-check.sh"},
     {"name": "Player progress timers", "dir": "player", "theos": True,
      "run": "sh harness/player/progress-check.sh"},
+    {"name": "Player progress tail", "dir": "player", "theos": True, "simulator": True,
+     "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py rail-tail"},
     {"name": "Player backdrop ink", "dir": "player",
      "run": "sh harness/player/backdrop-ink-check.sh"},
     {"name": "Player motion lifecycle", "dir": "player",

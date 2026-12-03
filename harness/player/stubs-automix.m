@@ -6,6 +6,20 @@
 #import "Shared/Player/PlayerState.h"
 #import "Core/SGPrefs.h"
 
+static void (^sg_enqueueReport)(dispatch_block_t);
+void SGRHarnessDeferReports(void (^enqueue)(dispatch_block_t)) { sg_enqueueReport = enqueue; }
+static void enqueueReport(dispatch_queue_t queue, dispatch_block_t apply) {
+    if (sg_enqueueReport) sg_enqueueReport(apply);
+    else dispatch_async(queue, apply);
+}
+#define dispatch_async enqueueReport
+#define SG_PLAYER_REPORT_FIXTURE
+#import "Shared/Player/PlayerState.x"
+#undef dispatch_async
+extern void SGRHarnessReport(SPTPlayerState *state);
+static void publish(SPTPlayerState *state) { SGRHarnessReport(state); }
+void SGRHarnessSourceReport(id player, id state, BOOL platform) { report(player, state, platform); }
+
 @implementation SGTransitionFacts
 + (instancetype)sgr_harnessFrom:(NSString *)fromURI to:(NSString *)toURI kind:(SGTransitionKind)kind known:(BOOL)known
                        outStart:(double)outStart outEnd:(double)outEnd inStart:(double)inStart inEnd:(double)inEnd {

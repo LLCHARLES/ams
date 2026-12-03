@@ -13,7 +13,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--udid", help="use this booted simulator instead of creating one")
-parser.add_argument("scenarios", nargs="+", choices=["settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "autoviz", "shuffle", "heat", "landscape-owner", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+parser.add_argument("scenarios", nargs="+", choices=["settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "autoviz", "shuffle", "heat", "landscape-owner", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
 args = parser.parse_args()
 
 def terminate(signum, frame):
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
             env = dict(os.environ, SIMCTL_CHILD_HARNESS_SCENARIO=scenario,
                        SIMCTL_CHILD_HARNESS_CANVAS_FILE=str(work / "clip.mp4"),
                        SIMCTL_CHILD_HARNESS_SQUARE_FILE=str(work / "square.mp4"))
-            if scenario in ("timerow", "volumebar", "sponsorblock"):
+            if scenario in ("timerow", "rail-tail", "volumebar", "sponsorblock"):
                 env["SIMCTL_CHILD_HARNESS_NO_ARTWORK"] = "1"
             app = subprocess.run([sys.executable, HERE.parent / "sim-launch.py", udid, "com.vojta.playerharness"],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env)

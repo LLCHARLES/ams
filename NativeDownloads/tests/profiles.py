@@ -40,7 +40,7 @@ class StaticProfile922(unittest.TestCase):
 
     def test_selection_shift_and_artifact(self):
         self.assertEqual(self.profile,V9202)
-        self.assertEqual(artifact_name("1.2.3",V9202),"retrine-1.2.3-pixie-spotify-9.2.2.ipa")
+        self.assertEqual(artifact_name("1.2.3",V9202),"retrine-1.2.3-pixie.ipa")
         with ZipFile(ROOT.parent/"ipa/Spotify-9.2.2.ipa") as archive,self.assertRaisesRegex(ValueError,"Jailbreak"):
             input_profile(archive,jailbreak=True)
         # Independent setter loads: 9.2.0's +0x2c8/+0x2c0/+0x2d8/+0x2d0/+0x2e0, each +0x80.
@@ -102,7 +102,7 @@ class StaticProfile(unittest.TestCase):
             input_profile(archive,require_enabled=False,jailbreak=True)
 
     def test_primary_compatibility_and_ordinary_artifact_names(self):
-        self.assertEqual(artifact_name("1.2.3",V9200),"retrine-1.2.3-pixie.ipa")
+        self.assertEqual(artifact_name("1.2.3",V9200),"retrine-1.2.3-pixie-spotify-9.2.0.ipa")
         self.assertEqual(artifact_name("1.2.3",V9190),"retrine-1.2.3-pixie-spotify-9.1.90.ipa")
         self.assertEqual(artifact_name("1.2.3"),"retrine-1.2.3.ipa")
 

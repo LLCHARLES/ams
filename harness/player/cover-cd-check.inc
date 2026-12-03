@@ -34,6 +34,7 @@ static void checkSpindlePixels(UIWindow *window, CGFloat slotSide) {
 extern dispatch_block_t SGRHarnessBeginCDMix(UIImage *);
 extern void SGRHarnessAdvanceCDMix(double);
 extern void SGRHarnessReport(SPTPlayerState *);
+extern void SGRHarnessSetTransition(SGTransitionFacts *);
 
 - (void)runCoverCDChecks {
     __block SGRPlayerCoverCDView *disc, *neighbor;
@@ -42,8 +43,12 @@ extern void SGRHarnessReport(SPTPlayerState *);
     __block UIImageView *nextHost;
     __block dispatch_block_t finishMix;
     __block UIView *stage;
-    __block UIView *fresh, *destination;
-    __block UIImage *outgoing;
+    __block UICollectionView *mapped;
+    __block SPTPlayerState *aState;
+    __block SGTransitionFacts *plan;
+    __block UIView *liveSleeve;
+    __block SGRPlayerCoverCDView *liveDisc, *fixedDisc;
+    __block CGRect fixedFrame;
     __block CGFloat blend;
     __block CGRect slot;
     __block CFTimeInterval paused;
@@ -57,10 +62,41 @@ extern void SGRHarnessReport(SPTPlayerState *);
         SGRPlayerCoverStyleChanged();
         [tilt layoutIfNeeded];
     };
-    void (^scrollOffscreen)(void) = ^{
-        testProgrammaticScroll = YES;
-        pager.contentOffset = CGPointMake(CGRectGetWidth(pager.bounds), 0);
-        HARNESS_CHECK(stage.superview == tilt && !CGRectIntersectsRect(self.window.bounds, [stage convertRect:stage.bounds toView:self.window]));
+    UIImage *red = solid(UIColor.redColor), *green = solid(UIColor.greenColor);
+    UIView *(^fixedStage)(void) = ^{ return firstOfClass(mapped.superview, @"SGRMixStageView"); };
+    BOOL (^centered)(NSInteger) = ^BOOL(NSInteger item) {
+        return [SGRPlayerObservePage(mapped).item isEqual:[NSIndexPath indexPathForItem:item inSection:0]];
+    };
+    void (^scrollTo)(CGFloat) = ^(CGFloat page) {
+        mapped.contentOffset = CGPointMake(page * mapped.bounds.size.width, 0);
+        [mapped layoutIfNeeded];
+    };
+    void (^prepareMix)(void) = ^{
+        SGRHarnessSetTransition(nil);
+        SGRHarnessSetTrack(@"spotify:track:beforeCDMix", nil, NO);
+        mapped = SGRHarnessNewMixPager(mapped ?: pager);
+        SGRHarnessAdvanceCDMix(8 - aState.position);
+        SGRHarnessReport(aState);
+    };
+    void (^enterLead)(void) = ^{
+        SGRHarnessSetTransition(plan);
+        SGRHarnessAdvanceCDMix(14.2 - aState.position);
+        SGRHarnessReport(aState);
+    };
+    void (^captureLease)(void) = ^{
+        stage = fixedStage();
+        liveSleeve = SGRPlayerObservePage(mapped).cover;
+        liveDisc = discIn(liveSleeve.superview);
+        fixedDisc = nil;
+        for (UIView *view in mapped.superview.subviews)
+            if ([view isKindOfClass:SGRPlayerCoverCDView.class]) fixedDisc = (id)view;
+        HARNESS_CHECK(stage.superview.superview == mapped.superview && !stage.userInteractionEnabled);
+        HARNESS_CHECK(liveSleeve.hidden && liveDisc.hidden && fixedDisc.artwork == red && rotor(fixedDisc).mask);
+        fixedFrame = [stage convertRect:stage.bounds toView:mapped.superview];
+    };
+    void (^expectStationary)(void) = ^{
+        HARNESS_CHECK(fixedStage() == stage && CGRectEqualToRect(fixedFrame, [stage convertRect:stage.bounds toView:mapped.superview]));
+        HARNESS_CHECK(fixedDisc.window && !fixedDisc.hidden && rotor(fixedDisc).speed == 1);
     };
     NSMutableArray *steps = [NSMutableArray arrayWithArray:@[
         @[PLAYER_GATE(tilt.window && bitmap.image && SGPlayerState().isPlaying && self.window.isKeyWindow &&
@@ -128,149 +164,107 @@ extern void SGRHarnessReport(SPTPlayerState *);
             SGRHarnessReport(SGPlayerState());
             HARNESS_CHECK(rotor(disc).speed == 0);
             testCoverDeceleration = NO;
-            finishMix = SGRHarnessBeginCDMix(nextHost.image);
+            testCoverTracking = NO;
+            finishMix = SGRHarnessBeginCDMix(green);
+            aState = SGPlayerState();
+            plan = SGAutoMixCurrentTransition();
+            mixPages = [SGRHarnessMixPages new];
+            mixPages.count = 2;
+            mixPages.configure = ^(UICollectionViewCell *item, NSInteger index) {
+                UIView *pageTilt = firstOfClass(item, NSStringFromClass(tilt.class));
+                if (!pageTilt) {
+                    pageTilt = box(item.contentView, tilt.class, [tilt convertRect:tilt.bounds toView:cell], nil);
+                    UIView *pageSleeve = box(pageTilt, sleeve.class, pageTilt.bounds, nil);
+                    box(pageSleeve, UIImageView.class, pageSleeve.bounds, @"Encore.ImageView");
+                }
+                ((UIImageView *)SGRFindByIdentifier(pageTilt, @"Encore.ImageView", NULL)).image = index ? green : red;
+                [pageTilt setNeedsLayout];
+            };
+            prepareMix();
         }],
-        @[PLAYER_GATE(firstOfClass(tilt, @"SGRMixStageView")), ^{
-            stage = firstOfClass(tilt, @"SGRMixStageView");
-            outgoing = disc.artwork;
-            bitmap.image = solid(UIColor.magentaColor);
-            HARNESS_CHECK(disc.artwork == outgoing);
-            scrollOffscreen();
+        @[PLAYER_GATE(centered(0)), enterLead],
+        @[PLAYER_GATE(fixedStage()), ^{
+            captureLease();
+            ((UIImageView *)firstOfClass(liveSleeve, @"UIImageView")).image = solid(UIColor.magentaColor);
+            HARNESS_CHECK(fixedDisc.artwork == red && liveDisc.artwork != red);
+            testProgrammaticScroll = YES;
+            scrollTo(0.5);
             blend = stage.subviews.lastObject.alpha;
             SGRHarnessAdvanceCDMix(0.6);
         }],
-        @[PLAYER_GATE(!stage.superview || stage.subviews.lastObject.alpha > blend), ^{
-            HARNESS_CHECK(stage.superview == tilt && disc.artwork == outgoing);
-            pager.contentOffset = CGPointZero;
-            testProgrammaticScroll = NO;
-            SGRHarnessReport(SGPlayerState());
-            HARNESS_CHECK(stage.superview == tilt && sleeve.alpha == 0 && nextSleeve.alpha == 1 && disc.artwork == outgoing);
-            scrollOffscreen();
-            blend = stage.subviews.lastObject.alpha;
-            SGRHarnessAdvanceCDMix(0.3);
-        }],
-        @[PLAYER_GATE(!stage.superview || stage.subviews.lastObject.alpha > blend), ^{
-            HARNESS_CHECK(stage.superview == tilt && disc.artwork == outgoing);
-            testProgrammaticScroll = NO;
-            SGRHarnessReport(SGPlayerState());
-            HARNESS_CHECK(stage.superview == nextTilt && nextSleeve.alpha == 0 && sleeve.alpha == 1);
-            HARNESS_CHECK(disc.artwork == bitmap.image && neighbor.artwork == nextHost.image);
-            testCoverTracking = NO;
+        @[PLAYER_GATE(!stage.window || stage.subviews.lastObject.alpha > blend), ^{
+            expectStationary();
+            HARNESS_CHECK(fixedDisc.artwork == red && liveDisc.hidden);
             finishMix();
         }],
-        @[PLAYER_GATE(!firstOfClass(nextTilt, @"SGRMixStageView")), ^{
-            HARNESS_CHECK(nextSleeve.alpha == 1 && rotor(neighbor).speed == 1);
+        @[PLAYER_GATE(!stage.window || stage.subviews.lastObject.alpha == 1), ^{
+            expectStationary();
+            UIImage *incoming = ((UIImageView *)stage.subviews.lastObject).image;
+            HARNESS_CHECK(incoming && fixedDisc.artwork == incoming && fixedDisc.artwork != red);
+            scrollTo(1);
+            testProgrammaticScroll = NO;
+            SGRHarnessReport(SGPlayerState());
+        }],
+        @[PLAYER_GATE(centered(1) && !stage.window), ^{
+            UIView *landed = SGRPlayerObservePage(mapped).cover;
+            SGRPlayerCoverCDView *cd = discIn(landed.superview);
+            HARNESS_CHECK(!fixedDisc.window && !liveSleeve.hidden && !liveDisc.hidden);
+            HARNESS_CHECK(!landed.hidden && !cd.hidden && cd.artwork == green && rotor(cd).mask && rotor(cd).speed == 1);
+        }]
+    ]];
+    for (NSString *reason in @[@"drag", @"deceleration", @"partial drag", @"partial deceleration", @"offscreen pager", @"unrelated track", @"reused sleeve", @"hidden pager", @"style off"]) {
+        [steps addObjectsFromArray:@[
+            @[PLAYER_GATE(!fixedStage()), prepareMix],
+            @[PLAYER_GATE(centered(0)), enterLead],
+            @[PLAYER_GATE(fixedStage()), ^{
+                captureLease();
+                testProgrammaticScroll = YES;
+                scrollTo([reason hasPrefix:@"partial "] ? 0.5 : 1);
+                blend = stage.subviews.lastObject.alpha;
+                SGRHarnessAdvanceCDMix(0.4);
+            }],
+            @[PLAYER_GATE(!stage.window || stage.subviews.lastObject.alpha > blend), ^{
+                expectStationary();
+                if ([reason hasSuffix:@"drag"]) testCoverDrag = YES;
+                else if ([reason hasSuffix:@"deceleration"]) testCoverDeceleration = YES;
+                else if ([reason isEqual:@"hidden pager"]) mapped.hidden = YES;
+                else if ([reason isEqual:@"offscreen pager"]) mapped.transform = CGAffineTransformMakeTranslation(2 * mapped.bounds.size.width, 0);
+                else if ([reason isEqual:@"style off"]) style(NO);
+                else if ([reason isEqual:@"reused sleeve"]) {
+                    [mapped reloadData];
+                    [mapped layoutIfNeeded];
+                    expectStationary();
+                    SGRHarnessSkipCommand();
+                }
+                else SGRHarnessSetTrack(@"spotify:track:unrelated", nil, NO);
+            }],
+            @[PLAYER_GATE(!stage.window), ^{
+                HARNESS_CHECK(!fixedDisc.window && !liveDisc.hidden && !liveSleeve.hidden);
+                SGRHarnessSetTrack(@"spotify:track:unrelated", nil, NO);
+                testProgrammaticScroll = testCoverDrag = testCoverDeceleration = NO;
+                mapped.transform = CGAffineTransformIdentity;
+                mapped.hidden = NO;
+            }]
+        ]];
+    }
+    [steps addObjectsFromArray:@[
+        @[PLAYER_GATE(!fixedStage()), ^{
+            [mapped.superview insertSubview:pager belowSubview:mapped];
+            [mapped removeFromSuperview];
+            mapped = nil;
+            mixPages = nil;
+            SGRHarnessSetTransition(nil);
+            SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), NO);
             pager.contentOffset = CGPointZero;
+            style(YES);
             layoutPager();
-            HARNESS_CHECK(rotor(disc).speed == 1);
+            disc = discIn(tilt);
             [self->_background viewWillDisappear:NO];
             [self->_background viewDidDisappear:NO];
             HARNESS_CHECK(!SGRPlayerIsVisible() && tilt.window && rotor(disc).speed == 0);
             [self->_background viewWillAppear:NO];
             [self->_background viewDidAppear:NO];
             HARNESS_CHECK(SGRPlayerIsVisible() && rotor(disc).speed == 1);
-        }]
-    ]];
-    dispatch_block_t exchangePages = ^{
-        CGRect from = cell.frame;
-        cell.frame = next.frame;
-        next.frame = from;
-    };
-    for (NSString *reason in @[@"drag", @"deceleration", @"partial drag", @"partial deceleration", @"offscreen pager", @"unrelated track", @"reused sleeve", @"hidden pager"]) {
-        [steps addObjectsFromArray:@[
-            @[PLAYER_GATE(rotor(disc).speed == 1), ^{ finishMix = SGRHarnessBeginCDMix(nextHost.image); }],
-            @[PLAYER_GATE(firstOfClass(tilt, @"SGRMixStageView")), ^{
-                stage = firstOfClass(tilt, @"SGRMixStageView");
-                outgoing = disc.artwork;
-                bitmap.image = solid(UIColor.blueColor);
-                if ([reason hasPrefix:@"partial "]) {
-                    testProgrammaticScroll = YES;
-                    pager.contentOffset = CGPointMake(pager.bounds.size.width / 2, 0);
-                } else scrollOffscreen();
-                blend = stage.subviews.lastObject.alpha;
-                SGRHarnessAdvanceCDMix(0.4);
-            }],
-            @[PLAYER_GATE(!stage.superview || stage.subviews.lastObject.alpha > blend), ^{
-                HARNESS_CHECK(stage.superview == tilt && disc.artwork == outgoing);
-                if ([reason hasPrefix:@"partial "]) {
-                    CGRect drawn = [stage convertRect:stage.bounds toView:self.window];
-                    HARNESS_CHECK(CGRectIntersectsRect(self.window.bounds, drawn) && !CGRectContainsRect(self.window.bounds, drawn));
-                }
-                if ([reason hasSuffix:@"drag"]) testCoverDrag = YES;
-                else if ([reason hasSuffix:@"deceleration"]) testCoverDeceleration = YES;
-                else if ([reason isEqual:@"hidden pager"]) pager.hidden = YES;
-                else if ([reason isEqual:@"offscreen pager"]) pager.transform = CGAffineTransformMakeTranslation(2 * pager.bounds.size.width, 0);
-                else if ([reason isEqual:@"reused sleeve"]) {
-                    exchangePages();
-                    HARNESS_CHECK(disc.artwork != bitmap.image);
-                    testProgrammaticScroll = NO;
-                    SGRHarnessReport(SGPlayerState());
-                    HARNESS_CHECK(stage.superview == tilt && sleeve.alpha == 0 && disc.artwork == bitmap.image);
-                    finishMix();
-                }
-                else SGRHarnessSetTrack(@"spotify:track:unrelated", nil, NO);
-            }],
-            @[PLAYER_GATE(!stage.superview), ^{
-                HARNESS_CHECK(sleeve.alpha == 1 && disc.artwork == bitmap.image);
-                if ([reason isEqual:@"reused sleeve"]) exchangePages();
-                if (![reason isEqual:@"hidden pager"]) SGRHarnessSetTrack(@"spotify:track:unrelated", nil, NO);
-                testProgrammaticScroll = testCoverDrag = testCoverDeceleration = NO;
-                pager.transform = CGAffineTransformIdentity;
-                pager.contentOffset = CGPointZero;
-                if ([reason isEqual:@"hidden pager"]) {
-                    // The blend is loaded and still in its window, but no sleeve is eligible.
-                    UIView *parent = tilt.superview;
-                    [tilt removeFromSuperview];
-                    fresh = box(parent, tilt.class, tilt.frame, nil);
-                    UIView *boxView = box(fresh, sleeve.class, fresh.bounds, nil);
-                    UIImageView *native = (id)box(boxView, UIImageView.class, boxView.bounds, @"Encore.ImageView");
-                    native.image = solid(UIColor.redColor);
-                    nextTilt.hidden = YES;
-                    destination = box(((UICollectionViewCell *)next).contentView, tilt.class, nextTilt.frame, nil);
-                    UIView *destSleeve = box(destination, sleeve.class, CGRectZero, nil);
-                    ((_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView *)destination).sleeveAwaitingLayout = destSleeve;
-                    UIImageView *destHost = (id)box(destSleeve, UIImageView.class, destination.bounds, @"Encore.ImageView");
-                    destHost.image = solid(UIColor.yellowColor);
-                    pager.hidden = NO;
-                    HARNESS_CHECK(!discIn(fresh) && !firstOfClass(fresh, @"SGRMixStageView"));
-                    [fresh layoutSubviews];
-                    UIView *firstStage = firstOfClass(fresh, @"SGRMixStageView");
-                    UIImage *firstPrint = native.image;
-                    native.image = solid(UIColor.greenColor);
-                    if (!firstStage || boxView.alpha != 0 || discIn(fresh).artwork != firstPrint)
-                        HARNESS_FAIL(@"first layout: stage %@, sleeve %.2f, disc %@, original %@, centered %d, pager %@, tilt %@",
-                                     firstStage, boxView.alpha, discIn(fresh).artwork, firstPrint, SGRPlayerShowingCover() == boxView,
-                                     NSStringFromCGRect(pager.bounds), NSStringFromCGRect([fresh convertRect:fresh.bounds toView:self.window]));
-                    testProgrammaticScroll = YES;
-                    pager.contentOffset = CGPointMake(pager.bounds.size.width, 0);
-                    HARNESS_CHECK(firstStage.superview == fresh && !discIn(destination) && CGRectIsEmpty(destSleeve.bounds));
-                    testProgrammaticScroll = NO;
-                    SGRHarnessReport(SGPlayerState());
-                    HARNESS_CHECK(firstStage.superview == destination && boxView.alpha == 1 && destSleeve.alpha == 0);
-                    HARNESS_CHECK(discIn(destination).artwork == destHost.image && discIn(fresh).artwork == native.image);
-                    stage = firstStage;
-                    blend = stage.subviews.lastObject.alpha;
-                    SGRHarnessAdvanceCDMix(0.2);
-                    return;
-                }
-                [tilt setNeedsLayout]; [tilt layoutIfNeeded];
-                layoutPager();
-            }]
-        ]];
-    }
-    [steps addObjectsFromArray:@[
-        @[PLAYER_GATE(!stage.superview || stage.subviews.lastObject.alpha > blend), ^{
-            HARNESS_CHECK(stage.superview == destination);
-            SGRHarnessSetTrack(@"spotify:track:unrelated", nil, NO);
-            HARNESS_CHECK(!stage.superview);
-            UIView *parent = fresh.superview;
-            [fresh removeFromSuperview];
-            [destination removeFromSuperview];
-            nextTilt.hidden = NO;
-            [parent addSubview:tilt];
-            pager.contentOffset = CGPointZero;
-            [tilt layoutIfNeeded];
-            layoutPager();
         }],
         @[PLAYER_GATE(rotor(disc).presentationLayer && fabs(rotor(disc).presentationLayer.transform.m12) > 0.01), ^{
             SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), YES);
@@ -365,11 +359,6 @@ extern void SGRHarnessReport(SPTPlayerState *);
             layoutPager();
             [nextTilt layoutIfNeeded];
             HARNESS_CHECK(nextTilt.bounds.size.width >= 200 && discIn(nextTilt));
-            finishMix = SGRHarnessBeginCDMix(nextHost.image);
-        }],
-        @[PLAYER_GATE(firstOfClass(nextTilt, @"SGRMixStageView")), ^{
-            stage = firstOfClass(nextTilt, @"SGRMixStageView");
-            HARNESS_CHECK(nextSleeve.alpha == 0);
             SGRPlayerCoverCDView *removed = discIn(nextTilt);
             UIImage *print = removed.artwork;
             CGRect full = nextTilt.frame;
@@ -390,12 +379,12 @@ extern void SGRHarnessReport(SPTPlayerState *);
         }],
         @[PLAYER_GATE(discIn(nextTilt) && nextSleeve.alpha == 0.75 && sleeve.alpha == 0.75), ^{
             SGRPlayerSetCoverHidden(YES);
-            HARNESS_CHECK(sleeve.alpha == 0 && nextSleeve.alpha == 0.75);
+            HARNESS_CHECK(sleeve.alpha == 0 && nextSleeve.alpha == 0);
             tilt.bounds = CGRectMake(0, 0, 180, 180);
             nextTilt.frame = CGRectMake(0, 240, 180, 180);
             style(NO);
             [nextTilt layoutIfNeeded];
-            HARNESS_CHECK(!discIn(nextTilt) && CGRectEqualToRect(nextSleeve.frame, nextTilt.bounds) && nextSleeve.alpha == 1);
+            HARNESS_CHECK(!discIn(nextTilt) && CGRectEqualToRect(nextSleeve.frame, nextTilt.bounds) && nextSleeve.alpha == 0);
             HARNESS_CHECK(!discIn(tilt) && sleeve.alpha == 0);
             SGRPlayerSetCoverHidden(NO);
             SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), NO);

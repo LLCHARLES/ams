@@ -1,5 +1,67 @@
 # Changelog
 
+## [1.0.1-beta.10](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.9...v1.0.1-beta.10) (2026-12-03)
+
+
+### Fixes
+
+* 가사·대기열 전환을 순차 페이드로, 헤더 위치 조정 ([#95](https://github.com/oneulddu/Retrine/issues/95)) ([b7505a0](https://github.com/oneulddu/Retrine/commit/b7505a0611534c88db648d0e1060f964d4ad1ce5))
+* 곡 끝에서 재생 바가 멈추던 문제 수정 ([#96](https://github.com/oneulddu/Retrine/issues/96)) ([9875c2c](https://github.com/oneulddu/Retrine/commit/9875c2c519886a5d748fe690a7e1365e6b28a345))
+* 대기열 곡 이동 후 목록이 비어 보이는 문제 수정 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([20b1929](https://github.com/oneulddu/Retrine/commit/20b1929d874dbe3b115bd0211fc6c7e2e5350da0))
+* 대기열 맨 위에서 당길 때 플레이어가 내려가는 문제 수정 ([#93](https://github.com/oneulddu/Retrine/issues/93)) ([d4556ac](https://github.com/oneulddu/Retrine/commit/d4556ac9bf07959d6c0061219367f27cd2e8c688))
+* 리디자인 플레이어에 배경·비주얼라이저 통합 시트 추가 ([190913e](https://github.com/oneulddu/Retrine/commit/190913e709cb76ff23e30f973c3239cd783859a7))
+* 리디자인 플레이어에 회전 CD 커버 스타일 추가 ([a2a6a8a](https://github.com/oneulddu/Retrine/commit/a2a6a8a2d646698f92bd2fb2811efd2b46fb2ca5))
+* 목록과 대기열의 재생 중 막대 표시 추가 ([caecde2](https://github.com/oneulddu/Retrine/commit/caecde208c38ee1873b698576d73661f22f5874e))
+* 목록과 재생 화면에도 고른 앨범 커버 표시 ([942e471](https://github.com/oneulddu/Retrine/commit/942e47158eabfc63e055ac32c6e0c6f719499d23))
+* 미니 플레이어 아티스트 표시 선택 추가 ([3197210](https://github.com/oneulddu/Retrine/commit/3197210e3145c68d2f57efca91c77108ec045c00))
+* 믹스 전환 중 이전 앨범 아트워크가 다시 나타나는 문제 수정 ([#91](https://github.com/oneulddu/Retrine/issues/91)) ([ca93757](https://github.com/oneulddu/Retrine/commit/ca93757c0c7c517bd9dc05d469197b7fd25c65c8))
+* 설정 가져오기에서 파일을 골라도 반응이 없던 문제 ([#94](https://github.com/oneulddu/Retrine/issues/94)) ([6e610b8](https://github.com/oneulddu/Retrine/commit/6e610b8b0dc0314494e432a7e3511ac6c2f1cdbd))
+* 설정 백업에 오디오 프리셋 포함 ([9f9c166](https://github.com/oneulddu/Retrine/commit/9f9c166df42938bdf245749d2750d2d63e374568))
+* 숨은 대기열에 늦게 온 곡 이동 무시 ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([6395e5e](https://github.com/oneulddu/Retrine/commit/6395e5e6f0933df7f43932530e1ccc91c932ead3))
+* 아티스트 커스텀 로고와 비파괴 로고 편집기 추가 ([b0c8c71](https://github.com/oneulddu/Retrine/commit/b0c8c71bd80827a8ec7f38d9a89f5e61a98a708a))
+* 앨범 커버를 길게 눌러 움직이는 커버 고르기 ([fdb8d00](https://github.com/oneulddu/Retrine/commit/fdb8d009d6abe35f31604e95ecc3f966406b883d))
+* 앱 소스 추가에 RyukSign 표시 ([febfbe7](https://github.com/oneulddu/Retrine/commit/febfbe715d74428864405ba366e7c5854b1bc6ea))
+* 업데이트 안내의 .deb·다운로드 문구 바로잡기 ([3c5ef6b](https://github.com/oneulddu/Retrine/commit/3c5ef6baf3178a34c29617e1ad384f33ebe56024))
+* 업데이트 화면에 앱 소스 추가 버튼 ([9b20dc4](https://github.com/oneulddu/Retrine/commit/9b20dc462e2b860430d447c7524d7504a351d868))
+* 오디오 효과에 출력별 좌우 밸런스 추가 ([67748ff](https://github.com/oneulddu/Retrine/commit/67748ffe1cbc055debf33c57964ad4ca8cee1f69))
+* 재생 바가 곡 시작과 끝에서 끊기던 문제 수정 ([#96](https://github.com/oneulddu/Retrine/issues/96)) ([c18f148](https://github.com/oneulddu/Retrine/commit/c18f148db599c81664e4d10d52aa866ba23742a9))
+* 재생 바와 목록에서 로컬 움직이는 커버 재생 추가 ([6bb8e73](https://github.com/oneulddu/Retrine/commit/6bb8e7316810a97290285c95db600b483921ef59))
+* 탭 바 탭별 배치·숨김·이름·아이콘 통합 편집 추가 ([acda6fa](https://github.com/oneulddu/Retrine/commit/acda6fa20c1f3653cc090214151d5ee53e6db0be))
+* 플레이어 가사 버튼을 길게 눌러 가사 소스·싱크 열기 ([3e59829](https://github.com/oneulddu/Retrine/commit/3e598291b45059b50521d5ad069bd65973bc3d47))
+* 플레이어 재생 바 끝점과 비정사각 커버 표시 수정 ([#94](https://github.com/oneulddu/Retrine/issues/94)) ([aadebe5](https://github.com/oneulddu/Retrine/commit/aadebe5e81bb2a5bc4c97ca16a816b32f0412c29))
+* 플레이어를 끌어내릴 때 화면이 통째로 내려가게 ([#95](https://github.com/oneulddu/Retrine/issues/95)) ([54f5319](https://github.com/oneulddu/Retrine/commit/54f5319c158e28d580903531c8cafad184680ddd))
+
+<!-- en -->
+**English**
+
+### Fixes
+
+* Lyrics and the queue switch with a sequential fade, and the header moves into place ([#95](https://github.com/oneulddu/Retrine/issues/95)) ([b7505a0](https://github.com/oneulddu/Retrine/commit/b7505a0611534c88db648d0e1060f964d4ad1ce5))
+* The progress bar no longer stops short at the end of a song ([#96](https://github.com/oneulddu/Retrine/issues/96)) ([9875c2c](https://github.com/oneulddu/Retrine/commit/9875c2c519886a5d748fe690a7e1365e6b28a345))
+* The queue no longer looks empty after moving a song ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([20b1929](https://github.com/oneulddu/Retrine/commit/20b1929d874dbe3b115bd0211fc6c7e2e5350da0))
+* Pulling down at the top of the queue no longer lowers the player ([#93](https://github.com/oneulddu/Retrine/issues/93)) ([d4556ac](https://github.com/oneulddu/Retrine/commit/d4556ac9bf07959d6c0061219367f27cd2e8c688))
+* A combined background and visualizer sheet in the redesigned player ([190913e](https://github.com/oneulddu/Retrine/commit/190913e709cb76ff23e30f973c3239cd783859a7))
+* A spinning CD cover style in the redesigned player ([a2a6a8a](https://github.com/oneulddu/Retrine/commit/a2a6a8a2d646698f92bd2fb2811efd2b46fb2ca5))
+* Now-playing bars in lists and the queue ([caecde2](https://github.com/oneulddu/Retrine/commit/caecde208c38ee1873b698576d73661f22f5874e))
+* A chosen album cover also shows in lists and the player ([942e471](https://github.com/oneulddu/Retrine/commit/942e47158eabfc63e055ac32c6e0c6f719499d23))
+* A choice of how the mini player shows the artist ([3197210](https://github.com/oneulddu/Retrine/commit/3197210e3145c68d2f57efca91c77108ec045c00))
+* The previous album artwork no longer reappears during a mix transition ([#91](https://github.com/oneulddu/Retrine/issues/91)) ([ca93757](https://github.com/oneulddu/Retrine/commit/ca93757c0c7c517bd9dc05d469197b7fd25c65c8))
+* Picking a file in settings import works again ([#94](https://github.com/oneulddu/Retrine/issues/94)) ([6e610b8](https://github.com/oneulddu/Retrine/commit/6e610b8b0dc0314494e432a7e3511ac6c2f1cdbd))
+* Settings backups include audio presets ([9f9c166](https://github.com/oneulddu/Retrine/commit/9f9c166df42938bdf245749d2750d2d63e374568))
+* Late song moves are ignored while the queue is hidden ([#87](https://github.com/oneulddu/Retrine/issues/87)) ([6395e5e](https://github.com/oneulddu/Retrine/commit/6395e5e6f0933df7f43932530e1ccc91c932ead3))
+* Custom artist logos with a non-destructive logo editor ([b0c8c71](https://github.com/oneulddu/Retrine/commit/b0c8c71bd80827a8ec7f38d9a89f5e61a98a708a))
+* Long-press an album cover to choose a motion cover ([fdb8d00](https://github.com/oneulddu/Retrine/commit/fdb8d009d6abe35f31604e95ecc3f966406b883d))
+* RyukSign is listed when adding the app source ([febfbe7](https://github.com/oneulddu/Retrine/commit/febfbe715d74428864405ba366e7c5854b1bc6ea))
+* Corrected .deb and download wording in the update notice ([3c5ef6b](https://github.com/oneulddu/Retrine/commit/3c5ef6baf3178a34c29617e1ad384f33ebe56024))
+* An Add App Source button on the update screen ([9b20dc4](https://github.com/oneulddu/Retrine/commit/9b20dc462e2b860430d447c7524d7504a351d868))
+* Per-output left/right balance in audio effects ([67748ff](https://github.com/oneulddu/Retrine/commit/67748ffe1cbc055debf33c57964ad4ca8cee1f69))
+* The progress bar no longer cuts off at the start and end of a song ([#96](https://github.com/oneulddu/Retrine/issues/96)) ([c18f148](https://github.com/oneulddu/Retrine/commit/c18f148db599c81664e4d10d52aa866ba23742a9))
+* Local motion covers play in the playback bar and lists ([6bb8e73](https://github.com/oneulddu/Retrine/commit/6bb8e7316810a97290285c95db600b483921ef59))
+* Edit each tab bar tab's position, visibility, name and icon in one place ([acda6fa](https://github.com/oneulddu/Retrine/commit/acda6fa20c1f3653cc090214151d5ee53e6db0be))
+* Long-press the player's lyrics button to open lyrics sources and sync ([3e59829](https://github.com/oneulddu/Retrine/commit/3e598291b45059b50521d5ad069bd65973bc3d47))
+* Fixed the player progress bar's end point and non-square cover display ([#94](https://github.com/oneulddu/Retrine/issues/94)) ([aadebe5](https://github.com/oneulddu/Retrine/commit/aadebe5e81bb2a5bc4c97ca16a816b32f0412c29))
+* Dragging the player down moves the whole screen ([#95](https://github.com/oneulddu/Retrine/issues/95)) ([54f5319](https://github.com/oneulddu/Retrine/commit/54f5319c158e28d580903531c8cafad184680ddd))
+
 ## [1.0.1-beta.9](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.8...v1.0.1-beta.9) (2026-11-30)
 
 

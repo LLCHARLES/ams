@@ -542,8 +542,6 @@ BOOL SGOpenSpotifyURI(NSURL *uri) {
     return NO;
 }
 
-// PlayerMorph.x's Music-like close switch, which the Player page lists.
-NSString *const SGRKeyPlayerMusicClose = @"spotifyglass.redesign.player.musicClose";
 
 // The ⋯'s system menu (PlayerMenu.m, ContextMenu.x), which this harness does not build (harness/system-menu does):
 // the Spotify ⋯ PlayerHeader.x hands over is kept for the header scenario, and the title row is left as it is.

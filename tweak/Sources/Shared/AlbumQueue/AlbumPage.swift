@@ -71,6 +71,17 @@ final class SGStoredField: NSObject {
         return result
     }
 
+    @objc(contentURLOn:)
+    static func contentURL(on holder: AnyObject) -> NSURL? {
+        guard let stored = child(holder, "content") else { return nil }
+        let optional = Mirror(reflecting: stored)
+        guard optional.displayStyle == .optional, let content = optional.children.first?.value else { return nil }
+        let value = Mirror(reflecting: content)
+        guard value.displayStyle == .enum, let payload = value.children.first, payload.label == "url",
+              let url = payload.value as? URL else { return nil }
+        return url as NSURL
+    }
+
     // Swift UIView? fields have an empty Objective-C ivar encoding. An empty encoding
     // alone must never authorize object_getIvar, even if the slot still has the old name.
     @objc(supportsField:on:ofClass:)

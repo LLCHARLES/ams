@@ -116,7 +116,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 | 항목 | 지원 범위 |
 |---|---|
-| Spotify | **9.1.90**, **9.2.0**(배포 기준 버전), **9.2.2**의 복호화된 IPA. 다른 버전에서는 경고를 표시하지만 실행을 막지는 않습니다. |
+| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전)의 복호화된 IPA. 다른 버전에서는 경고를 표시하지만 실행을 막지는 않습니다. |
 | 재설계 화면 | **iOS 26 이상** |
 | Spotify 기본 화면 | iOS 16.1 이상 |
 | Live Activity | iOS 17 이상 |
@@ -129,7 +129,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 ## 직접 빌드하기
 
-지원 버전의 복호화된 Spotify IPA가 필요합니다. 9.2.0을 기본 설정으로 빌드하면 `retrine-<version>-pixie.ipa`가 나오고,
+지원 버전의 복호화된 Spotify IPA가 필요합니다. 9.2.2를 기본 설정으로 빌드하면 `retrine-<version>-pixie.ipa`가 나오고,
 이를 SideStore, Feather 등 원하는 서명 도구로 서명하면 됩니다.
 
 릴리스에는 `.deb`도 없습니다. 트윅만 손으로 주입하면 재설계 화면에 필요한 앱 변경(글래스 탭 바),
@@ -170,11 +170,11 @@ uv tool install "cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw"
 기본 IPA 빌드에는 WireGuard가 포함되며, `WireGuard/go.mod`에 고정된 Go 버전이 정확히 필요합니다.
 `WIREGUARD=0`으로 빌드하면 WireGuard가 빠지고 Go도 필요 없습니다.
 
-복호화된 `.ipa`를 `ipa/`에 넣고(`Spotify-9.2.0.ipa`가 있으면 그것을 먼저 쓰며, 다른 파일은 `IPA=`로
+복호화된 `.ipa`를 `ipa/`에 넣고(`Spotify-9.2.2.ipa`가 있으면 그것을 먼저 쓰며, 다른 파일은 `IPA=`로
 지정) 다음을 실행합니다.
 
 ```sh
-make release                 # 9.2.0: out/retrine-<version>-pixie.ipa
+make release                 # 9.2.2: out/retrine-<version>-pixie.ipa
 make release PIXIE=0         # Pixie 제외: out/retrine-<version>.ipa
 make release NO_PLUGINS=1    # 앱 확장 모두 제거
 make install                 # 빌드 후 본인 인증서로 서명해 기기에 설치
