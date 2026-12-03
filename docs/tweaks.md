@@ -941,7 +941,15 @@ Shared:
                   and eight providers. Its links use the same public allowlist as the app. Unsupported
                   dispatcher versions retain Spotify's original handlers and cold-start inputs.
                   A plain HTTPS link opened in Safari shows Spotify's web page, whose "Open app" button
-                  cannot reach a re-signed app: use the share sheet or a Safari Open-in-Spotify extension.
+                  cannot reach a re-signed app: use the share sheet or enable the bundled Open in Retrine
+                  extension in Settings > Safari > Extensions and allow `open.spotify.com`, `spotify.link`
+                  and `spotify.app.link`. On direct track, album, artist, playlist, show and episode pages
+                  it tries once to open that item in Retrine. If Safari stays open, tap **Open in Retrine**
+                  at the bottom right. Profiles (`user`), `embed` pages and Jam invitations (`socialsession`)
+                  use the button only. While Safari shows a short-link domain, the button hands the link
+                  to Retrine for resolution. If Safari has already followed a redirect to a direct media
+                  page when the extension runs, the direct-page behavior applies.
+                  The extension needs its own App ID; free-account signing that strips extensions removes it.
                   The share-sheet handoff relies on iOS behavior that must be confirmed on a device.
                   A different app can register retrine: too; sideload signing does not reliably provide
                   app groups, so this scheme does not authenticate which app receives the handoff.
@@ -2876,7 +2884,7 @@ visible tab, the bar temporarily shows the available stock tabs so navigation re
 
 ## Localization
 
-For `make build`, `make release` or `make install`, `NO_PLUGINS=1` (pipeline `--no-plugins`, CI `remove_plugins`, default off) skips building the Live Activity and Open in Retrine extensions and removes all PlugIns and .appex bundles before signing, including Spotify's widgets, Siri intents and notification service; leave it off to retain those features.
+For `make build`, `make release` or `make install`, `NO_PLUGINS=1` (pipeline `--no-plugins`, CI `remove_plugins`, default off) skips building the Live Activity, share-sheet and Safari extensions and removes all PlugIns and .appex bundles before signing, including Spotify's widgets, Siri intents and notification service; leave it off to retain those features.
 
 After injection and extension handling, `scripts/pipeline.sh` runs `scripts/patch-infoplist-ko.py` before signing to set the overlay's Korean motion prompt inside existing `ko*.lproj` directories only, preserving other entries and binary/text format; an app with no Korean localization is left unchanged with a warning, and the Connect/Cast prompt is added only when Spotify has no base or localized local-network wording. Live Activity requires both the Info.plist declaration and Retrine's bundled extension; without the extension, its switch is hidden and its runtime polling stays off even with a saved enabled preference.
 

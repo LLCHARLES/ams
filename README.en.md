@@ -185,6 +185,12 @@ On a Mac, `make release` keeps Spotify’s `com.spotify.client` in the IPA unles
 environment: `BUNDLE_ID=<your App ID> make release`. (The GitHub Actions build defaults to
 `BUNDLE_ID=app.retrine.player`.)
 
+Enable **Open in Retrine** in **Settings > Safari > Extensions** and allow it on `open.spotify.com`, `spotify.link` and `spotify.app.link`. On a direct track, album, artist, playlist, show or episode page, the extension tries once to open that item in Retrine. If you stay in Safari, tap **Open in Retrine** at the bottom right. Profile (`user`), `embed` and Jam invitation (`socialsession`) pages use the button only.
+
+If Safari still shows `spotify.link` or `spotify.app.link`, use the button. If the short link redirects to a direct media page before the extension runs, the extension treats it like any other direct media page.
+
+The extension needs its own App ID; it won't be available with `NO_PLUGINS=1` or if your free-account signer strips extensions.
+
 `make install` reads `SIGN_P12`, `SIGN_PROFILE` and `SIGN_P12_PASSWORD` from `.signing.env`; copy
 `.signing.env.example` and fill it in.
 

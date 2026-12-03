@@ -38,6 +38,27 @@
 #import "../morph/compact.inc"
 
 static __weak UIView *mixCard, *mixMiniArt;
+@interface SGRHarnessParentFirstBitmap : UIImageView
+@property(nonatomic) BOOL parentWillDeliver;
+- (void)parentDelivered;
+@end
+@implementation SGRHarnessParentFirstBitmap {
+    BOOL _owesWindowCallback;
+}
+// Exercise parent-first delivery even on simulators that notify the bitmap before its holder.
+- (void)didMoveToWindow {
+    if (self.window && self.parentWillDeliver) _owesWindowCallback = YES;
+    else [super didMoveToWindow];
+}
+- (void)parentDelivered {
+    self.parentWillDeliver = NO;
+    if (_owesWindowCallback) {
+        _owesWindowCallback = NO;
+        [super didMoveToWindow];
+    }
+}
+@end
+
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     if (radius) *radius = 24;
     return mixCard.window ? [mixCard convertRect:mixCard.bounds toView:host] : CGRectNull;
@@ -69,6 +90,8 @@ void SGRHarnessDuringNextSnapshot(dispatch_block_t action);
 void SGRHarnessAfterSnapshot(dispatch_block_t action);
 NSUInteger SGRHarnessMountedPlates(void);
 dispatch_block_t SGRHarnessImageRequest(UIView *sleeve, SPTPlayerTrack *source, UIImage *art);
+void SGRHarnessObserveNextMixDelivery(void (^observe)(UIImageView *));
+void SGRHarnessDeliverOnWindow(UIImageView *bitmap, dispatch_block_t deliver);
 void SGRHarnessDuringDiscAttachment(dispatch_block_t action);
 void SGRHarnessSetMixTracks(NSArray *tracks);
 void SGRHarnessWithholdMixArt(BOOL hold);
@@ -1095,9 +1118,34 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
             [tilt layoutIfNeeded];
         }
     };
+    __block UIImageView *prefetched;
+    __block NSUInteger shotsBeforePrefetch;
     stepUntil(@"player cover after preview dismissal", ^BOOL { return !window.rootViewController.presentedViewController && SGRPlayerShowingCover().window; }, ^{
         cover = SGRPlayerShowingCover();
         slot = [cover convertRect:cover.bounds toView:window];
+        setOption(SGKeyAutoMixArtwork, YES);
+        shotsBeforePrefetch = SGRHarnessSnapshots();
+        SGRHarnessSetTransition(nil);
+        playA(8, 16);
+        UIView *host = pager.superview;
+        UIView *offscreen = [[UIView alloc] initWithFrame:host.bounds];
+        [offscreen addSubview:pager];
+        SGRHarnessObserveNextMixDelivery(^(UIImageView *bitmap) {
+            HARNESS_CHECK(!bitmap.window);
+            prefetched = bitmap;
+        });
+        freshPager();
+        HARNESS_CHECK(prefetched && [prefetched isDescendantOfView:pager] && !prefetched.window);
+        [host addSubview:pager];
+        [pager layoutIfNeeded];
+        SGRHarnessSetTransition(blend());
+    });
+    stepOnFrame(^{ playA(13.5, 16); });
+    stepUntil(@"prefetched page reached its first cut", ^BOOL { return !!stage() || !SGRPlayerObservePage(pager); }, ^{
+        check(A, @"a fresh off-window cell supplies its first outgoing snapshot",
+              prefetched.window == window && [prefetched isDescendantOfView:cover] && stage() && cover.hidden &&
+              pixels(1,0) && SGRHarnessSnapshots() == shotsBeforePrefetch + 1, coverState());
+        prefetched = nil;
         setOption(SGKeyAutoMixArtwork, NO);
         playA(14.2, 16);
         freshPager();
@@ -2585,19 +2633,34 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
     __block CompactContext *closeContext;
     __block _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *closeTransition;
     __block UIView *playerPage, *originalParent, *oldNeighbor;
+    void (^prepareClose)(BOOL) = ^(BOOL interactive) {
+        playerPage = background.view.superview.superview;
+        originalParent = playerPage.superview;
+        closeContext = [CompactContext new];
+        closeContext.from = (id)playerPage.nextResponder;
+        HARNESS_CHECK(closeContext.from.view == playerPage);
+        closeContext.to = [UIViewController new];
+        closeContext.containerView = [[UIView alloc] initWithFrame:playerPage.frame];
+        [originalParent insertSubview:closeContext.containerView belowSubview:playerPage];
+        [closeContext.containerView addSubview:playerPage];
+        closeContext.interactive = interactive;
+        closeTransition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
+        atCapture = ^{ [background viewWillDisappear:YES]; };
+    };
+    void (^reopen)(void) = ^{
+        [originalParent insertSubview:playerPage atIndex:0];
+        [closeContext.containerView removeFromSuperview];
+        playerPage.frame = originalParent.bounds;
+        playerPage.alpha = 1;
+        [background viewWillAppear:YES];
+        [background viewDidAppear:YES];
+        closeContext = nil;
+        closeTransition = nil;
+        atCapture = nil;
+    };
     for (NSInteger route = NativeDrag; route <= FlyingTap; route++) {
         stepOnFrame(^{
-            playerPage = background.view.superview.superview;
-            originalParent = playerPage.superview;
-            closeContext = [CompactContext new];
-            closeContext.from = (id)playerPage.nextResponder;
-            HARNESS_CHECK(closeContext.from.view == playerPage);
-            closeContext.to = [UIViewController new];
-            closeContext.containerView = [[UIView alloc] initWithFrame:playerPage.frame];
-            [originalParent insertSubview:closeContext.containerView belowSubview:playerPage];
-            [closeContext.containerView addSubview:playerPage];
-            closeContext.interactive = route == NativeDrag;
-            closeTransition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
+            prepareClose(route == NativeDrag);
             if (route == FlyingTap) {
                 UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8,697,374,56)];
                 [closeContext.containerView insertSubview:card atIndex:0];
@@ -2607,7 +2670,6 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
                 SGSetEnabled(SGRKeyPlayerCoverCD, YES);
                 SGRPlayerCoverStyleChanged();
             }
-            atCapture = ^{ [background viewWillDisappear:YES]; };
             watchA(blend(), 14.5,16);
         });
         stepUntil(@"stage before Spotify starts the compact close", ^BOOL { return !!stage(); }, ^{
@@ -2663,17 +2725,9 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
                 HARNESS_CHECK(closeContext.result);
                 [background viewDidDisappear:YES];
             }
-            [originalParent insertSubview:playerPage atIndex:0];
-            [closeContext.containerView removeFromSuperview];
-            playerPage.frame = originalParent.bounds;
-            playerPage.alpha = 1;
-            [background viewWillAppear:YES];
-            [background viewDidAppear:YES];
+            reopen();
             mixCard = mixMiniArt = nil;
             oldNeighbor = nil;
-            closeContext = nil;
-            closeTransition = nil;
-            atCapture = nil;
         });
     }
     for (NSNumber *visibilityFirst in @[@YES,@NO]) for (NSNumber *complete in @[@NO,@YES]) {
@@ -2707,6 +2761,221 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
             check(A, complete.boolValue ? @"reopened completed close cannot resurrect A" : @"reversed close rearms from the rebuilt sleeve",
                   complete.boolValue ? (!stage() && SGRHarnessSnapshots() == shotsBeforeReload) :
                   (stage() && SGRHarnessSnapshots() == shotsBeforeReload + 1 && pixels(.84,.16)), coverState());
+        });
+    }
+    SPTPlayerTrack *lateC = song(c.URI, c.trackTitle, nil);
+    NSString *lateAlbum = @"spotify:album:0000000000000000000003";
+    [lateC setValue:@{@"album_uri":lateAlbum} forKey:@"metadata"];
+    __block BOOL decodedC;
+    extern NSString *SGFixtureAlbum;
+    extern NSURL *SGFixtureStill;
+    void (^deliverC)(void) = ^{
+        decodedC = NO;
+        SGFixtureAlbum = lateAlbum;
+        SGFixtureStill = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        HARNESS_CHECK([UIImagePNGRepresentation(solid(UIColor.blueColor)) writeToURL:SGFixtureStill atomically:YES]);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAlbumCoverChanged object:lateAlbum];
+        // Both file reads use the serial cover decoder; the stage receives C before this completion.
+        SGRLoadTrackCover(SGFixtureStill, ^(UIImage *image) { HARNESS_CHECK(image); decodedC = YES; });
+    };
+    void (^removeC)(void) = ^{
+        HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:SGFixtureStill error:nil]);
+        SGFixtureStill = nil;
+        SGFixtureAlbum = nil;
+    };
+    stepOnFrame(^{
+        prepareClose(YES);
+        watchA(nil, 8, 16);
+        movePager(1);
+        report(b, 8, 16, @[lateC], NO, kPlaylist);
+        SGRHarnessSetTransition(facts(b.URI, lateC.URI, SGTransitionKindCrossfade, YES, 14, 16, 0, 2));
+    });
+    stepUntil(@"B rendered before the cut with no incoming still", ^BOOL { return proven(b); }, ^{
+        shotsBeforeReload = SGRHarnessSnapshots();
+        report(b, 13.5, 16, @[lateC], NO, kPlaylist);
+    });
+    stepOnFrame(^{
+        HARNESS_CHECK(!stage());
+        [closeTransition startInteractiveTransition:closeContext];
+        closeTransition->animator.fractionComplete = .5;
+        [closeTransition releaseCancelling:NO];
+    });
+    stepUntil(@"full close while B waits for C", ^BOOL { return closeContext.completed; }, ^{
+        [background viewDidDisappear:YES];
+        HARNESS_CHECK(closeContext.result && !playerPage.window);
+        reopen();
+    });
+    stepUntil(@"same rendered B visible inside its acquisition window", ^BOOL { return proven(b); }, deliverC);
+    stepUntil(@"late C decoded after reopening", ^BOOL { return decodedC; }, ^{
+        report(b, 15, 16, @[lateC], NO, kPlaylist);
+    });
+    stepOnFrame(^{
+        check(A, @"a finished close cannot lend its B anchor to late C", !stage() && pixels(0,1) &&
+              SGRHarnessSnapshots() == shotsBeforeReload, coverState());
+        removeC();
+    });
+    enum { Intact, Reconfigured, Reparented, Rewritten, ContentRoundTrip, Reused, DifferentWindow, WindowThenWrite, Reordered, AttachmentWrite, ClosedTrack };
+    NSArray *reopenCuts = @[@"intact B supplies its first cut after a completed drag",
+        @"reconfigured B cannot snapshot after reopen", @"reparented holder cannot snapshot after reopen",
+        @"a nil bitmap cannot snapshot after reopen", @"round-trip content cannot snapshot after reopen",
+        @"reused B cannot snapshot after reopen", @"unchanged B survives a visit to another window",
+        @"off-window reassignment after another window supplies B", @"round-trip proxy order cannot prove B",
+        @"on-window B delivered during reattachment supplies the next cut", @"B configured and written while closed supplies the next cut"];
+    for (NSInteger change = Intact; change <= ClosedTrack; ++change) {
+        __block UIImageView *bitmap;
+        __block UICollectionViewCell *cell;
+        __block UIView *spare;
+        BOOL eligible = change == Intact || change == AttachmentWrite || change == ClosedTrack ||
+            change == DifferentWindow || change == WindowThenWrite;
+        NSInteger item = change == ClosedTrack ? 0 : 1;
+        stepOnFrame(^{
+            sg_arrivalTime = 1000;
+            prepareClose(YES);
+            watchA(blend(), 15, 16);
+        });
+        stepUntil(@"A owns before incoming B is detached", ^BOOL { return !!stage(); }, ^{
+            if (change == ClosedTrack) return;
+            report(b, 1, 16, @[c], NO, kPlaylist);
+            movePager(1);
+            SGRHarnessImageRequest(native(1), b, solid(UIColor.greenColor))();
+        });
+        stepUntil(@"the current page has rendered during the first blend", ^BOOL { return stage() && proven(change == ClosedTrack ? a : b); }, ^{
+            bitmap = innerImage(item);
+            cell = cellAt(item);
+            if (change == AttachmentWrite) {
+                SGRHarnessParentFirstBitmap *front = [[SGRHarnessParentFirstBitmap alloc] initWithFrame:bitmap.frame];
+                [bitmap.superview addSubview:front];
+                front.image = bitmap.image;
+                bitmap = front;
+                HARNESS_CHECK(proven(b));
+            }
+            if (change == Reordered) {
+                UIView *holder = bitmap.superview, *proxy = holder.superview;
+                spare = [[proxy.class alloc] initWithFrame:proxy.frame];
+                UIView *other = [[holder.class alloc] initWithFrame:holder.frame];
+                [other addSubview:[UIImageView new]];
+                [spare addSubview:other];
+                [proxy.superview insertSubview:spare belowSubview:proxy];
+                HARNESS_CHECK(proven(b));
+            }
+            shotsBeforeReload = SGRHarnessSnapshots();
+            SGRHarnessWithholdMixArt(YES);
+            [closeTransition startInteractiveTransition:closeContext];
+            closeTransition->animator.fractionComplete = .5;
+            [closeTransition releaseCancelling:NO];
+        });
+        stepUntil(@"drag completed and removed the intact player subtree", ^BOOL { return closeContext.completed; }, ^{
+            [background viewDidDisappear:YES];
+            HARNESS_CHECK(closeContext.result && !bitmap.window && [bitmap isDescendantOfView:cell] && !SGRPlayerObservePage(pager));
+            UIView *sleeve = [cell valueForKey:@"coverArtView"];
+            switch (change) {
+                case Reconfigured: [cell setValue:b forKey:@"currentTrack"]; break;
+                case Reparented: {
+                    UIView *holder = bitmap.superview, *proxy = holder.superview;
+                    [holder removeFromSuperview];
+                    [proxy addSubview:holder];
+                    break;
+                }
+                case Rewritten: bitmap.image = nil; break;
+                case ClosedTrack:
+                    report(b, 1, 16, @[c], NO, kPlaylist);
+                    [cell setValue:b forKey:@"currentTrack"];
+                    SGRHarnessImageRequest(sleeve, b, solid(UIColor.greenColor))();
+                    break;
+                case ContentRoundTrip:
+                    SGRHarnessImageRequest(sleeve, c, nil);
+                    SGRHarnessImageRequest(sleeve, b, nil);
+                    break;
+                case Reused: [cell prepareForReuse]; break;
+                case DifferentWindow:
+                case WindowThenWrite: {
+                    UIWindow *other = [[UIWindow alloc] initWithWindowScene:window.windowScene];
+                    [other addSubview:playerPage];
+                    HARNESS_CHECK(bitmap.window == other);
+                    [playerPage removeFromSuperview];
+                    if (change == WindowThenWrite) {
+                        HARNESS_CHECK(!bitmap.window);
+                        UIImage *installed = bitmap.image;
+                        bitmap.image = nil;
+                        bitmap.image = installed;
+                    }
+                    break;
+                }
+                case Reordered: {
+                    UIView *proxy = bitmap.superview.superview;
+                    NSUInteger i = [sleeve.subviews indexOfObject:proxy], j = [sleeve.subviews indexOfObject:spare];
+                    [sleeve exchangeSubviewAtIndex:i withSubviewAtIndex:j];
+                    [sleeve exchangeSubviewAtIndex:j withSubviewAtIndex:i];
+                    [spare removeFromSuperview];
+                    break;
+                }
+                case AttachmentWrite: {
+                    SGRHarnessParentFirstBitmap *front = (id)bitmap;
+                    front.parentWillDeliver = YES;
+                    SGRHarnessDeliverOnWindow(bitmap, ^{
+                        HARNESS_CHECK(bitmap.window == window);
+                        bitmap.image = solid(UIColor.yellowColor);
+                        [front parentDelivered];
+                    });
+                    break;
+                }
+            }
+            if (change == WindowThenWrite) {
+                report(b, 8, 16, @[lateC], NO, kPlaylist);
+                SGRHarnessSetTransition(facts(b.URI, c.URI, SGTransitionKindCrossfade, YES, 14, 16, 0, 2));
+                deliverC();
+            } else reopen();
+        });
+        if (change == WindowThenWrite) stepUntil(@"incoming C is ready before B reattaches", ^BOOL { return decodedC; }, ^{
+            SGRHarnessSetCoverAnimating(YES);
+            reopen();
+        });
+        stepOnFrame(^{
+            HARNESS_CHECK(!stage() && SGRHarnessSnapshots() == shotsBeforeReload && cell == cellAt(item) &&
+                          [bitmap isDescendantOfView:cell] && bitmap.window == window);
+            SGRHarnessWithholdMixArt(NO);
+            if (change == WindowThenWrite) {
+                SGRHarnessSetCoverAnimating(NO);
+                report(b, 8, 16, @[lateC], NO, kPlaylist);
+                report(b, 13.5, 16, @[lateC], NO, kPlaylist);
+                check(A, @"B rewritten off-window cannot snapshot in its first settled frame",
+                      proven(b) && !stage() && SGRHarnessSnapshots() == shotsBeforeReload, coverState());
+                return;
+            }
+            report(b, 8, 16, @[c], NO, kPlaylist);
+            SGRHarnessSetTransition(facts(b.URI, c.URI, SGTransitionKindCrossfade, YES, 14, 16, 0, 2));
+        });
+        if (change != WindowThenWrite) stepOnFrame(^{ report(b, 13.5, 16, @[c], NO, kPlaylist); });
+        stepUntil(@"first post-reopen cut staged or without rendered B", ^BOOL { return stage() || !proven(b); }, ^{
+            BOOL stagedB = stage() && native(item).hidden && pixels(change == AttachmentWrite ? 1 : 0,1) && SGRHarnessSnapshots() == shotsBeforeReload + 1;
+            check(A, reopenCuts[change], eligible ? stagedB : (!stage() && SGRHarnessSnapshots() == shotsBeforeReload), coverState());
+            if (eligible) {
+                report(c, 2, 16, @[d], NO, kPlaylist);
+                movePager(2);
+            } else {
+                if (change == Reused) configure(1, b);
+                SGRHarnessImageRequest(native(1), b, solid(UIColor.greenColor))();
+                report(b, 15, 16, @[c], NO, kPlaylist);
+            }
+        });
+        if (eligible) {
+            stepUntil(@"early handback to C with the deadline frozen", ^BOOL { return !stage() && proven(c); }, ^{
+                CGFloat rgb[3];
+                colorAt(window, CGPointMake(CGRectGetMidX(slot), CGRectGetMidY(slot)), rgb);
+                check(A, @"first post-reopen mix hands back to native blue C", !native(2).hidden && rgb[2] > .9 &&
+                      rgb[0] < .1 && rgb[1] < .1 && SGRHarnessSnapshots() == shotsBeforeReload + 1, coverState());
+            });
+        } else {
+            stepOnFrame(^{
+                check(A, [reopenCuts[change] stringByAppendingString:@" even with a late render"],
+                      proven(b) && !stage() && SGRHarnessSnapshots() == shotsBeforeReload, coverState());
+            });
+        }
+        stepOnFrame(^{
+            if (change == AttachmentWrite) [bitmap removeFromSuperview];
+            if (change == WindowThenWrite) removeC();
+            sg_arrivalTime = 0;
+            movePager(0);
         });
     }
     enum { SkipInHold, CloseInHold, ReviseInHold, ExpireInHold };

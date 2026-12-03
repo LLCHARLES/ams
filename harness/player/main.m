@@ -760,8 +760,21 @@ void SGRHarnessPreviousCommand(void) {
 @interface SGRHarnessEncore : _TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView {
 @public NSOperation *imageProcessingTask;
 }
+@property(nonatomic, copy) dispatch_block_t attachmentDelivery;
 @end
-@implementation SGRHarnessEncore @end
+@implementation SGRHarnessEncore
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window || !_attachmentDelivery) return;
+    dispatch_block_t deliver = _attachmentDelivery;
+    _attachmentDelivery = nil;
+    deliver();
+}
+@end
+void SGRHarnessDeliverOnWindow(UIImageView *bitmap, dispatch_block_t deliver) {
+    if (bitmap.window) deliver();
+    else ((SGRHarnessEncore *)bitmap.superview).attachmentDelivery = deliver;
+}
 void SGRHarnessFinishImageTask(UIImageView *bitmap) {
     ((SGRHarnessEncore *)bitmap.superview)->imageProcessingTask = nil;
 }
@@ -785,6 +798,8 @@ static NSURL *fixtureURL(SPTPlayerTrack *track) {
 }
 static UIView *firstOfClass(UIView *root, NSString *name);
 static UIView *box(UIView *parent, Class cls, CGRect frame, NSString *identifier);
+static void (^nextMixDelivery)(UIImageView *);
+void SGRHarnessObserveNextMixDelivery(void (^observe)(UIImageView *)) { nextMixDelivery = [observe copy]; }
 dispatch_block_t SGRHarnessImageRequest(UIView *sleeve, SPTPlayerTrack *source, UIImage *art) {
     UIImageView *bitmap = (id)firstOfClass(sleeve, @"UIImageView");
     SGRHarnessEncore *holder = (id)bitmap.superview;
@@ -793,7 +808,15 @@ dispatch_block_t SGRHarnessImageRequest(UIView *sleeve, SPTPlayerTrack *source, 
     NSBlockOperation *operation = [NSBlockOperation new];
     holder->imageProcessingTask = operation;
     setFixtureContent(holder, fixtureURL(source));
-    return ^{ if (!operation.cancelled) bitmap.image = art; };
+    return ^{
+        if (operation.cancelled) return;
+        bitmap.image = art;
+        if (nextMixDelivery && art) {
+            void (^observe)(UIImageView *) = nextMixDelivery;
+            nextMixDelivery = nil;
+            observe(bitmap);
+        }
+    };
 }
 static void configureMixBitmap(UICollectionViewCell *cell, NSInteger index) {
     UIImageView *bitmap = (id)firstOfClass(cell, @"UIImageView");

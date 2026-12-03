@@ -3,9 +3,9 @@ name: Mac harnesses
 on:
   push:
     branches: [main, ci/harness]
-    paths: ['tweak/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
+    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
   pull_request:
-    paths: ['tweak/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
+    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
 
 permissions:
   contents: read
@@ -31,6 +31,8 @@ jobs:
           fetch-depth: 0
       - name: Check harness selection
         run: python3 -B -m unittest discover -s scripts -p test_harness_plan.py
+      - name: Check Safari link mapping
+        run: node --test harness/open-in-retrine-safari.test.js
       - name: Select harnesses
         if: github.event_name == 'pull_request'
         id: plan

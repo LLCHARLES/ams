@@ -39,6 +39,30 @@ HIDDEN_DRAWS = [("if (!sg_progressOn || !slider.window || hiddenUp(slider)) {", 
 
 # (file, what is broken, each text replaced with its replacement, the check that must say WRONG)
 MUTATIONS = [
+    (MIX, "a completed close retains the waiting anchor",
+     [("if (closed) {\n        _anchor = nil;\n        _renderCandidate = nil;\n"
+       "        BOOL pastStart = _phase == MixWatching && _watchOccurrence == _occurrence &&\n"
+       "            positionOf(sg_acceptedState) >= acquisitionStart(_plan);\n        if (_interrupted || pastStart) {",
+       "if (closed) {\n        if (_interrupted) {")],
+     "artwork a finished close cannot lend its B anchor to late C"),
+    ("Redesigned/Player/PlayerArtwork.x", "prefetched cells must write again on-window",
+     [("    clearReceipt(cell);\n    NSURL *writtenURL", "    clearReceipt(cell);\n    if (!bitmap.window) return nil;\n    NSURL *writtenURL")],
+     "artwork a fresh off-window cell supplies its first outgoing snapshot"),
+    ("Redesigned/Player/PlayerArtwork.x", "window removal discards even an intact rendered sleeve",
+     [("%hook UIImageView\n- (void)setImage:", """%hook UIImageView
+- (void)willMoveToWindow:(UIWindow *)window {
+    if (self.window && self.window != window) {
+        SGRMixPage *page = objc_getAssociatedObject(self, &kReceipt);
+        if (page && objc_getAssociatedObject(page.cell, &kReceipt) == page) clearReceipt(page.cell);
+    }
+    %orig;
+}
+- (void)setImage:""")],
+     "artwork intact B supplies its first cut after a completed drag"),
+    ("Redesigned/Player/PlayerArtwork.x", "detached content is checked only on return",
+     [("if (page && ![page.writtenURL isEqual:[SGStoredField contentURLOn:self]])",
+       "if (page.bitmap.window && ![page.writtenURL isEqual:[SGStoredField contentURLOn:self]])")],
+     "artwork round-trip content cannot snapshot after reopen"),
     ("Redesigned/Player/PlayerArtwork.x", "only stage-sized artwork proves a cell write",
      [("![config.coverURLs containsObject:writtenURL]", "![config.coverURLs.firstObject isEqual:writtenURL]")],
      "artwork 300px cell write proves A despite distinct xlarge artwork"),

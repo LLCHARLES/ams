@@ -704,6 +704,7 @@ static BOOL liveReceipt(SGRMixPage *page) {
     UIView *slot = page.cover;
     SPTPlayerTrack *configured = [(id<SGRConfiguredCoverCell>)page.cell currentTrack];
     return bitmap && page.image && bitmap.image == page.image &&
+        objc_getAssociatedObject(bitmap, &kReceipt) == page &&
         objc_getAssociatedObject(page.cell, &kReceipt) == page &&
         objc_getAssociatedObject(page.cell, &kConfiguration) == page.configuration &&
         matchesTrack(page.configuration, SGURIString(configured.URI), SGRPlayerTrackUID(configured)) &&
@@ -714,7 +715,7 @@ static BOOL liveReceipt(SGRMixPage *page) {
 
 static SGRMixPage *cellReceipt(UICollectionViewCell *cell) {
     SGRMixPage *page = objc_getAssociatedObject(cell, &kReceipt);
-    if (!page.image) return nil;
+    if (!page.image || !page.bitmap.window) return nil;
     if (page && !liveReceipt(page)) { clearReceipt(cell); return nil; }
     return page;
 }
@@ -1388,11 +1389,44 @@ static UIView *playerImageHolder(UIView *part) {
            [proxy isKindOfClass:imageProxyClass] && coverOfImage(proxy) ? holder : nil;
 }
 
+static void checkSlotSelection(UIView *parent) {
+    SGRMixPage *page = objc_getAssociatedObject(parent, &kReceipt);
+    if (page && SGRPlayerSlotBitmap(page.cover) != page.bitmap && objc_getAssociatedObject(page.cell, &kReceipt) == page)
+        clearReceipt(page.cell);
+}
+
 %hook UIView
 - (void)didAddSubview:(UIView *)child {
-    SGRMixPage *page = objc_getAssociatedObject(self, &kReceipt);
-    if (page && SGRPlayerSlotBitmap(page.cover) != page.bitmap) clearReceipt(page.cell);
+    checkSlotSelection(self);
     %orig;
+}
+- (void)exchangeSubviewAtIndex:(NSInteger)first withSubviewAtIndex:(NSInteger)second {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)bringSubviewToFront:(UIView *)view {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)sendSubviewToBack:(UIView *)view {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)addSubview:(UIView *)view {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)insertSubview:(UIView *)view atIndex:(NSInteger)index {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)insertSubview:(UIView *)view aboveSubview:(UIView *)sibling {
+    %orig;
+    checkSlotSelection(self);
+}
+- (void)insertSubview:(UIView *)view belowSubview:(UIView *)sibling {
+    %orig;
+    checkSlotSelection(self);
 }
 - (void)willMoveToSuperview:(UIView *)parent {
     UIView *view = (id)self;
@@ -1405,16 +1439,9 @@ static UIView *playerImageHolder(UIView *part) {
 %end
 
 %hook UIImageView
-- (void)willMoveToWindow:(UIWindow *)window {
-    UIImageView *bitmap = (id)self;
-    if (bitmap.window && bitmap.window != window) {
-        SGRMixPage *page = objc_getAssociatedObject(bitmap, &kReceipt);
-        if (page && objc_getAssociatedObject(page.cell, &kReceipt) == page) clearReceipt(page.cell);
-    }
-    %orig;
-}
 - (void)setImage:(UIImage *)image {
     SGRMixPage *receipt = NSThread.isMainThread ? imageWrite(self, image) : nil;
+    if (!NSThread.isMainThread) objc_setAssociatedObject(self, &kReceipt, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig;
     if (receipt && objc_getAssociatedObject(receipt.cell, &kReceipt) == receipt) {
         if (self.image == image) receipt.image = image;

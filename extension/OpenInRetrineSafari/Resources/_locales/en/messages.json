@@ -1,0 +1,5 @@
+{
+  "open": { "message": "Open in Retrine" },
+  "dismiss": { "message": "Dismiss for this item" },
+  "description": { "message": "Allow site access to try opening direct Spotify media pages in Retrine once. If you stay in Safari, tap Open in Retrine." }
+}

@@ -134,7 +134,7 @@ STAGE="$(find "$ROOT/tweak/.theos/_" -type d -path '*/Library/Application Suppor
 FILES=("$ROOT/tweak/.theos/obj/spotifyglass.dylib" "$STAGE")
 [ "$WITH_FLEX" = 1 ] && FILES+=("$FLEX_DEB")
 
-# Source-built Live Activity and share-sheet action extensions.
+# Source-built Live Activity, share-sheet action and Safari extensions.
 if [ "$NO_PLUGINS" = 1 ]; then
   echo "==> --no-plugins: not building Live Activity or Open in Retrine extensions"
 elif xcrun --sdk iphoneos --find swiftc >/dev/null 2>&1; then
@@ -144,9 +144,12 @@ elif xcrun --sdk iphoneos --find swiftc >/dev/null 2>&1; then
   EXT_STAMP="$( { cat "$ROOT/scripts/build-extension.sh" "$ROOT"/extension/LiveActivity/* \
     "$ROOT"/extension/OpenInRetrine/*.{m,plist} "$ROOT"/extension/OpenInRetrine/*.lproj/*.strings \
     "$ROOT"/tweak/Sources/Shared/Navigation/LinkURL.{h,m} \
-    "$ROOT"/tweak/Sources/Shared/LiveActivity/*.swift "$ROOT/out/.info.plist"; xcodebuild -version; } | shasum | cut -d' ' -f1)"
+    "$ROOT"/tweak/Sources/Shared/LiveActivity/*.swift "$ROOT/out/.info.plist" "$ROOT/icons/Retrine.png"
+    (cd "$ROOT" && find extension/OpenInRetrineSafari -type f | LC_ALL=C sort | while IFS= read -r file; do shasum "$file"; done)
+    xcodebuild -version; } | shasum | cut -d' ' -f1)"
   if [ "$(cat "$EXT_DIR/.stamp" 2>/dev/null)" = "$EXT_STAMP" ] && [ -d "$EXT_DIR/SpotifyGlassLiveActivity.appex" ] \
      && [ -d "$EXT_DIR/OpenInRetrine.appex" ] \
+     && [ -d "$EXT_DIR/OpenInRetrineSafari.appex" ] \
      && [ -e "$EXT_DIR/app/Metadata.appintents" ]; then
     echo "==> SpotifyGlassLiveActivity.appex is up to date"
   else
@@ -155,7 +158,7 @@ elif xcrun --sdk iphoneos --find swiftc >/dev/null 2>&1; then
     echo "$EXT_STAMP" > "$EXT_DIR/.stamp"
   fi
   rm -f "$ROOT/out/.info.plist"
-  FILES+=("$EXT_DIR/SpotifyGlassLiveActivity.appex" "$EXT_DIR/OpenInRetrine.appex")
+  FILES+=("$EXT_DIR/SpotifyGlassLiveActivity.appex" "$EXT_DIR/OpenInRetrine.appex" "$EXT_DIR/OpenInRetrineSafari.appex")
 else
   echo "==> no Xcode selected: building without the Live Activity and Open in Retrine extensions"
 fi

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_open__",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "version": "1.0",
+  "icons": { "128": "icons/retrine.png" },
+  "content_scripts": [{
+    "matches": ["https://open.spotify.com/*", "https://spotify.link/*", "https://spotify.app.link/*"],
+    "all_frames": false,
+    "run_at": "document_idle",
+    "js": ["mapping.js", "content.js"]
+  }]
+}

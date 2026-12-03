@@ -595,9 +595,15 @@ typedef NS_ENUM(NSUInteger, SGRMixPhase) {
     BOOL closed = _closePending && !pending && !visible;
     _closePending = pending;
     if (!visible) [self interruptArtwork];
-    if (closed && _interrupted) {
-        _missed = YES;
-        [self endInto:MixReleased];
+    if (closed) {
+        _anchor = nil;
+        _renderCandidate = nil;
+        BOOL pastStart = _phase == MixWatching && _watchOccurrence == _occurrence &&
+            positionOf(sg_acceptedState) >= acquisitionStart(_plan);
+        if (_interrupted || pastStart) {
+            _missed = YES;
+            [self endInto:MixReleased];
+        }
     }
     [self wake];
 }
@@ -944,7 +950,7 @@ typedef NS_ENUM(NSUInteger, SGRMixPhase) {
     UICollectionView *pager = (id)SGRPlayerCoverList();
     SGRMixPage *observed = SGRPlayerCandidatePage(pager);
     BOOL verified = SGRPlayerPageMatches(observed, sg_playURI, sg_playUID ?: _plan.fromUID);
-    if (position < start || _interrupted) {
+    if ((position < start || _interrupted) && SGRPlayerIsVisible()) {
         if (!verified) observed = nil;
         if (observed != _anchor) {
             [_link invalidate];

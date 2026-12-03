@@ -1,0 +1,5 @@
+{
+  "open": { "message": "Retrine에서 열기" },
+  "dismiss": { "message": "이 항목에서 숨기기" },
+  "description": { "message": "사이트 접근을 허용하세요. Spotify 미디어 페이지를 직접 열면 Retrine 열기를 한 번 시도합니다. Safari에 그대로 있으면 ‘Retrine에서 열기’를 누르세요." }
+}

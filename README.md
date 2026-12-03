@@ -184,6 +184,12 @@ Mac에서 `make release`로 만든 IPA는 번들 ID를 따로 지정하지 않�
 환경 변수로 지정합니다: `BUNDLE_ID=<본인 App ID> make release` (GitHub Actions 빌드의 기본값은
 `BUNDLE_ID=app.retrine.player`입니다.)
 
+**설정 > Safari > 확장 프로그램**에서 **Retrine에서 열기**를 켜고 `open.spotify.com`, `spotify.link`, `spotify.app.link`에서 허용하세요. 곡, 앨범, 아티스트, 플레이리스트, 팟캐스트 또는 에피소드 페이지를 직접 열면 확장이 해당 항목을 Retrine에서 한 번 열어 봅니다. Safari에 그대로 있으면 오른쪽 아래의 **Retrine에서 열기**를 누르세요. 프로필(`user`), 임베드(`embed`), Jam 초대(`socialsession`) 페이지에서는 버튼으로만 엽니다.
+
+Safari 주소가 `spotify.link`나 `spotify.app.link`로 남아 있으면 버튼을 누르세요. 확장이 실행되기 전에 단축 링크가 미디어 페이지로 연결되면 해당 페이지를 직접 열었을 때와 같이 동작합니다.
+
+확장에는 별도 App ID가 필요하므로 `NO_PLUGINS=1`로 빌드하거나 무료 계정 서명 도구가 확장을 제거하면 사용할 수 없습니다.
+
 `make install`은 `.signing.env`에서 `SIGN_P12`, `SIGN_PROFILE`, `SIGN_P12_PASSWORD`를 읽습니다.
 `.signing.env.example`을 복사해 채워 넣으세요.
 
