@@ -44,6 +44,7 @@ BOOL SGRedesignedUI(void) { return YES; }
 // scene may switch it off as the listener would.
 static BOOL sg_reduceTransparency;
 BOOL SGRReduceTransparency(void) { return sg_reduceTransparency; }
+BOOL SGRReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 // The redesign's own green.

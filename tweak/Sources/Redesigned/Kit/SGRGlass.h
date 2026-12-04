@@ -64,6 +64,27 @@ UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOO
 // it on every pass they make the shape on, since the shape is made again when Reduce Transparency changes.
 void SGRGlassBacks(UIView *shape, UIControl *control);
 
+// Controls side by side on one glass capsule, as iOS 26 groups a bar's buttons, instead of each standing bare: the
+// capsule is `height` tall, runs from the first control's leading edge to the last one's trailing edge with `pad`
+// beyond each, and sits in `host` (their common superview) behind all of them, under `key`. Controls with no size,
+// hidden or faded out are left out, and of the rest only the run standing side by side from the trailing one; with
+// none it is hidden. Safe to call on every pass; while a menu of the group is up (below) it leaves the group as it is.
+UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat pad);
+// The same group for a caller that places its own holder (Home's pill): the capsule `size` across in `holder`.
+UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, const void *key, CGSize size);
+// A menu opening from `source` (a control of a group, or a view inside one): the group's capsule goes, and its other
+// controls fade out in `animator`'s animations, each one's alpha kept. Nothing for a source in no group.
+void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator);
+// That menu ended, whatever ended it: the capsule is back and every other control at the alpha it had, or was given
+// through SGRGlassGroupSetAlpha while the menu was up, set at once and faded in.
+void SGRGlassGroupMenuClosed(UIView *source);
+// A control's alpha for a caller that fades it (Home's avatar as the page scrolls): set, or, while a menu of its
+// group holds it out, kept for the menu's end.
+void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha);
+// The alpha a control stands at for its layout: its own, or, while a menu of its group holds it out, the one it comes
+// back at, so a caller that leaves faded controls out of a row keeps the held one's place.
+CGFloat SGRGlassGroupAlpha(UIView *control);
+
 // Shows or hides a shape of the Kit's by its effect, never by an alpha on it or on a view above it
 // (Redesigned/Player/PlayerMotion.x): UIKit draws the material wrongly or not at all under a fading alpha.
 // The solid shape Reduce Transparency puts in its place has no effect and fades by its own alpha. Animates

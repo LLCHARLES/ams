@@ -37,6 +37,8 @@ TWEAK = "tweak/Sources"
 # Explicit weights estimate CI minutes. Mutation checks prove a check catches its
 # bug while it is written; they run by hand, not on every push.
 HARNESSES = [
+    {"name": "DJ queue", "dir": "dj-queue", "theos": True,
+     "run": "sh harness/dj-queue/check.sh"},
     {"name": "Tab organizer backup", "dir": "backup",
      "run": "sh harness/backup/build.sh"},
     {"name": "Tab organizer editor", "dir": "addtab", "theos": True, "simulator": True,
@@ -179,6 +181,10 @@ HARNESSES = [
      "run": "bash harness/palette/field-check.sh"},
     {"name": "Pitch", "dir": "pitch",
      "run": "sh harness/pitch/build.sh && harness/pitch/build/pitch"},
+    {"name": "Speed and pitch restore", "dir": "song-audio", "theos": True,
+     "run": "sh harness/song-audio/restore-check.sh"},
+    {"name": "Library Add thumbnail reuse", "dir": "library", "theos": True,
+     "run": "sh harness/library/action-check.sh"},
     {"name": "Player title notification", "dir": "player", "theos": True,
      "run": "sh harness/player/title-notification-check.sh"},
     {"name": "Player repeat transitions", "dir": "player",
@@ -199,6 +205,8 @@ HARNESSES = [
      "run": "sh harness/player/motion-lifecycle-check.sh"},
     {"name": "Player footer disc", "dir": "player", "theos": True,
      "run": "sh harness/player/footer-disc-check.sh"},
+    {"name": "Player footer route", "dir": "player", "theos": True,
+     "run": "sh harness/player/route-check.sh"},
     {"name": "Player podcast buffering", "dir": "player", "theos": True,
      "run": "sh harness/player/buffering-check.sh"},
     {"name": "Queue history", "dir": "queue-history",

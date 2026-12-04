@@ -1,5 +1,5 @@
 // What the Logos files hold for the page: the accent colors as Accent.x and SGRAccent.x read them, and the
-// font choice as Fonts.x reads it. And the two tokens the glass rows' SGRGlass.m links against, as SGRTokens.m has them.
+// font choice as Fonts.x reads it. And the tokens the glass rows' SGRGlass.m links against, as SGRTokens.m has them.
 #import "Core/SGCore.h"
 #import "Native/Appearance/Appearance.h"
 #import "Redesigned/Kit/SGRAccent.h"
@@ -7,6 +7,7 @@
 #import "Shared/Fonts/Fonts.h"
 
 BOOL SGRReduceTransparency(void) { return UIAccessibilityIsReduceTransparencyEnabled(); }
+BOOL SGRReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
 
 static NSInteger valid(NSInteger rgb) {

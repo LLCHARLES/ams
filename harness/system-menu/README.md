@@ -120,6 +120,29 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   `SIMCTL_CHILD_HARNESS_HOLD=1` it prints READY and holds the screen three seconds before that last check. 2026-11-22,
   iPhone 17 Pro on iOS 26.5, before the fix: the track's sheet was taken over and opened as the page's menu.
 
+- `create`: the Library header's + (a stand-in button with Spotify's identifier, between Search and the avatar) and a
+  mock of Spotify's Create sheet under its class name, `PlaylistCreation_SheetPageImpl.BICreatePlaylistSheetViewController`,
+  which defines the `viewWillAppear:` and `viewDidLayoutSubviews` the hook replaces (both the class's own on 9.1.90 and
+  9.2.0, `notes/spotify-*/data/di-objc-*.txt`), its rows `Components.UI.CreateMenuItemRow` controls in Korean, one with a
+  smaller badge above its title. A finger on the + opens the system menu from the + over the hidden sheet, the menu tells
+  the +'s group it opened (the Kit's group is stubbed here and checked by `group-check.sh`), each row is titled by its
+  title and not by the badge; picking 블렌드 runs Spotify's row once, the sheet goes and the group is told the menu
+  ended from the same source. A Create sheet then presented with no touch on the + is Spotify's, shown. Mutation: take
+  a Create row's first label in reading order as its title (`SGRContextMenuCreateRows`) and the badge check fails.
+  Run it with the log off too, `SIMCTL_CHILD_OS_ACTIVITY_MODE=disable xcrun simctl launch --console-pty <udid>
+  com.retrine.systemmenuharness create`: a release `SGLog` skips its arguments when its log type is off, so a pick
+  fired only inside a log line's arguments never runs Spotify's row and the pick check fails (mutation checked).
+- `create-wrapped`: the same, Spotify presenting an empty controller first that forwards no appearance calls and puts
+  the Create sheet in once its presentation is over, so the sheet's first pass is a layout in the window and the
+  presentation hook saw no sheet. With the takeover limited to a sheet out of the window or still being presented,
+  the menu never opens.
+
+`group-check.sh` (group-check.m) runs the real `Kit/SGRGlass.m` group on the Mac, no simulator: Home's Filter menu
+and the Library's + (its menu from an anchor inside it) take the capsule and the other controls away while up; an
+alpha given to the avatar meanwhile (the scroll) is the one it comes back at, a layout pass leaves the held group
+alone, and a menu from any other control changes nothing. Mutation: restore every control to alpha 1 on close and
+the avatar check fails.
+
 `pinned-check.sh` (pinned-check.m) is the Kit's half on the Mac, no simulator: the real `SGRPinnedMore` over a page with a
 stand-in for Spotify's ⋯. A press let go off the ⋯ (touch down, then touch up outside) claims nothing; a tap claims the
 button and its page before Spotify's ⋯ runs, so a sheet presented from that call finds them. Before the fix the press

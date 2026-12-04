@@ -1,6 +1,7 @@
 // The redesign's Search page: what the Browse page collapses (SearchSections.x) and the category cards' glass
-// (SearchCards.x), each on until switched off and read at launch. It leads with a preview of the Browse page
-// (Kit/SGRPagePreview.h) that follows the three.
+// (SearchCards.x), each on until switched off and read at launch, and Spotify's camera in the header (SearchPage.x),
+// off until switched on and read as the page lays out. It leads with a preview of the Browse page
+// (Kit/SGRPagePreview.h) that follows the first three.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRTokens.h"
@@ -150,6 +151,11 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
         SGSection(cardsName, @[
             SGSwitchRow(glassName, SGL(@"settings.search_tab.glass_cards.subtitle", @"Each card as Liquid Glass in its own color. Off, the cards are Spotify's own."),
                         SGRKeySearchGlassCards),
+        ]),
+        SGSection(SGL(@"settings.search_tab.header.header", @"Header"), @[
+            SGOptionRow(SGL(@"settings.search_tab.spotify_codes.title", @"Spotify Codes"),
+                        SGL(@"settings.search_tab.spotify_codes.subtitle", @"Spotify's camera beside the avatar, to scan a Spotify Code"),
+                        SGRKeySearchSpotifyCodes),
         ]),
     ];
 }

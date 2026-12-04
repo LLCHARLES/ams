@@ -331,18 +331,6 @@ static UIImage *iconGlyph(NSString *icon, BOOL symbol, BOOL active) {
 // Search's page is spotify:find on 9.1.90 and spotify:search on 9.2.0.
 static NSString *const kFindURI = @"spotify:find", *const kSearchURI = @"spotify:search";
 
-// The SF Symbol for each page Spotify's tabs open (SGRNavbarStockURIs). 9.1.90 opens Create as the playlist
-// creation container; spotify:create-menu is the same page by the name the router also takes.
-static NSDictionary<NSString *, NSString *> *pageSymbols(void) {
-    return @{
-        @"spotify:home": @"house",
-        kFindURI: @"magnifyingglass",
-        kSearchURI: @"magnifyingglass",
-        @"spotify:collection": @"books.vertical",
-        @"spotify:internal:playlist-creation-container": @"plus",
-        @"spotify:create-menu": @"plus",
-    };
-}
 // Premium's pages (spotify:upsell:premium_in_app_destination, spotify:premium-page:… in the binary), and any other
 // tab Spotify adds.
 static NSString *const kPremiumSymbol = @"crown";
@@ -354,7 +342,7 @@ static NSString *stockSymbol(NSString *title) {
     if (!SGEnabled(SGRKeyNavbarSymbols) || !title) return nil;
     NSString *uri = SGRNavbarStockURIs()[title];
     if (!uri) return nil;
-    if (pageSymbols()[uri]) return pageSymbols()[uri];
+    if (SGRNavbarPageSymbols()[uri]) return SGRNavbarPageSymbols()[uri];
     if ([uri hasPrefix:@"spotify:upsell:"] || [uri hasPrefix:@"spotify:premium"]) return kPremiumSymbol;
     return kOtherTabSymbol;
 }
@@ -363,7 +351,7 @@ static NSString *stockSymbol(NSString *title) {
 // measure, every other its SF Symbol. Only Apple symbols draws that house; a tab of the mod's own given the house
 // symbol keeps the symbol.
 static UIImage *stockGlyph(NSString *symbol, BOOL active) {
-    if ([symbol isEqualToString:pageSymbols()[@"spotify:home"]]) return musicHomeGlyph();
+    if ([symbol isEqualToString:SGRNavbarPageSymbols()[@"spotify:home"]]) return musicHomeGlyph();
     return symbolGlyph(symbol, active);
 }
 

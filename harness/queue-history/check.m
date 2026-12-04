@@ -24,9 +24,10 @@
 - (void)setSymbol:(NSString *)symbol animated:(BOOL)animated {}
 @end
 @interface QueueTrack : SPTPlayerTrack
-@property NSString *UID;
+@property(nonatomic, copy) NSString *UID;
 @end
 @implementation QueueTrack
+@synthesize UID = _queueUID;
 @end
 @interface QueueState : SPTPlayerState
 @property NSString *queueRevision;
@@ -71,6 +72,7 @@ static UIWindow *window;
 static int checked;
 SPTPlayerState *SGPlayerState(void) { return state; }
 id SGPlayerInstance(void) { return player; }
+id<SPTPlayer> SGPublishedPlayer(void) { return (id)player; }
 id SGPlayer(void) { return player; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> value, SPTPlayerOptions *options) { return nil; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
@@ -82,6 +84,7 @@ NSArray *SGPlayerUpcomingTracks(SPTPlayerState *value, NSUInteger limit) { retur
 NSString *SGL(NSString *key, NSString *english) { return english; }
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 void SGSetEnabled(NSString *key, BOOL on) {}
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }

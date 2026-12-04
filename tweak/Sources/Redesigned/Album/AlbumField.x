@@ -124,8 +124,32 @@ void SGRAlbumHoldPage(UIView *page) {
     // pushed over this one sets itself from its own pass, and this one sets itself again coming back.
     sgr_albumRoot = page;
     SGRPageFieldIn(page, &kFieldKey, @"album");
+    SGRClearPageNavigationBar(page);
 }
 %end
+
+void SGRClearPageNavigationBar(UIView *view) {
+    static char kInstalledKey;
+    UIResponder *responder = view;
+    while (responder && !([responder isKindOfClass:UIViewController.class]
+                          && [((UIViewController *)responder).parentViewController isKindOfClass:UINavigationController.class]))
+        responder = responder.nextResponder;
+    UIViewController *page = (UIViewController *)responder;
+    if (!page) return;
+    UINavigationItem *item = page.navigationItem;
+    // The item keeps a copy of each appearance it is given, so what is compared is what it handed back after ours.
+    NSArray<UINavigationBarAppearance *> *installed = objc_getAssociatedObject(item, &kInstalledKey);
+    if (installed && item.standardAppearance == installed[0] && item.scrollEdgeAppearance == installed[1] &&
+        item.compactAppearance == installed[2] && item.compactScrollEdgeAppearance == installed[3]) return;
+    UINavigationBarAppearance *clear = [page.navigationController.navigationBar.standardAppearance copy] ?: [UINavigationBarAppearance new];
+    [clear configureWithTransparentBackground];
+    item.standardAppearance = clear;
+    item.scrollEdgeAppearance = clear;
+    item.compactAppearance = clear;
+    item.compactScrollEdgeAppearance = clear;
+    objc_setAssociatedObject(item, &kInstalledKey, @[item.standardAppearance, item.scrollEdgeAppearance,
+        item.compactAppearance, item.compactScrollEdgeAppearance], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 // The list paints itself the base surface from its own pass. Its collection view is a private class whose
 // name carries a build hash, so the list view around it -- one public name, one child -- is where it is
@@ -167,6 +191,17 @@ static void clearCards(UIView *cell) {
 }
 %end
 
+// A header the list pins above its rows is a supplementary view, not a cell: a show's "Newest • All Episodes"
+// filter (Components.UI.SortAndFilterHeading, #000000) stayed a black band across the field. Cleared the same
+// way a cell is.
+%hook _TtC12Element_List21SupplementaryItemView
+- (void)layoutSubviews {
+    %orig;
+    UIView *view = (UIView *)self;
+    if (isPageCell(view)) SGRClearCellPaint(view);
+}
+%end
+
 %ctor {
     // Registered whatever the switch says: the flag rows elsewhere lock to these while it is on.
     SGRedesignForceFlags(@"album", @{
@@ -189,5 +224,6 @@ static void clearCards(UIView *cell) {
         @"_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView",
         @"_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView",
         @"_TtC12Element_List18CollectionViewCell",
+        @"_TtC12Element_List21SupplementaryItemView",
     ]);
 }

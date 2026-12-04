@@ -35,10 +35,11 @@ static NSInteger shape = SGRBarArtworkShapeCircle;
 - (void)setSymbol:(NSString *)symbol animated:(BOOL)animated {}
 @end
 @interface QueueTrack : SPTPlayerTrack
-@property NSString *UID;
+@property(nonatomic, copy) NSString *UID;
 @end
 static NSUInteger metadataReads;
 @implementation QueueTrack
+@synthesize UID = _queueUID;
 - (NSDictionary *)metadata { metadataReads++; return super.metadata; }
 @end
 @interface QueueState : SPTPlayerState
@@ -110,6 +111,8 @@ static UIWindow *window;
 static int checked;
 SPTPlayerState *SGPlayerState(void) { return state; }
 id SGPlayerInstance(void) { return player; }
+static QueuePlayer *reportedPlayer;
+id<SPTPlayer> SGPublishedPlayer(void) { return (id)(reportedPlayer ?: player); }
 id SGPlayer(void) { return player; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
@@ -128,6 +131,7 @@ static NSInteger stubAutoMixApplies;
 static BOOL stubTransitionKnown;
 static SGTransitionSettings stubTransitionSettings;
 BOOL SGRedesignedUI(void) { return YES; }
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 BOOL SGFlag(NSString *key, BOOL fallback) {
 #ifdef EXTRA_COVERS_FIXTURE
     if ([key isEqual:SGRKeyAnimatedCoversEverywhere]) return extras;
@@ -1422,6 +1426,41 @@ static void run(void) {
            (long)upcomingSection, canMove, firstCell != nil, reorderGrip, musicTable.delaysContentTouches]);
     check(!outer.delaysContentTouches && outer.panGestureRecognizer.enabled,
           @"Music queue clears outer scroll view touch delay while mounted");
+    NSIndexPath *first = row(upcomingSection,0), *second = row(upcomingSection,1);
+    QueuePlayer *bPlayer = [QueuePlayer new];
+    bPlayer.currentQueue = [player.currentQueue copy];
+    [musicList tableView:musicTable willBeginReorderingRowAtIndexPath:first];
+    NSUInteger movesA = player.moves;
+    reportedPlayer = bPlayer;
+    [musicList playerStateDidReport:state];
+    [musicList tableView:musicTable moveRowAtIndexPath:first toIndexPath:second];
+    [musicList tableView:musicTable didEndReorderingRowAtIndexPath:second]; drainMainQueue();
+    check(player.moves == movesA && !bPlayer.moves && bPlayer.fetches, @"a new reporting player invalidates the old lift at the same revision");
+    dropRow(musicList,first,second);
+    check(bPlayer.moves == 1 && player.moves == movesA && bPlayer.sentNextTracks.firstObject == moveB,
+          @"the fresh reporting player's snapshot is moved only on that player");
+    reportedPlayer = nil;
+    [musicList playerStateDidReport:state];
+    NSUInteger movesBeforeDJ = player.moves;
+    [musicList tableView:musicTable willBeginReorderingRowAtIndexPath:first];
+    id regularContext = state.contextURI;
+    [state setValue:@"spotify:playlist:37i9dQZF1EYkqdzj48dyYq" forKey:@"contextURI"];
+    [musicList playerStateDidReport:state];
+    [musicList tableView:musicTable moveRowAtIndexPath:first toIndexPath:second];
+    [musicList tableView:musicTable didEndReorderingRowAtIndexPath:second];
+    drainMainQueue();
+    check(player.moves == movesBeforeDJ, @"a regular queue lift cannot submit across DJ entry");
+    player.delayFetch = YES;
+    [state setValue:regularContext forKey:@"contextURI"];
+    [musicList playerStateDidReport:state];
+    void (^oldQueue)(id) = player.reply;
+    [state setValue:@"spotify:playlist:37i9dQZF1EYkqdzj48dyYq" forKey:@"contextURI"];
+    [musicList playerStateDidReport:state];
+    oldQueue(player.currentQueue);
+    check(![musicList tableView:musicTable canMoveRowAtIndexPath:first], @"a regular queue fetched before DJ entry is not editable");
+    player.delayFetch = NO;
+    [state setValue:regularContext forKey:@"contextURI"];
+    [musicList playerStateDidReport:state];
     [musicList tableView:musicTable willBeginReorderingRowAtIndexPath:row(upcomingSection, 0)];
     [musicList tableView:musicTable moveRowAtIndexPath:row(upcomingSection, 0) toIndexPath:row(upcomingSection, 1)];
     [musicList tableView:musicTable didEndReorderingRowAtIndexPath:row(upcomingSection, 1)];

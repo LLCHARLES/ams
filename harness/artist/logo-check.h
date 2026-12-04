@@ -39,16 +39,18 @@ static void verifyLogoHero(UIView *header, SGRHeaderInfo *info, UIScrollView *sc
     place(width,568); HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
     place(width,base+113);
     scroll.contentOffset = CGPointZero;
+    // At rest the photo starts under the status bar, at most 36pt above the container, and ends where the text needs it.
+    CGFloat overhang = MIN(36, MAX(0, container.window.safeAreaInsets.top));
     for (NSNumber *raw in @[@113,@145,@113,@145]) {
         place(width,base+raw.doubleValue);
         UIView *hero = veilFind(container,@"SGRArtistHero");
         CGFloat expected = raw.intValue == 113 ? 120 : 145;
-        if ([[hero valueForKey:@"restHeight"] doubleValue] != expected || hero.frame.size.height != expected)
+        if (CGRectGetMaxY(hero.frame) != expected || CGRectGetMinY(hero.frame) != -overhang)
             HARNESS_FAIL(@"resting hero missed %.0f for raw %@",expected,raw);
     }
     scroll.contentOffset = CGPointMake(0,-40);
     place(width,base+250);
-    HARNESS_CHECK([[veilFind(container,@"SGRArtistHero") valueForKey:@"restHeight"] doubleValue] == 145);
+    HARNESS_CHECK(CGRectGetMaxY(veilFind(container,@"SGRArtistHero").frame) == 145);
     scroll.contentOffset = CGPointZero; place(width,568);
 }
 

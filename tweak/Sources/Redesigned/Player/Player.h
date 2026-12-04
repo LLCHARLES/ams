@@ -317,8 +317,10 @@ void SGRPlayerPaintCover(UIView *stack);
 // the AI DJ's Queue draw Spotify's Encore glyphs (SGRPlayerFooterGlyph), and the DJ button its blue disc. Followed at
 // once (SGRPlayerLookChanged).
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
+#define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
+void SGRPlayerRefreshConnect(void);
 // What one of the redesign's footer buttons draws (PlayerFooter.x): its own symbol while the switch above is on; while
-// it is off, Spotify's Encore glyph `encoreName` (an SPTEncoreIcon class method: "microphone", "queue") in its place, in the
+// it is off, Spotify's Encore glyph `encoreName` ("quote", "quoteActive" or "queue") in its place, in the
 // symbol's color, the symbol hidden. Asked on every pass of the footer, so the switch reaches it live; hands back the
 // view that draws, for the press. A build without that glyph keeps the symbol.
 @class SGRGlyphButton;

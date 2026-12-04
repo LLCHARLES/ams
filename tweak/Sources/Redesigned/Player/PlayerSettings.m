@@ -1315,6 +1315,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                                  SGL(@"settings.player.music_icons.subtitle", @"The Music app's lyrics, AirPlay and queue icons under the controls, and the AI DJ's button as a waveform, in place of Spotify's."),
                                                  SGRKeyPlayerMusicIcons), @"playerMusicIcons");
     musicIcons.changed = ^(BOOL on) { SGRPlayerLookChanged(); };
+    SGModRow *litDevice = SGSwitchRow(SGL(@"settings.player.lit_device.title", @"Color the device button"),
+        SGL(@"settings.player.lit_device.subtitle", @"Use the accent color for the active device in Music app icons."), SGRKeyPlayerLitDevice);
+    litDevice.changed = ^(BOOL on) { SGRPlayerRefreshConnect(); };
+    SGSearchKeywords(litDevice, SGL(@"settings.player.lit_device.keywords", @"AirPlay Connect output speaker route tint"));
     // Where the footer's queue button shows the queue: Spotify's own screen, or the Music app's page in the player
     // (PlayerQueue.m, PlayerLyrics.x). Both choices keep the two-column player's side list.
     SGModRow *queueStyle = SGWithNew(SGChoiceRow(SGL(@"settings.player.queue_style.title", @"Queue"),
@@ -1369,19 +1373,20 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGWithNew(SGSwitchRow(SGL(@"settings.player.rolling_digits.title", @"Rolling time digits"),
                                                   SGL(@"settings.player.rolling_digits.subtitle", @"The digits that change under the progress bar roll into place."),
                                                   SGRKeyPlayerRollingDigits), @"playerRollingDigits"),
-                                      starAdd, musicIcons, queueStyle,
+                                      starAdd, musicIcons, litDevice, queueStyle,
                                       SGSwitchRow(SGL(@"settings.player.queue_history.title", @"Show recently played songs in queue"), nil, SGRKeyPlayerQueueHistory),
                                       landscape,
                                       SGOptionRow(SGL(@"settings.player.music_close.title", @"Music-like player close"),
                                                   SGL(@"settings.player.music_close.subtitle", @"Tap to close into the mini player in stages. If you drag down, the player follows your finger. Restart Spotify to apply."),
                                                   SGRKeyPlayerMusicClose)],
                        SGL(@"settings.player.controls.footer", @"Volume puts a slider under the controls for this iPhone, or the speaker's while Spotify plays on another device. "
-                       @"Follow the cover paints the like, shuffle and repeat in the color of the song playing. Restart Spotify to apply all control changes.")),
+                       @"Follow the cover paints the like, shuffle and repeat in the color of the song playing. Music app icons and Color the device button apply immediately. Some other controls require restarting Spotify.")),
         SGNotedSection(SGL(@"settings.player.mini_player.header", @"Mini player"), SGRNowPlayingBarRows(),
                        SGL(@"settings.player.mini_player.footer", @"Apple Music style moves the mini player between two tabs as you scroll down."))]];
     [sections addObjectsFromArray:more];
     NSString *footer = SGL(@"settings.player.footer.v2", @"Background changes apply immediately. You can also choose a background from the player's ⋯ menu.");
     SGRPlayerPage *page = [[SGRPlayerPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:nil sections:sections footer:footer];
+    page.tiles = YES;
     weakPlayerPage = page;
     page.preview = preview;
     page.backgrounds = backgrounds;

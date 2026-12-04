@@ -58,7 +58,7 @@ The redesign turns off native-screen tweaks. Both looks share ad and privacy con
 
 Search Mod Settings to go straight to an option, or browse its six sections. They cover **Look & navigation**, **Screens**, **Audio & playback**, **Outside Spotify & devices**, **Privacy, network & downloads**, and **Advanced & about**.
 
-Choose from six **app icons** under **Appearance → App icon**.
+Choose from seven **app icons** under **Appearance → App icon**.
 
 <p align="center">
   <img src="icons/Retrine.png" width="56" alt="Retrine">
@@ -66,6 +66,7 @@ Choose from six **app icons** under **Appearance → App icon**.
   <img src="icons/Retrine_Emerald.png" width="56" alt="Retrine Emerald">
   <img src="icons/Retrine_Ember.png" width="56" alt="Retrine Ember">
   <img src="icons/Retrine_Twilight.png" width="56" alt="Retrine Twilight">
+  <img src="icons/Retrine_Smoke.png" width="56" alt="Retrine Smoke">
   <img src="icons/20th_Anniversary.png" width="56" alt="20th Anniversary">
 </p>
 
@@ -82,6 +83,10 @@ The redesigned player keeps artwork, lyrics and the queue in the same view. Its 
 | Black · Your Photo | Use a black background or a photo of your own, darkened to keep the lyrics readable. |
 
 **Queue.** On iPhone, the queue uses Spotify’s layout by default. Choose **Apple Music** under **Mod Settings → Player → Queue** and restart Spotify to use shuffle, repeat, the sleep timer and AutoMix inside the player, or drag songs by their handles to reorder them.
+
+In either look, enable **DJ queue** and restart to see, reorder or remove upcoming DJ tracks in Spotify’s queue. **Next DJ Set** can skip a segment or ask the DJ for a fresh mix. **Remember Speed & Pitch** restores the last slider values when Spotify reopens.
+
+With **Music app icons**, the redesigned player shows the current output device and can tint its button. In Search, turn on **Spotify Codes** to scan a code from the header; in Your Library, tap **+** for Create actions. On Fridays the ring around Home's header pill takes its color from New Music Friday artwork (the banner, then the card cover, else pink and purple).
 
 You can show or hide recently played songs in the same player settings. **Clear** in the queue hides only the entries shown there and keeps your Spotify account’s listening history intact.
 
@@ -108,7 +113,7 @@ Imported lyrics, Spicy Lyrics, BiniLyrics, LyricsPlus, Musixmatch, Unison, Deeze
 | Playback and audio | Adjust the graphic EQ, presets, AutoEq headphone corrections, reverb, crossfeed, speed and pitch. Configure Spotify’s Automix and Crossfade on one page. |
 | Gestures and vibrations | Use player double-tap zones, AirPods head gestures, control haptics and iOS Music Haptics. |
 | Blocking and privacy | Skip blocked artists and songs. SponsorBlock for podcasts is off by default. Listening stats stay on the device, with controls to block telemetry and remove tracking from shared links. |
-| Ads and Premium state | The **No ads** switch in the first-launch tour enables Hide ads, Hide upsells and Spoof Premium together. Spoof Premium keeps the full DJ available and adds **Add to Queue** to album pages. |
+| Ads and Premium state | The **No ads** switch in the first-launch tour enables Hide ads, Hide upsells and Spoof Premium together. Hide upsells filters in-app Premium offers. Spoof Premium enables the DJ, SongDNA card and music video options, and adds **Add to Queue** to album pages. |
 | Live Activity | On iOS 17+, show the current line, upcoming songs or playback, queue and sleep timer controls on the lock screen and in the Dynamic Island. |
 | Network | Route Spotify through app-local WireGuard or a proxy after setting it up and turning it on. [Coverage and limitations](#wireguard--proxy) |
 
@@ -116,7 +121,7 @@ Imported lyrics, Spicy Lyrics, BiniLyrics, LyricsPlus, Musixmatch, Unison, Deeze
 
 | Component | Supported versions |
 |---|---|
-| Spotify | Decrypted IPA of **9.1.90**, **9.2.0**, or **9.2.2** (release base). On other versions Retrine shows a warning, not a launch block. |
+| Spotify | Decrypted IPA of **9.1.90**, **9.2.0**, or **9.2.2** (release base). **9.2.4** is listed as likely working, not supported: the default IPA build rejects it because Pixie and WireGuard only accept versions they were checked against, so build with `PIXIE=0 WIREGUARD=0` to try it. If Retrine detects a version outside both lists, it warns without blocking launch. |
 | Redesign | **iOS 26+** |
 | Spotify's own look | iOS 16.1+ |
 | Live Activity | iOS 17+ |

@@ -22,6 +22,75 @@
 static const CGFloat kTextGap = 12;
 
 static char kThumbKey, kCoverKey, kLineKey;
+static char kActionThumbKey, kActionGlassKey, kActionFillsKey;
+static const CGFloat kActionSide = 64;
+
+static BOOL actionThumb(UIView *cell, UIView *thumb) {
+    if (!CGSizeEqualToSize(thumb.bounds.size, CGSizeMake(kActionSide, kActionSide))) return NO;
+    for (UIView *v = thumb.superview; v && v != cell.superview; v = v.superview) {
+        NSString *row = v.accessibilityIdentifier;
+        if ([row isEqual:@"AddArtist.Row.Library"] || [row isEqual:@"AddPodcast.Row.Library"] ||
+            [row isEqual:@"AddEvent.Row.Library"] || [row isEqual:@"ImportMusic.Row.Library"]) return YES;
+    }
+    return NO;
+}
+
+// Clear only the fill, not its view: an Encore image view draws the action glyph in that same layer.
+static void actionFill(NSMapTable *saved, UIView *view, BOOL clear) {
+    static UIColor *marker;
+    if (!marker) {
+        CGColorRef transparent = CGColorCreateGenericRGB(0, 0, 0, 0);
+        marker = [UIColor colorWithCGColor:transparent];
+        CGColorRelease(transparent);
+    }
+    UIColor *color = view.backgroundColor;
+    CGColorRef layer = view.layer.backgroundColor;
+    BOOL ours = layer == marker.CGColor && [color isEqual:marker];
+    if (clear) {
+        if (ours) return;
+        if (!color && !layer) { [saved removeObjectForKey:view]; return; }
+        [saved setObject:@[color ?: NSNull.null, (__bridge id)layer ?: NSNull.null] forKey:view];
+        view.backgroundColor = marker;
+        view.layer.backgroundColor = marker.CGColor;
+    } else {
+        NSArray *prior = [saved objectForKey:view];
+        if (ours && prior) {
+            view.backgroundColor = prior[0] == NSNull.null ? nil : prior[0];
+            view.layer.backgroundColor = prior[1] == NSNull.null ? NULL : (__bridge CGColorRef)prior[1];
+        }
+        [saved removeObjectForKey:view];
+    }
+}
+
+static void actionGlass(UIView *cell, UIView *thumb) {
+    UIView *previous = objc_getAssociatedObject(cell, &kActionThumbKey);
+    if (previous != thumb) {
+        UIView *pane = objc_getAssociatedObject(previous, &kActionGlassKey);
+        [pane removeFromSuperview];
+        if (previous) {
+            objc_setAssociatedObject(previous, &kActionGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSMapTable *saved = objc_getAssociatedObject(previous, &kActionFillsKey);
+            for (UIView *v in saved.keyEnumerator.allObjects) actionFill(saved, v, NO);
+            objc_setAssociatedObject(previous, &kActionFillsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        objc_setAssociatedObject(cell, &kActionThumbKey, thumb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!thumb) return;
+    NSMapTable *saved = objc_getAssociatedObject(thumb, &kActionFillsKey);
+    if (!saved) {
+        saved = NSMapTable.weakToStrongObjectsMapTable;
+        objc_setAssociatedObject(thumb, &kActionFillsKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *v in saved.keyEnumerator.allObjects)
+        if (v != thumb && (v.superview != thumb || !CGSizeEqualToSize(v.bounds.size, thumb.bounds.size))) actionFill(saved, v, NO);
+    actionFill(saved, thumb, YES);
+    UIView *pane = SGRGlassInside(thumb, &kActionGlassKey, kActionSide);
+    if (pane.layer.cornerRadius != thumb.layer.cornerRadius) SGShapeGlass(pane, thumb.layer.cornerRadius, NO);
+    for (UIView *v in thumb.subviews) {
+        if (v != pane && CGSizeEqualToSize(v.bounds.size, thumb.bounds.size) &&
+            ([v isMemberOfClass:UIView.class] || [NSStringFromClass(v.class) hasSuffix:@"EncoreImageView"])) actionFill(saved, v, YES);
+    }
+}
 
 // Spotify gives a cover a square corner and an artist's picture a circle. Only the square becomes the Kit's.
 static void roundCorners(UIView *artwork, CGFloat radius) {
@@ -75,6 +144,7 @@ static void style(UIView *cell) {
     UIView *art = thumb ?: SGRFindByIdentifier(cell, @"Components.UI.CardLibrary.Artwork", &kCoverKey);
     roundCorners(art, thumb ? SGRRadiusThumb : SGRRadiusCover);
     hairline(cell, thumb);
+    actionGlass(cell, actionThumb(cell, thumb) ? thumb : nil);
     [SGRExtraCovers() libraryRow:cell artwork:thumb];
 
     // The first cell that held an artwork, so the line says what was found rather than what had not loaded yet.
@@ -88,6 +158,7 @@ static void style(UIView *cell) {
 
 %hook _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer
 - (void)prepareForReuse {
+    actionGlass((UIView *)self, nil);
     [SGRExtraCovers() forget:(UIView *)self];
     %orig;
 }

@@ -69,7 +69,7 @@ static const CGFloat kBadgeGap = 4;
 // between the text and the count.
 static const CGFloat kCountGap = 2, kCountTextGap = 8;
 
-static char kRowKey, kSubtitleKey, kLineKey, kTitleKey, kBadgeKey, kAgeBadgeKey, kArtistKey, kChangeKey;
+static char kRowKey, kSubtitleKey, kLineKey, kTitleKey, kBadgeKey, kAgeBadgeKey, kArtistKey, kChangeKey, kRowSizeKey;
 static char kAlbumKey, kMenuKey, kCountKey, kCountChangeKey;
 static NSMutableSet<NSString *> *sg_loggedMenus;
 
@@ -960,13 +960,15 @@ static void applyRow(UIView *cell, UIView *page) {
         if (![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
     });
 
-    applyHairline(row);
     offerMotionRow((UICollectionViewCell *)cell, row, page);
     // Settle Spotify's text constraints once, before any decorator measures or insets the title.
     SGRWatchBarsRow(cell, SGRBarsAlbum);
     BOOL bars = SGRPlayingBarsEnabled() && cell.window && [row.accessibilityIdentifier isEqual:@"Components.UI.RetrievalRowElementUI_Loaded"];
     if (sg_trackNumbers || bars || hidesCredits() || countsPlace() == SGRAlbumPlayCountsInRow)
         [((UICollectionViewCell *)cell).contentView layoutIfNeeded];
+    // Measured once the content has settled, which can resize the row, and kept as the size it was drawn for.
+    applyHairline(row);
+    objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (countsPlace() == SGRAlbumPlayCountsInRow) applyCount(cell, row, page);
     else if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
     BOOL mark = NO;
@@ -1000,6 +1002,19 @@ static void applyRow(UIView *cell, UIView *page) {
     if (mark) SGRMountBars(cell, row, number.frame, 0, kCACornerCurveContinuous, YES, indicator, number.text.length ? number : nil);
     else SGRWithdrawBars(cell);
     applyMore(cell, row, page);
+}
+
+// The row can change size with no layout of its cell: the first row of an album is laid out 150 pt tall while the page
+// settles and then shrinks to 60, which left its hairline 90 pt down and the badge moved up beside its title 45 pt
+// under it, over the next row. A row of ours that has changed size since its pass lays its cell out again.
+static void rowResized(UIView *row) {
+    NSValue *was = objc_getAssociatedObject(row, &kRowSizeKey);
+    if (!was || CGSizeEqualToSize(was.CGSizeValue, row.bounds.size)) return;
+    for (UIView *v = row.superview; v; v = v.superview) {
+        if (![v isKindOfClass:%c(_TtC12Element_List18CollectionViewCell)]) continue;
+        [v setNeedsLayout];
+        return;
+    }
 }
 
 #pragma mark - the cells
@@ -1074,6 +1089,13 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 }
 %end
 
+%hook _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow
+- (void)layoutSubviews {
+    %orig;
+    rowResized((UIView *)self);
+}
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     sg_trackNumbers = SGFlag(SGRKeyAlbumTrackNumbers, NO);
@@ -1100,5 +1122,5 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
             for (UIView *page in morePages().allObjects) layOutRowsAgain(page);
         }];
     }
-    SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
+    SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell", @"_TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow"]);
 }

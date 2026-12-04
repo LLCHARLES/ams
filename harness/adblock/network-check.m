@@ -6,7 +6,8 @@
 #include <stdlib.h>
 
 BOOL SGHidden(NSString *key) {
-    const char *value = getenv([key isEqualToString:SGKeyHideAds] ? "HIDE_ADS" : "FAKE_PREMIUM");
+    const char *value = getenv([key isEqual:SGKeyHideAds] ? "HIDE_ADS" :
+                               [key isEqual:SGKeyHideUpsells] ? "HIDE_UPSELLS" : "FAKE_PREMIUM");
     return value && atoi(value);
 }
 void SGRequireClasses(NSArray<NSString *> *names) {}
@@ -42,7 +43,10 @@ __attribute__((constructor(101))) static void installTransport(void) {
 @property NSOperationQueue *queue;
 @property NSMutableArray *events;
 @property NSMutableData *body;
+@property (copy) void (^recordChunk)(NSURLSessionDataTask *, NSData *);
+@property id<NSURLSessionTaskDelegate> forwardCompletion;
 @property NSInteger status;
+@property NSHTTPURLResponse *response;
 @property NSError *error;
 @property BOOL correctQueue;
 @property BOOL rejectResponse;
@@ -65,6 +69,7 @@ __attribute__((constructor(101))) static void installTransport(void) {
     self.correctQueue &= NSOperationQueue.currentQueue == self.queue;
     [self.events addObject:@"response"];
     self.status = [(NSHTTPURLResponse *)response statusCode];
+    self.response = (NSHTTPURLResponse *)response;
     if (self.respondInline) {
         self.insideResponse = YES;
         handler(NSURLSessionResponseAllow);
@@ -80,12 +85,16 @@ __attribute__((constructor(101))) static void installTransport(void) {
     self.correctQueue &= NSOperationQueue.currentQueue == self.queue;
     [self.events addObject:@"data"];
     [self.body appendData:data];
+    if (self.recordChunk) self.recordChunk(task, data);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     self.correctQueue &= NSOperationQueue.currentQueue == self.queue;
-    [self.events addObject:@"complete"];
-    self.error = error;
+    @synchronized (self) {
+        [self.events addObject:@"complete"];
+        self.error = error;
+    }
     dispatch_semaphore_signal(self.completed);
+    [self.forwardCompletion URLSession:session task:task didCompleteWithError:error];
 }
 - (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(NSError *)error {
     dispatch_semaphore_signal(self.invalidated);
@@ -277,6 +286,160 @@ static int realSession(void) {
 }
 
 static int failures;
+static ProbeTask *messageTask(NSString *method) {
+    NSString *base = @"https://spclient.wg.spotify.com/pendragon.ClientMessageService/";
+    ProbeTask *task = class_createInstance(ProbeTask.class, 0);
+    task.current = [NSURLRequest requestWithURL:[NSURL URLWithString:[base stringByAppendingString:method]]];
+    return task;
+}
+
+static int messages(void) {
+    BOOL hide = SGHidden(SGKeyHideUpsells);
+    ProbeTask *promo = messageTask(@"FetchMessage"), *notice = messageTask(@"FetchMessage");
+    DelegateProbe *a = [SPTDataLoaderService new];
+    NSMutableArray<NSData *> *promoChunks = [NSMutableArray array];
+    NSMutableData *noticeBytes = [NSMutableData data];
+    a.recordChunk = ^(NSURLSessionDataTask *task, NSData *data) {
+        if (task == (id)promo) [promoChunks addObject:data];
+        else if (task == (id)notice) [noticeBytes appendData:data];
+    };
+    NSData *first = [@"https://www.spotify." dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *last = [@"com/purchase/individual" dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *binary = [NSData dataWithBytes:"\xff\x00\x89" length:3];
+    NSURLSession *session = NSURLSession.sharedSession;
+    a.respondInline = YES;
+    NSHTTPURLResponse *headers = [[NSHTTPURLResponse alloc] initWithURL:promo.current.URL statusCode:200
+        HTTPVersion:@"HTTP/2" headerFields:@{@"Content-Length": @"40", @"Content-Encoding": @"gzip",
+                                             @"ETag": @"old", @"Content-Digest": @"content", @"Repr-Digest": @"representation",
+                                             @"Content-Type": @"application/octet-stream"}];
+    [a URLSession:session dataTask:(id)promo didReceiveResponse:headers completionHandler:^(NSURLSessionResponseDisposition disposition) {}];
+    if (![[a.response valueForHTTPHeaderField:@"Content-Type"] isEqual:@"application/octet-stream"]
+        || (hide && ([a.response valueForHTTPHeaderField:@"Content-Length"] || [a.response valueForHTTPHeaderField:@"Content-Encoding"]
+                     || [a.response valueForHTTPHeaderField:@"ETag"] || [a.response valueForHTTPHeaderField:@"Content-Digest"]
+                     || [a.response valueForHTTPHeaderField:@"Repr-Digest"]))) return 1;
+    [a URLSession:session dataTask:(id)promo didReceiveData:first];
+    [a URLSession:session dataTask:(id)notice didReceiveData:binary];
+    [a URLSession:session dataTask:(id)promo didReceiveData:last];
+    [a URLSession:session dataTask:(id)notice didReceiveData:last];
+    [a URLSession:session task:notice didCompleteWithError:nil];
+    [a URLSession:session task:promo didCompleteWithError:nil];
+    NSMutableData *original = [first mutableCopy], *ordinary = [binary mutableCopy];
+    [original appendData:last];
+    [ordinary appendData:last];
+    if (![noticeBytes isEqual:ordinary] || ![promoChunks isEqual:hide ? @[NSData.data] : @[first, last]]
+        || blockedRequests != (hide ? 1u : 0u)) return 1;
+    ProbeTask *list = messageTask(@"FetchMessageList");
+    DelegateProbe *c = [SPTDataLoaderService new];
+    [c URLSession:session dataTask:(id)list didReceiveData:original];
+    if (![c.body isEqual:original]) return 1;
+    if (hide) {
+        for (NSString *url in @[@"https://notspotify.com/purchase", @"https://spotify.com/purchase-history",
+                                @"https://spotify.com.other.test/purchase", @"www.spotify.com/purchase",
+                                @"https://example.test/?return=https://spotify.com/purchase"]) {
+            ProbeTask *ordinaryTask = messageTask(@"FetchMessage");
+            DelegateProbe *ordinaryDelegate = [SPTDataLoaderService new];
+            NSData *raw = [url dataUsingEncoding:NSUTF8StringEncoding];
+            [ordinaryDelegate URLSession:session dataTask:(id)ordinaryTask didReceiveData:raw];
+            [ordinaryDelegate URLSession:session task:ordinaryTask didCompleteWithError:nil];
+            if (![ordinaryDelegate.body isEqual:raw]) return 1;
+        }
+        for (NSString *other in @[@"https://example.test/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://notspclient.spotify.com/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://metrics.spclient.wg.spotify.com/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://spclient-eu.wg.spotify.com/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://metrics.spclient.spotify.com/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://eu_bad-spclient.spotify.com/pendragon.ClientMessageService/FetchMessage",
+                                  @"https://spclient.wg.spotify.com/pendragon.ClientMessageService/FETCHMESSAGE",
+                                  @"https://spclient.wg.spotify.com/fakeclientmessageservice/FetchMessage"]) {
+            ProbeTask *task = class_createInstance(ProbeTask.class, 0);
+            task.current = [NSURLRequest requestWithURL:[NSURL URLWithString:other]];
+            DelegateProbe *otherDelegate = [SPTDataLoaderService new];
+            [otherDelegate URLSession:session dataTask:(id)task didReceiveData:original];
+            if (![otherDelegate.body isEqual:original]) {
+                printf("FAIL unrelated message route: %s\n", other.UTF8String);
+                return 1;
+            }
+        }
+        ProbeTask *failed = messageTask(@"FetchMessage");
+        DelegateProbe *d = [SPTDataLoaderService new];
+        DelegateProbe *nested = [_TtC26Connectivity_HttpClientKit20HttpClientURLSession new];
+        d.forwardCompletion = nested;
+        NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+        [d URLSession:session dataTask:(id)failed didReceiveData:original];
+        dispatch_apply(2, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(size_t index) {
+            [d URLSession:session task:failed didCompleteWithError:error];
+        });
+        if (![d.events isEqual:@[@"complete"]] || d.error != error || blockedRequests != 1) return 1;
+        if (![nested.events isEqual:@[@"complete"]] || nested.error != error) return 1;
+        DelegateProbe *forwarded = [_TtC26Connectivity_HttpClientKit20HttpClientURLSession new];
+        [forwarded URLSession:session task:failed didCompleteWithError:error];
+        if (forwarded.events.count) return 1;
+        for (NSNumber *length in @[@0x31, @0x41]) {
+            NSString *url = [@"https://www.spotify.com/purchase/" stringByPaddingToLength:length.unsignedIntegerValue
+                                                                            withString:@"x" startingAtIndex:0];
+            uint8_t frame[] = {0x12, 2 + length.unsignedCharValue, 0x0a, length.unsignedCharValue};
+            NSMutableData *bytes = [NSMutableData dataWithBytes:frame length:sizeof(frame)];
+            [bytes appendData:[url dataUsingEncoding:NSUTF8StringEncoding]];
+            ProbeTask *framed = messageTask(@"FetchMessage");
+            framed.current = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://gew1-spclient.spotify.com/pendragon.ClientMessageService/FetchMessage"]];
+            DelegateProbe *reader = [SPTDataLoaderService new];
+            [reader URLSession:session dataTask:(id)framed didReceiveData:bytes];
+            [reader URLSession:session task:framed didCompleteWithError:nil];
+            if (reader.body.length || ![reader.events isEqual:@[@"data", @"complete"]]) {
+                printf("FAIL framed purchase URL (length %u)\n", length.unsignedIntValue);
+                return 1;
+            }
+        }
+        NSString *url = [@"https://www.spotify.com/purchase/" stringByPaddingToLength:104 withString:@"x" startingAtIndex:0];
+        NSData *quoted = [[NSString stringWithFormat:@"\"%@\"", url] dataUsingEncoding:NSUTF8StringEncoding];
+        uint8_t prefix[] = {0x12, 106};
+        NSMutableData *body = [NSMutableData dataWithBytes:prefix length:sizeof(prefix)];
+        [body appendData:quoted];
+        for (NSString *host in @[@"spclient.wg.spotify.com", @"spclient.spotify.com", @"gew4-spclient.spotify.com",
+                                 @"gew4-spclient.wg.spotify.com", @"spclient-eu.spotify.com"]) {
+            ProbeTask *framed = messageTask(@"FetchMessage");
+            NSURLComponents *urlParts = [NSURLComponents componentsWithURL:framed.current.URL resolvingAgainstBaseURL:NO];
+            urlParts.host = host;
+            framed.current = [NSURLRequest requestWithURL:urlParts.URL];
+            DelegateProbe *reader = [SPTDataLoaderService new];
+            [reader URLSession:session dataTask:(id)framed didReceiveData:body];
+            [reader URLSession:session task:framed didCompleteWithError:nil];
+            if (reader.body.length || ![reader.events isEqual:@[@"data", @"complete"]]) {
+                printf("FAIL quoted 104-byte purchase URL on %s\n", host.UTF8String);
+                return 1;
+            }
+        }
+        NSData *text = [@"See https://www.spotify.com/purchas" dataUsingEncoding:NSASCIIStringEncoding];
+        uint8_t field1[] = {0x0a, (uint8_t)text.length};
+        uint8_t fixed32[] = {0x65, 0x20, 0x20, 0x20, 0x20};
+        NSMutableData *noticeBody = [NSMutableData dataWithBytes:field1 length:sizeof(field1)];
+        [noticeBody appendData:text];
+        [noticeBody appendBytes:fixed32 length:sizeof(fixed32)];
+        uint8_t outer[] = {0x12, 0x2a};
+        NSMutableData *nestedNotice = [NSMutableData dataWithBytes:outer length:sizeof(outer)];
+        [nestedNotice appendData:noticeBody];
+
+        uint8_t printableFrame[] = {0x12, 108, 0x22, 0x65};
+        NSMutableData *printable = [NSMutableData dataWithBytes:printableFrame length:sizeof(printableFrame)];
+        NSUInteger padding = 0x65 - text.length;
+        [printable appendData:[[@"" stringByPaddingToLength:padding withString:@" " startingAtIndex:0] dataUsingEncoding:NSASCIIStringEncoding]];
+        [printable appendData:text];
+        [printable appendBytes:fixed32 length:sizeof(fixed32)];
+
+        for (NSData *message in @[noticeBody, nestedNotice, printable]) {
+            ProbeTask *task = messageTask(@"FetchMessage");
+            DelegateProbe *reader = [SPTDataLoaderService new];
+            [reader URLSession:session dataTask:(id)task didReceiveData:message];
+            [reader URLSession:session task:task didCompleteWithError:nil];
+            if (![reader.body isEqual:message] || ![reader.events isEqual:@[@"data", @"complete"]]) {
+                printf("FAIL fixed32 tag completed a purchase URL across fields (%lu-byte envelope)\n", (unsigned long)message.length);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void request(NSString *address, BOOL fallback, BOOL blocked) {
     ProbeTask *task = class_createInstance(ProbeTask.class, 0);
     NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:address]];
@@ -291,6 +454,11 @@ static void request(NSString *address, BOOL fallback, BOOL blocked) {
 }
 int main(void) {
     @autoreleasepool {
+        if (getenv("MESSAGES")) {
+            int result = messages();
+            printf("single message filtering, interleaving and cancellation: %s\n", result ? "FAIL" : "PASS");
+            return result;
+        }
         if (getenv("REAL_SESSION")) {
             int result = realSession();
             int delegates = delegateSessions();

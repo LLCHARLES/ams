@@ -91,6 +91,9 @@
 // A search field heads the page and finds rows on it and on the pages its rows open (SGSettingsSearch.m).
 // Set before the page loads; the page's intro, if any, gives way to the field.
 @property (nonatomic) BOOL searchable;
+// The field starts scrolled up out of sight, the first row at the top, and pulling the rows down brings it out. This
+// is done once, as the page first shows, and only if nothing put the page elsewhere first. Set before the page shows.
+@property (nonatomic) BOOL searchStartsHidden;
 // The first row showing with this title is scrolled to the middle and lit for a moment: at once when the page is
 // on screen, else as it appears.
 - (void)revealRowTitled:(NSString *)title;

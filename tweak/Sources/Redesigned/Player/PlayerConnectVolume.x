@@ -1,6 +1,7 @@
 // Connect owns remote volume; MPVolumeView continues to own local volume. The observer reads the
 // service again rather than caching an unlabelled callback's value across a device switch.
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Player.h"
 #import "PlayerConnectVolume.h"
@@ -37,6 +38,8 @@
 NSNotificationName const SGRConnectVolumeChangedNotification = @"SGRConnectVolumeChangedNotification";
 static __weak id<SGRConnectVolume> sg_volume;
 static __weak id<SGRConnectAggregator> sg_aggregator;
+static _Atomic uint64_t sg_providerIngress;
+static uint64_t sg_installedProvider;
 static BOOL sg_capable;
 
 // Runtime encodings may name an object's class; it is still an Objective-C object, not a block.
@@ -76,16 +79,18 @@ static BOOL acceptsObject(id object, Protocol *contract) {
     // A changed private API disables this capability for the process, including later valid providers.
     sg_capable = NO;
     sg_volume = nil;
-    sg_aggregator = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectVolumeChangedNotification object:nil];
     return NO;
 }
 
+id SGRRemoteConnectEntity(void) {
+    id<SGRConnectAggregator> aggregator = sg_aggregator;
+    return [aggregator isPlayingRemotely] ? [aggregator activeConnectEntity] : nil;
+}
+
 static NSString *activeDevice(void) {
-    if (!acceptsObject(sg_volume, @protocol(SGRConnectVolume)) ||
-        !acceptsObject(sg_aggregator, @protocol(SGRConnectAggregator)) ||
-        ![sg_aggregator isPlayingRemotely]) return nil;
-    id<SGRConnectEntity> entity = [sg_aggregator activeConnectEntity];
+    if (!acceptsObject(sg_volume, @protocol(SGRConnectVolume))) return nil;
+    id<SGRConnectEntity> entity = SGRRemoteConnectEntity();
     if (!acceptsObject(entity, @protocol(SGRConnectEntity)) || [entity isSelf] || ![entity isVolumeSupported]) return nil;
     NSString *key = [entity connectStateIdentifier];
     return [key isKindOfClass:NSString.class] && key.length ? key : nil;
@@ -145,11 +150,15 @@ static void provideVolume(id volume) {
     });
 }
 
-static void provideAggregator(id aggregator) {
+static void provideAggregator(id aggregator, uint64_t generation) {
     onMain(^{
+        if (generation < sg_installedProvider) return;
+        sg_installedProvider = generation;
+        BOOL valid = !aggregator || matchesContract(object_getClass(aggregator), @protocol(SGRConnectAggregator));
+        sg_aggregator = valid ? aggregator : nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
         if (!sg_capable) return;
-        if (aggregator && !acceptsObject(aggregator, @protocol(SGRConnectAggregator))) return;
-        sg_aggregator = aggregator;
+        if (!valid) { sg_capable = NO; sg_volume = nil; }
         volumeChanged();
     });
 }
@@ -168,28 +177,37 @@ static void provideAggregator(id aggregator) {
     provideVolume(self);
 }
 %end
+%end
+%group ConnectEntity
 %hook _TtC22Connect_AggregatorImpl24ConnectAggregatorService
 - (id)provideConnectAggregatorLegacyAPI {
+    uint64_t generation = atomic_fetch_add_explicit(&sg_providerIngress, 1, memory_order_relaxed) + 1;
     id aggregator = %orig;
-    provideAggregator(aggregator);
+    provideAggregator(aggregator, generation);
     return aggregator;
 }
 %end
 %hook _TtC18Connect_VolumeImpl21AggregatorEventSource
 - (void)aggregator:(id)aggregator didUpdateActiveConnectEntity:(id)entity {
     %orig;
-    provideAggregator(aggregator);
+    onMain(^{
+        if (aggregator != sg_aggregator) return;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
+        if (sg_capable) volumeChanged();
+    });
 }
 %end
 %end
 
 %ctor {
-    if (!SGRedesignedUI() || !SGRPlayerVolumeOn()) return;
+    if (!SGRedesignedUI()) return;
+    if (!matchesContract(NSClassFromString(@"_TtC22Connect_AggregatorImpl24ConnectAggregatorService"), @protocol(SGRConnectAggregatorService)) ||
+        !matchesContract(NSClassFromString(@"_TtC18Connect_VolumeImpl21AggregatorEventSource"), @protocol(SGRConnectAggregatorEvents))) return;
+    %init(ConnectEntity);
+    if (!SGRPlayerVolumeOn()) return;
     NSDictionary<NSString *, Protocol *> *contracts = @{
         @"_TtC18Connect_VolumeImpl17VolumeServiceImpl": @protocol(SGRConnectVolumeService),
         @"_TtC18Connect_VolumeImpl10VolumeImpl": @protocol(SGRConnectVolume),
-        @"_TtC22Connect_AggregatorImpl24ConnectAggregatorService": @protocol(SGRConnectAggregatorService),
-        @"_TtC18Connect_VolumeImpl21AggregatorEventSource": @protocol(SGRConnectAggregatorEvents),
     };
     for (NSString *name in contracts) {
         if (!matchesContract(NSClassFromString(name), contracts[name])) return;

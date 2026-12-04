@@ -5,10 +5,10 @@
 //     SearchSections.x  an allow list of the page's cells: the category cards stay; the watch feed carousels
 //                       (Playlists you can watch, Explore episodes for you), promos and any new kind collapse, and the
 //                       cards below move up by the spacing the collapsed ones leave
-//     SearchPage.x      the header the way Home has it: a large title, the avatar at the trailing edge, no camera, no
-//                       scrim; and the page's layout pass, which measures that spacing
+//     SearchPage.x      the header the way Home has it: a large title, the avatar at the trailing edge, Spotify's camera
+//                       only when asked for, no scrim; and the page's layout pass, which measures that spacing
 //     SearchCards.x     each category card as Liquid Glass tinted by its own color, at the card radius, giving under a press
-//     SearchSettings.m  the redesign's Search page, a switch for each of the three below
+//     SearchSettings.m  the redesign's Search page, a switch for each of the four below
 //
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
 // Threading: main thread only.
@@ -20,6 +20,9 @@
 #define SGRKeySearchHideOther @"spotifyglass.redesign.search.hide.other"
 // SearchCards.x: the category cards on tinted glass; off, they are Spotify's own.
 #define SGRKeySearchGlassCards @"spotifyglass.redesign.search.glassCards"
+// Off until switched on, read on every layout of the page (SearchPage.x): Spotify's camera, which scans a Spotify Code,
+// beside the avatar on one glass capsule with it, its action Spotify's.
+#define SGRKeySearchSpotifyCodes @"spotifyglass.redesign.search.spotifyCodes"
 @class SGRPagePreview, SGModSection;
 SGRPagePreview *SGRSearchPreview(void);
 NSArray<SGModSection *> *SGRSearchSections(void);

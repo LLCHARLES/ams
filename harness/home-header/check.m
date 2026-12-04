@@ -32,14 +32,71 @@ static const CGFloat kElementTop = 62, kElementHeight = 50, kStackTop = 8, kStac
 static const CGFloat kExpectedGap = 6, kExpectedTrailingInset = 10, kExpectedTitleGap = 8;
 // The avatar with friends listening beside it, wider than alone.
 static const CGFloat kWideAvatarWidth = 56;
+// A cell of the feed's list, a shelf's size (reach-9.2.0-baseline-visible-appearance-only-tree.txt), and its card's
+// cover (149pt square in a 153x194 card, 39pt under the shelf's heading).
+static const CGFloat kFeedCellWidth = 402, kFeedCellHeight = 233, kCardTop = 39, kCardWidth = 153, kCardHeight = 194, kCoverSide = 149;
+// A card as wide as Top picks draws large (HomeTopPicks.x's kLargeCard is 200), and a shortcut tile.
+static const CGFloat kLargeCardWidth = 240, kTileWidth = 181, kTileHeight = 48;
+// The doubles of Top picks' and the tiles' watching (stubs.m): the large card's copy of its cover, what a card or tile was
+// tinted with, and whether Top picks colors are on.
+extern UIImageView *harnessTopPicksCopy(UIView *card);
+extern UIImage *harnessTinted(UIView *card);
+extern BOOL harnessTopPicksColour;
+@interface HarnessTopPicksShelf : UIView
+@end
 
-// The feed's controller, under the name HomeHeader.x hooks; its view is the page view.
+// Spotify's card (Components.UI.HomeCard, Shortcut.Card.Home) and shelf heading button, under the names HomeCards.x and
+// HomeHeadings.x hook, so their passes are the ones the device runs.
+@interface _TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton : UIButton
+@end
+@implementation _TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton
+@end
+@interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton
+@end
+@implementation _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton
+@end
+
+// The feed's controller, under the name HomeHeader.x hooks, with no viewDidLayoutSubviews of its own, as on the device;
+// its view is the page view, which counts the passes of any feed's controller (its view's, which they come in).
 @interface _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController : UIViewController
+@end
+static NSUInteger sg_feedPasses;
+@interface HarnessFeedPageView : UIView
+@end
+@implementation HarnessFeedPageView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    sg_feedPasses++;
+}
 @end
 @implementation _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
 - (void)loadView {
-    self.view = [UIView new];
+    self.view = [HarnessFeedPageView new];
     self.view.accessibilityIdentifier = [@"HomePageView-" stringByAppendingString:NSUUID.UUID.UUIDString];
+}
+@end
+
+// Spotify's full-bleed banner, under its class's name (notes/spotify-9.2.0/data/classes-9.2.0.txt:6035).
+@interface _TtC19Discovery_BannerKit26FullBleedBannerElementView : UIView
+@end
+@implementation _TtC19Discovery_BannerKit26FullBleedBannerElementView
+@end
+
+// What one cell of the feed's list holds, built into its content view.
+typedef void (^HarnessCellContent)(UIView *content);
+
+@interface HarnessFeedList : NSObject <UICollectionViewDataSource>
+@property (nonatomic, copy) NSArray<HarnessCellContent> *items;
+@end
+@implementation HarnessFeedList
+- (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section {
+    return self.items.count;
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewCell *cell = [list dequeueReusableCellWithReuseIdentifier:@"cell" forIndexPath:path];
+    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
+    self.items[path.item](cell.contentView);
+    return cell;
 }
 @end
 
@@ -84,10 +141,17 @@ static const CGFloat kWideAvatarWidth = 56;
 }
 @end
 
-@interface HarnessHomePage : UIViewController
+// The Home's controller; its content, FunkisViewController's, is the feed it shows, set as Spotify's setter does: the old
+// one out before the new one is set and put in (HomeHeader.x, kHomeContentIvar).
+@interface HarnessHomePage : UIViewController {
+@public
+    UIViewController *contentViewController;
+}
 @property (nonatomic, strong) HarnessHomeHeaderElement *element;
 @property (nonatomic, strong) HarnessHomeContent *content;
 @property (nonatomic, strong) UIViewController *feed;
+@property (nonatomic, strong) HarnessFeedList *feedSource;
+@property (nonatomic, strong) UICollectionView *feedList;
 @property (nonatomic, strong) UIView *avatar;
 @property (nonatomic, strong) NSLayoutConstraint *avatarWidth;
 @property CGRect avatarAtHeaderLayout;
@@ -96,16 +160,79 @@ static const CGFloat kWideAvatarWidth = 56;
 @implementation HarnessHomePage
 // The feed in its page view, in place of the one before it, with no pass of the page after.
 - (void)arriveFeed {
+    [self arriveFeedWithItems:nil];
+}
+// The same with the page's list in its page view, one cell for each item, the way Spotify's page holds its feed.
+- (void)arriveFeedWithItems:(NSArray<HarnessCellContent> *)items {
     UIViewController *old = self.feed;
     [old willMoveToParentViewController:nil];
     [old.view removeFromSuperview];
     [old removeFromParentViewController];
+    [self addFeedWithItems:items];
+    [self.content setNeedsLayout];
+}
+// A filter's new feed in front of the one before it, which stays in the window, laid out at once with no pass of the
+// page; the one before is the caller's to lay out, scroll and take out. Spotify's own setter never leaves both in (it
+// takes the old one out first): this is the most a Home could show at once.
+- (void)overlayFeedWithItems:(NSArray<HarnessCellContent> *)items {
+    [self addFeedWithItems:items];
+    [self.content setNeedsLayout];
+    [self.content layoutIfNeeded];
+}
+- (void)addFeedWithItems:(NSArray<HarnessCellContent> *)items {
     self.feed = [_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController new];
+    self.feedSource = nil;
+    self.feedList = nil;
+    if (items) [self.feed.view addSubview:[self listWithItems:items]];
+    contentViewController = self.feed;
     [self addChildViewController:self.feed];
     self.content.pageView = self.feed.view;
     [self.content addSubview:self.feed.view];
     [self.feed didMoveToParentViewController:self];
+}
+// Another list in the page view in place of its list, laid out with the page view at once.
+- (void)replaceListWithItems:(NSArray<HarnessCellContent> *)items {
+    UICollectionView *old = self.feedList;
+    [self.feed.view addSubview:[self listWithItems:items]];
+    [old removeFromSuperview];
+    [self.feed.view layoutIfNeeded];
+}
+- (UICollectionView *)listWithItems:(NSArray<HarnessCellContent> *)items {
+    self.feedSource = [HarnessFeedList new];
+    self.feedSource.items = items;
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    layout.minimumLineSpacing = 0;
+    layout.itemSize = CGSizeMake(kFeedCellWidth, kFeedCellHeight);
+    self.feedList = [[UICollectionView alloc] initWithFrame:self.feed.view.bounds collectionViewLayout:layout];
+    self.feedList.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.feedList registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
+    self.feedList.dataSource = self.feedSource;
+    return self.feedList;
+}
+// Another page view, taken from the Home it was in, in place of this page's, as Spotify swaps a Home's page views; laid
+// out on the next pass, none run here. The one taken out is handed back.
+- (UIViewController *)showFeed:(UIViewController *)feed {
+    UIViewController *old = self.feed;
+    [old willMoveToParentViewController:nil];
+    [old.view removeFromSuperview];
+    [old removeFromParentViewController];
+    HarnessHomePage *from = (HarnessHomePage *)feed.parentViewController;
+    if (from.feed == feed) {
+        from.feed = nil;
+        from.content.pageView = nil;
+    }
+    [feed willMoveToParentViewController:nil];
+    [feed.view removeFromSuperview];
+    [feed removeFromParentViewController];
+    if (from && from->contentViewController == feed) from->contentViewController = nil;
+    self.feed = feed;
+    contentViewController = feed;
+    [self addChildViewController:feed];
+    self.content.pageView = feed.view;
+    [self.content addSubview:feed.view];
+    [feed didMoveToParentViewController:self];
     [self.content setNeedsLayout];
+    return old;
 }
 - (void)loadView {
     self.view = [UIView new];
@@ -325,7 +452,677 @@ static void checkRecenter(CGSize launch, CGSize turned) {
     closePage(page);
 }
 
+#pragma mark - New Music Friday
+
+// Spotify's own text (reach-9.2.0-baseline-visible-appearance-only-tree.txt: a Korean account's card and another shelf's
+// heading; upstream's English Friday heading).
+static NSString *const kKoreanNMFCard = @"New Music Friday Korea. Ella Langley, U2, ATEEZ, Tove Lo, NCT DREAM";
+static NSString *const kOtherHeading = @"추억의 명곡";
+static NSString *const kFridayHeading = @"It’s New Music Friday!";
+// A card of an ordinary shelf.
+static NSString *const kOtherCard = @"Daily Mix 1";
+// More shelves than the list's first screen shows at kPortrait (834x1194, two 402x233 cells to a row).
+static const NSUInteger kScreenfulOfShelves = 14;
+// Hues of the pictures' colors (green, blue) and how near the ring's must come.
+static const CGFloat kGreenHue = 1.0 / 3, kBlueHue = 2.0 / 3, kHueTolerance = 0.01, kOpacityTolerance = 0.01;
+// How long the ring may take to take a color: the sampler's double answers on the next turn of the main queue.
+static const CFTimeInterval kColorWait = 5;
+// Turns of the main queue after which a settled color must not be read again.
+static const NSUInteger kSettledTurns = 10;
+// What the sampler's double has been asked, and its answers while held (stubs.m).
+extern NSUInteger harnessTintAsks;
+extern NSMutableArray<dispatch_block_t> *harnessHeldTints;
+
+// The device's calendar answers the weekday a check asks for (Sunday 1); 0 leaves it the calendar's own.
+static NSInteger sg_weekday;
+static IMP sg_component;
+static NSInteger answerComponent(NSCalendar *self, SEL _cmd, NSCalendarUnit unit, NSDate *date) {
+    if (unit == NSCalendarUnitWeekday && sg_weekday) return sg_weekday;
+    return ((NSInteger (*)(NSCalendar *, SEL, NSCalendarUnit, NSDate *))sg_component)(self, _cmd, unit, date);
+}
+
+static void answerWeekday(NSInteger weekday) {
+    if (!sg_component) {
+        Method method = class_getInstanceMethod(NSCalendar.currentCalendar.class, @selector(component:fromDate:));
+        sg_component = method_setImplementation(method, (IMP)answerComponent);
+    }
+    sg_weekday = weekday;
+}
+
+// The device's calendar starts its days this many days on, so today is a week later for 7; 0 leaves them its own.
+static NSInteger sg_daysAhead;
+static IMP sg_startOfDay;
+static NSDate *answerStartOfDay(NSCalendar *self, SEL _cmd, NSDate *date) {
+    NSDate *ahead = sg_daysAhead ? [self dateByAddingUnit:NSCalendarUnitDay value:sg_daysAhead toDate:date options:0] : date;
+    return ((NSDate *(*)(NSCalendar *, SEL, NSDate *))sg_startOfDay)(self, _cmd, ahead);
+}
+
+static void answerDaysAhead(NSInteger days) {
+    if (!sg_startOfDay) {
+        Method method = class_getInstanceMethod(NSCalendar.currentCalendar.class, @selector(startOfDayForDate:));
+        sg_startOfDay = method_setImplementation(method, (IMP)answerStartOfDay);
+    }
+    sg_daysAhead = days;
+}
+
+static CGFloat hueOf(UIColor *color) {
+    CGFloat hue = -1, saturation = 0, brightness = 0, alpha = 0;
+    [color getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha];
+    return hue;
+}
+
+static UIImage *picture(UIColor *color) {
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [color setFill];
+        [context fillRect:CGRectMake(0, 0, 8, 8)];
+    }];
+}
+
+// Spotify's picture holder with its image view (10.txt:2280-2286), the one given or a new one with no picture yet.
+static UIView *coverHolder(UIImageView *cover) {
+    UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(2, 2, kCoverSide, kCoverSide)];
+    holder.accessibilityIdentifier = @"Encore.ImageView";
+    cover = cover ?: [UIImageView new];
+    cover.frame = holder.bounds;
+    [holder addSubview:cover];
+    return holder;
+}
+
+// A shelf heading as Spotify's cell holds it: the heading's button, labelled with it, over Spotify's label with its text.
+static void addHeading(UIView *content, NSString *heading) {
+    UIView *headingView = [[UIView alloc] initWithFrame:CGRectMake(16, 0, 370, 23)];
+    headingView.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    UIButton *title = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc]
+                       initWithFrame:headingView.bounds];
+    title.accessibilityLabel = heading;
+    UILabel *label = [[UILabel alloc] initWithFrame:title.bounds];
+    label.text = heading;
+    [title addSubview:label];
+    [headingView addSubview:title];
+    [content addSubview:headingView];
+}
+
+static UIButton *addCard(UIView *content, NSString *identifier, NSString *label, CGRect frame, UIImageView *cover) {
+    UIButton *card = [[_TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton alloc] initWithFrame:frame];
+    card.accessibilityIdentifier = identifier;
+    card.accessibilityLabel = label;
+    [card addSubview:coverHolder(cover)];
+    [content addSubview:card];
+    return card;
+}
+
+// A shelf as Spotify's cell holds it: its heading, then a card with its cover in its holder, which has no picture yet for
+// nil.
+static HarnessCellContent shelf(NSString *heading, NSString *card, UIImage *cover) {
+    return ^(UIView *content) {
+        addHeading(content, heading);
+        UIImageView *coverView = [UIImageView new];
+        coverView.image = cover;
+        addCard(content, @"Components.UI.HomeCard", card, CGRectMake(16, kCardTop, kCardWidth, kCardHeight), coverView);
+    };
+}
+
+// The same card `width` wide holding the image view given, in the shelf Top picks draws large (whose double styles a card
+// as wide as its large ones, stubs.m) or in an ordinary shelf.
+static HarnessCellContent cardShelf(NSString *heading, NSString *card, CGFloat width, BOOL topPicks, UIImageView *cover) {
+    return ^(UIView *content) {
+        UIView *shelfView = topPicks ? [[HarnessTopPicksShelf alloc] initWithFrame:content.bounds] : content;
+        if (topPicks) [content addSubview:shelfView];
+        addHeading(shelfView, heading);
+        addCard(shelfView, @"Components.UI.HomeCard", card, CGRectMake(16, kCardTop, width, kCardHeight), cover);
+    };
+}
+
+// A row of the shortcuts holding the image view given in its one tile.
+static HarnessCellContent tileRow(NSString *tile, UIImageView *cover) {
+    return ^(UIView *content) {
+        addCard(content, @"Shortcut.Card.Home", tile, CGRectMake(16, 0, kTileWidth, kTileHeight), cover);
+    };
+}
+
+// The Music filter's full-bleed banner, its picture labelled as Spotify labels it.
+static HarnessCellContent banner(UIImage *picture) {
+    return ^(UIView *content) {
+        UIView *bannerView = [[_TtC19Discovery_BannerKit26FullBleedBannerElementView alloc] initWithFrame:content.bounds];
+        UIImageView *image = [[UIImageView alloc] initWithFrame:bannerView.bounds];
+        image.accessibilityLabel = @"New Music Friday";
+        image.image = picture;
+        [bannerView addSubview:image];
+        [content addSubview:bannerView];
+    };
+}
+
+// Every turn of the main queue queued so far has run (the page's reading of its feed, the sampler's answer).
+static void drainMainQueue(void) {
+    for (NSUInteger round = 0; round < 2; round++) {
+        __block BOOL ran = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ ran = YES; });
+        waitFor(@"the main queue to drain", ^BOOL { return ran; });
+    }
+}
+
+static void arrive(HarnessHomePage *page, NSArray<HarnessCellContent> *items) {
+    [page arriveFeedWithItems:items];
+    [page.view layoutIfNeeded];
+    drainMainQueue();
+}
+
+// The ring on the pill, when it shows.
+static CALayer *shownRing(HarnessHomePage *page) {
+    UIView *glass = objc_getAssociatedObject(page.element.header, &kGlassKey);
+    CALayer *ring = objc_getAssociatedObject(glass, &kFridayKey);
+    return ring.superlayer == glass.layer && !ring.hidden ? ring : nil;
+}
+
+static CGFloat ringHue(CALayer *ring) {
+    CAGradientLayer *colors = (CAGradientLayer *)ring.sublayers.firstObject;
+    return hueOf([UIColor colorWithCGColor:(CGColorRef)colors.colors.firstObject]);
+}
+
+// The ring shows, in this hue (its sweep's first stop) once the picture's color has been read.
+static void expectRing(HarnessHomePage *page, CGFloat hue, NSString *when) {
+    CFTimeInterval deadline = CACurrentMediaTime() + kColorWait;
+    while (!shownRing(page) || fabs(ringHue(shownRing(page)) - hue) > kHueTolerance) {
+        if (CACurrentMediaTime() >= deadline) {
+            CALayer *ring = shownRing(page);
+            if (!ring) HARNESS_FAIL(@"%@: no ring on a Friday", when);
+            HARNESS_FAIL(@"%@: the ring shows hue %.3f, not %.3f", when, ringHue(ring), hue);
+        }
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+    }
+    sg_checks++;
+}
+
+static void expectNoRing(HarnessHomePage *page, NSString *when) {
+    if (shownRing(page)) HARNESS_FAIL(@"%@: the ring shows on another day than Friday", when);
+    sg_checks++;
+}
+
+// The ring shows in this hue now, with no turn of the run loop for a pass, a picture or the sampler's answer.
+static void expectRingNow(HarnessHomePage *page, CGFloat hue, NSString *when) {
+    CALayer *ring = shownRing(page);
+    if (!ring) HARNESS_FAIL(@"%@: no ring on a Friday", when);
+    if (fabs(ringHue(ring) - hue) > kHueTolerance) HARNESS_FAIL(@"%@: the ring shows hue %.3f, not %.3f", when, ringHue(ring), hue);
+    sg_checks++;
+}
+
+static void expectNoAsks(NSUInteger asks, NSString *when) {
+    if (harnessTintAsks != asks) HARNESS_FAIL(@"%@: a color asked for %lu times", when, (unsigned long)(harnessTintAsks - asks));
+    sg_checks++;
+}
+
+// The first image view in the page's list for which `match` holds.
+static UIImageView *imageIn(HarnessHomePage *page, BOOL (^match)(UIImageView *view)) {
+    __block UIImageView *found = nil;
+    SGForEachView(page.feedList, ^(UIView *view) {
+        if (!found && [view isKindOfClass:UIImageView.class] && match((UIImageView *)view)) found = (UIImageView *)view;
+    });
+    return found;
+}
+
+// Spotify's cover of the card in the page's list, and the banner's picture.
+static UIImageView *coverIn(HarnessHomePage *page) {
+    return imageIn(page, ^BOOL(UIImageView *view) { return [view.superview.accessibilityIdentifier isEqualToString:@"Encore.ImageView"]; });
+}
+
+static UIImageView *bannerIn(HarnessHomePage *page) {
+    return imageIn(page, ^BOOL(UIImageView *view) { return [view.superview isKindOfClass:_TtC19Discovery_BannerKit26FullBleedBannerElementView.class]; });
+}
+
+// Spotify giving the shelf heading in the page's list new text, as a cell keeps its place for another shelf: its
+// button's label and accessibility label change and the button lays out in the list's pass, none of the page's.
+static void retitleShelf(HarnessHomePage *page, NSString *heading) {
+    __block UIButton *button = nil;
+    SGForEachView(page.feedList, ^(UIView *view) {
+        if (!button && [view isKindOfClass:UIButton.class] && [view.superview.accessibilityIdentifier isEqualToString:@"Components.UI.SectionHeadingHome"]) button = (UIButton *)view;
+    });
+    button.accessibilityLabel = heading;
+    // Spotify's label, not the one HomeHeadings.x draws over it (hidden from VoiceOver).
+    for (UIView *sub in button.subviews) {
+        if ([sub isKindOfClass:UILabel.class] && !sub.accessibilityElementsHidden) ((UILabel *)sub).text = heading;
+    }
+    [button setNeedsLayout];
+    [page.feedList layoutIfNeeded];
+}
+
+static void scrollTitle(HarnessHomePage *page, CGFloat share) {
+    UILabel *title = objc_getAssociatedObject(page.element.header, &kTitleKey);
+    UIScrollView *list = page.feedList;
+    list.contentOffset = CGPointMake(0, title.bounds.size.height * share - list.adjustedContentInset.top);
+}
+
+// The ring at the title's opacity, which has faded to the given alpha.
+static void expectRingFaded(HarnessHomePage *page, CGFloat alpha, NSString *when) {
+    UILabel *title = objc_getAssociatedObject(page.element.header, &kTitleKey);
+    CALayer *ring = shownRing(page);
+    if (fabs(title.alpha - alpha) > kOpacityTolerance || fabs(ring.opacity - title.alpha) > kOpacityTolerance) {
+        HARNESS_FAIL(@"%@: ring opacity %.3f, title alpha %.3f", when, ring.opacity, title.alpha);
+    }
+    sg_checks++;
+}
+
+// The palette's first stop (HomeHeader.x, fridayColors).
+static CGFloat pinkHue(void) {
+    return hueOf([UIColor colorWithRed:1 green:0.36 blue:0.72 alpha:1]);
+}
+
+// The ring shows on a Friday only, whatever the feed. Its color is the New Music Friday banner's picture's, else the
+// card cover's under the Friday shelf heading (not the card's in an ordinary shelf), else the palette's pinks. A picture
+// landing after layout colors it as it lands, whatever the title's fade; a new picture in the same place takes over and
+// one with no bitmap gives the place up, while an answer for a picture no longer shown changes nothing; two with no
+// bitmap leave the pinks for good; a new Home starts with the pinks, and so does the same page the next Friday.
+static void checkFriday(void) {
+    answerWeekday(5);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectNoRing(page, @"a Thursday with the Friday shelf");
+
+    // Friday comes to a header laid out already: the next pass of the page lays the ring out, as midnight's would.
+    answerWeekday(6);
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    arrive(page, @[shelf(kOtherHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, pinkHue(), @"the card in an ordinary shelf");
+
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, kGreenHue, @"the Friday shelf");
+    scrollTitle(page, 0.5);
+    expectRingFaded(page, 0.5, @"scrolled half the title's height");
+    scrollTitle(page, 0);
+
+    arrive(page, @[banner(picture(UIColor.blueColor)), shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, kBlueHue, @"the banner over the Friday shelf");
+    bannerIn(page).image = [UIImage new];
+    expectRing(page, kGreenHue, @"the banner's picture replaced by one with no bitmap, over the Friday shelf");
+
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, nil)]);
+    expectRing(page, pinkHue(), @"the Friday shelf before its cover lands");
+    scrollTitle(page, 0.5);
+    UIImageView *cover = coverIn(page);
+    cover.image = picture(UIColor.greenColor);
+    expectRing(page, kGreenHue, @"the Friday shelf's cover landing with no layout after it, the title half faded");
+    expectRingFaded(page, 0.5, @"the cover's color come with the title half faded");
+    scrollTitle(page, 0);
+    cover.image = [UIImage new];
+    expectRing(page, pinkHue(), @"the same cover given a picture with no bitmap");
+    cover.image = picture(UIColor.greenColor);
+    expectRing(page, kGreenHue, @"the same cover given a picture with a color again");
+
+    harnessHeldTints = [NSMutableArray array];
+    cover.image = picture(UIColor.blueColor);
+    expectRingNow(page, pinkHue(), @"the cover's next picture being read, its color not come");
+    cover.image = picture(UIColor.greenColor);
+    NSArray<dispatch_block_t> *answers = harnessHeldTints;
+    harnessHeldTints = nil;
+    if (answers.count != 2) HARNESS_FAIL(@"two pictures in turn on the cover asked for %lu colors", (unsigned long)answers.count);
+    answers[1]();
+    answers[0]();
+    expectRingNow(page, kGreenHue, @"the answer for the cover's earlier picture coming after its later one's");
+
+    // A picture with no bitmap in place of one still being read: the ring gives the cover's color up at once, and the
+    // first picture's answer, coming after, does not bring its color back.
+    harnessHeldTints = [NSMutableArray array];
+    cover.image = picture(UIColor.blueColor);
+    cover.image = [UIImage new];
+    expectRingNow(page, pinkHue(), @"the cover's picture, still being read, replaced by one with no bitmap");
+    answers = harnessHeldTints;
+    harnessHeldTints = nil;
+    if (answers.count != 2) HARNESS_FAIL(@"two pictures in turn on the cover asked for %lu colors", (unsigned long)answers.count);
+    answers[0]();
+    expectRingNow(page, pinkHue(), @"the answer for the replaced picture coming after the one with no bitmap");
+    answers[1]();
+    cover.image = picture(UIColor.greenColor);
+    expectRing(page, kGreenHue, @"the cover given a picture with a color after one with none");
+
+    // A cell loading its cover again has none for a moment; the color stays. A week on, the page with no artwork read
+    // that Friday has the pinks.
+    cover.image = nil;
+    drainMainQueue();
+    expectRingNow(page, kGreenHue, @"the Friday shelf's cover emptied");
+    answerDaysAhead(7);
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    expectRingNow(page, pinkHue(), @"the same page the next Friday, with no artwork on it");
+    answerDaysAhead(0);
+
+    arrive(page, @[banner([UIImage new]), shelf(kFridayHeading, kKoreanNMFCard, [UIImage new])]);
+    expectRing(page, pinkHue(), @"a banner and a cover with no bitmap");
+    NSUInteger asks = harnessTintAsks;
+    for (NSUInteger turn = 0; turn < kSettledTurns; turn++) drainMainQueue();
+    expectNoAsks(asks, @"two pictures with no color, settled");
+    expectRing(page, pinkHue(), @"a banner and a cover with no bitmap, settled");
+
+    arrive(page, @[banner([UIImage new]), shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, kGreenHue, @"a banner with no color over the Friday shelf");
+    closePage(page);
+
+    HarnessHomePage *next = openPage(kPortrait, NO);
+    expectRing(next, pinkHue(), @"a new Home after one in the Friday shelf's color");
+    closePage(next);
+    answerWeekday(0);
+}
+
+// Two Homes open at once, A's page green and B's blue, B's controller laying out last: each pill's ring wears its own
+// Home's page's color through a pass of A's stack alone. A page view going to another Home (Spotify swaps a Home's page
+// views) takes its color there as that Home's header follows it, with no pass of the page, scroll, picture or answer.
+static void checkFridayHomes(void) {
+    answerWeekday(6);
+    HarnessHomePage *a = openPage(kPortrait, NO);
+    arrive(a, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(a, kGreenHue, @"Home A");
+    HarnessHomePage *b = openPage(kPortrait, NO);
+    arrive(b, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.blueColor))]);
+    expectRing(b, kBlueHue, @"Home B");
+    [b.view setNeedsLayout];
+    [b.view layoutIfNeeded];
+
+    NSUInteger passes = a.pagePasses, asks = harnessTintAsks;
+    UIView *glass = objc_getAssociatedObject(a.element.header, &kGlassKey);
+    CGFloat pillWidth = glass.bounds.size.width;
+    a.avatarWidth.constant = kWideAvatarWidth;
+    UIStackView *stack = a.element.header.stack;
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    if (a.pagePasses != passes) HARNESS_FAIL(@"Home A laid out again, so its stack's own pass is not what is checked");
+    if (glass.bounds.size.width == pillWidth) HARNESS_FAIL(@"Home A's pill kept its width %.1f with its avatar widened", pillWidth);
+    expectRingNow(a, kGreenHue, @"Home A's pill resized by its stack's pass after B's");
+    expectRingNow(b, kBlueHue, @"Home B after A's pill resized");
+
+    UIViewController *aFeed = a.feed, *bFeed = b.feed;
+    NSUInteger feedPasses = sg_feedPasses;
+    [a showFeed:bFeed];
+    layoutHeader(a);
+    if (sg_feedPasses != feedPasses) HARNESS_FAIL(@"a page laid out as B's page view went to A");
+    expectRingNow(a, kBlueHue, @"Home A's header following B's page view, sampled in B");
+    [a.view setNeedsLayout];
+    [a.view layoutIfNeeded];
+    expectRingNow(a, kBlueHue, @"Home A laid out with B's page view");
+    [a showFeed:aFeed];
+    [a.view setNeedsLayout];
+    [a.view layoutIfNeeded];
+    expectRingNow(a, kGreenHue, @"Home A with its own page view again");
+    [b showFeed:bFeed];
+    [b.view setNeedsLayout];
+    [b.view layoutIfNeeded];
+    expectRingNow(b, kBlueHue, @"Home B with its own page view again");
+    expectNoAsks(asks, @"page views moved between Homes");
+    closePage(b);
+    closePage(a);
+    answerWeekday(0);
+}
+
+// One Spotify image view taken from a large New Music Friday card in Top picks into a shortcut tile, then into an
+// ordinary-width New Music Friday card; Top picks and the tile each watch it in the view's one default place (stubs.m).
+// The ring reads Spotify's image view, which Top picks has made transparent, never its copy, by a watcher of its own
+// beside theirs: a picture landing after the last pass reaches the watcher in the default place and the ring, whichever
+// watcher has taken the default place by then. With Top picks colors on and off.
+static void checkFridayCoverShared(BOOL colours) {
+    answerWeekday(6);
+    harnessTopPicksColour = colours;
+    NSString *setting = colours ? @"Top picks colors on" : @"Top picks colors off";
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    UIImageView *cover = [UIImageView new];
+    arrive(page, @[cardShelf(kFridayHeading, kKoreanNMFCard, kLargeCardWidth, YES, cover)]);
+    expectRing(page, pinkHue(), [setting stringByAppendingString:@": a large Friday card in Top picks before its cover lands"]);
+    UIView *card = cover.superview.superview;
+    UIImageView *copy = harnessTopPicksCopy(card);
+    if (!copy || cover.superview.alpha != 0) HARNESS_FAIL(@"%@: Top picks' double drew no copy over the large card's cover", setting);
+
+    cover.image = picture(UIColor.greenColor);
+    expectRing(page, kGreenHue, [setting stringByAppendingString:@": the large Friday card's cover landing after the last pass"]);
+    if (copy.image != cover.image || (harnessTinted(card) == cover.image) != colours)
+        HARNESS_FAIL(@"%@: Top picks' watcher left the copy %@ and the card tinted with %@ for the cover's %@", setting, copy.image, harnessTinted(card), cover.image);
+    sg_checks++;
+
+    __block NSUInteger told = 0;
+    SGRObserveImage(cover, ^(UIImageView *view) { told++; });
+    cover.image = picture(UIColor.blueColor);
+    expectRing(page, kBlueHue, [setting stringByAppendingString:@": the large card's cover, another watcher in the default place"]);
+    if (told != 1 || copy.image == cover.image) HARNESS_FAIL(@"%@: the default place's watcher told %lu times, the copy %@", setting, (unsigned long)told, copy.image);
+    sg_checks++;
+
+    arrive(page, @[tileRow(kOtherCard, cover)]);
+    UIView *tile = cover.superview.superview;
+    arrive(page, @[cardShelf(kFridayHeading, kKoreanNMFCard, kCardWidth, NO, cover)]);
+    expectRing(page, kBlueHue, [setting stringByAppendingString:@": the image view taken through a tile into an ordinary-width Friday card"]);
+    told = 0;
+    SGRObserveImage(cover, ^(UIImageView *view) { told++; });
+    cover.image = picture(UIColor.greenColor);
+    expectRing(page, kGreenHue, [setting stringByAppendingString:@": the ordinary-width card's cover landing after the last pass, another watcher in the default place"]);
+    if (told != 1 || harnessTinted(tile) == cover.image) HARNESS_FAIL(@"%@: the default place's watcher told %lu times, the tile tinted with the Friday card's cover", setting, (unsigned long)told);
+    sg_checks++;
+    closePage(page);
+    harnessTopPicksColour = YES;
+    answerWeekday(0);
+}
+
+// A filter's new page comes in front of the old one, both in the window, as the Home's content: the ring takes the new
+// page's color before the old one goes. The old one then lays out and its list scrolls while it is still in the window:
+// the ring keeps the new page's color, and the title and the ring fade with the new page's list only. The old one goes
+// with no pass of a page and changes nothing.
+static void checkFridayFilterSwap(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.blueColor))]);
+    expectRing(page, kBlueHue, @"the page before the filter's");
+    UIViewController *old = page.feed;
+    UICollectionView *oldList = page.feedList;
+    [page overlayFeedWithItems:@[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]];
+    expectRing(page, kGreenHue, @"the filter's page come in front, the old one still in the window");
+    [old.view setNeedsLayout];
+    [old.view layoutIfNeeded];
+    drainMainQueue();
+    expectRingNow(page, kGreenHue, @"the old page laid out after the filter's, both in the window");
+    UILabel *title = objc_getAssociatedObject(page.element.header, &kTitleKey);
+    oldList.contentOffset = CGPointMake(0, title.bounds.size.height * 0.5 - oldList.adjustedContentInset.top);
+    [oldList layoutIfNeeded];
+    drainMainQueue();
+    expectRingNow(page, kGreenHue, @"the old page's list scrolled, both in the window");
+    expectRingFaded(page, 1, @"the old page's list scrolled half the title's height, both in the window");
+    scrollTitle(page, 0.5);
+    expectRingFaded(page, 0.5, @"the filter's list scrolled half the title's height, the old page in the window");
+    scrollTitle(page, 0);
+    NSUInteger passes = sg_feedPasses;
+    [old willMoveToParentViewController:nil];
+    [old.view removeFromSuperview];
+    [old removeFromParentViewController];
+    if (sg_feedPasses != passes) HARNESS_FAIL(@"a page laid out as the old one went");
+    expectRingNow(page, kGreenHue, @"the old page gone");
+    closePage(page);
+    answerWeekday(0);
+}
+
+// The Friday shelf below the list's first screen at its controller's last pass, scrolled into view with no pass of its
+// controller, colors the ring.
+static void checkFridayScrolledTo(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    NSMutableArray<HarnessCellContent> *items = [NSMutableArray array];
+    for (NSUInteger item = 0; item < kScreenfulOfShelves; item++) [items addObject:shelf(kOtherHeading, kOtherCard, picture(UIColor.blueColor))];
+    [items addObject:shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))];
+    arrive(page, items);
+    expectRing(page, pinkHue(), @"the Friday shelf below the list's first screen");
+    NSUInteger passes = sg_feedPasses;
+    UICollectionView *list = page.feedList;
+    UICollectionViewLayoutAttributes *friday = [list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:kScreenfulOfShelves inSection:0]];
+    list.contentOffset = CGPointMake(0, CGRectGetMinY(friday.frame) - list.adjustedContentInset.top);
+    [list layoutIfNeeded];
+    expectRing(page, kGreenHue, @"the Friday shelf scrolled into view");
+    if (sg_feedPasses != passes) HARNESS_FAIL(@"the page laid out as its list scrolled, so the scroll's own reading is not what is checked");
+    scrollTitle(page, 0);
+    closePage(page);
+    answerWeekday(0);
+}
+
+// A filter's page come in front with no list yet: the old page's list, still in the window, scrolls and the title and the
+// ring stay as they were. The new page's list comes: the title follows it.
+static void checkFridayListLate(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.blueColor))]);
+    expectRing(page, kBlueHue, @"the page before the filter's");
+    UICollectionView *oldList = page.feedList;
+    [page overlayFeedWithItems:nil];
+    drainMainQueue();
+    UILabel *title = objc_getAssociatedObject(page.element.header, &kTitleKey);
+    oldList.contentOffset = CGPointMake(0, title.bounds.size.height * 0.5 - oldList.adjustedContentInset.top);
+    [oldList layoutIfNeeded];
+    drainMainQueue();
+    expectRingFaded(page, 1, @"the old page's list scrolled half the title's height, the filter's page there with no list yet");
+    [page replaceListWithItems:@[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]];
+    expectRing(page, kGreenHue, @"the filter's page given its list");
+    scrollTitle(page, 0.5);
+    expectRingFaded(page, 0.5, @"the filter's list scrolled half the title's height");
+    scrollTitle(page, 0);
+    closePage(page);
+    answerWeekday(0);
+}
+
+// The Home's content unset, or a page shown nowhere in the Home's view: the ring keeps the color of the page the Home
+// shows in front. A page in front gone fully transparent shows nothing: the one behind it is the shown one.
+static void checkFridayShownFallback(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.blueColor))]);
+    expectRing(page, kBlueHue, @"the Home's page");
+    page->contentViewController = nil;
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    expectRingNow(page, kBlueHue, @"the Home's content unset, its page shown");
+    UIViewController *elsewhere = [_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController new];
+    [elsewhere loadViewIfNeeded];
+    page->contentViewController = elsewhere;
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    expectRingNow(page, kBlueHue, @"the Home's content a page out of its view, its page shown");
+    [page overlayFeedWithItems:@[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]];
+    expectRing(page, kGreenHue, @"a page come in front as the Home's content");
+    page->contentViewController = nil;
+    page.feed.view.alpha = 0;
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    expectRingNow(page, kBlueHue, @"the Home's content unset, the page in front fully transparent");
+    closePage(page);
+    answerWeekday(0);
+}
+
+// The Home's content, still set, in a wrapper within the Home's view that is hidden, then fully transparent, with the page
+// before it shown beside it: the ring takes the shown page's color and the title follows its list. The wrapper shown again,
+// with no layout, hands them back to the content.
+static void checkFridayContentHidden(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.blueColor))]);
+    UICollectionView *shownList = page.feedList;
+    [page overlayFeedWithItems:@[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]];
+    UIView *wrapper = [[UIView alloc] initWithFrame:page.content.bounds];
+    [page.content addSubview:wrapper];
+    [wrapper addSubview:page.feed.view];
+    [page.view setNeedsLayout];
+    [page.view layoutIfNeeded];
+    expectRing(page, kGreenHue, @"the Home's content in a wrapper, shown");
+    UILabel *title = objc_getAssociatedObject(page.element.header, &kTitleKey);
+    NSArray<NSString *> *ways = @[@"hidden", @"fully transparent"];
+    for (NSString *way in ways) {
+        if ([way isEqualToString:@"hidden"]) wrapper.hidden = YES;
+        else wrapper.alpha = 0;
+        [page.view setNeedsLayout];
+        [page.view layoutIfNeeded];
+        expectRingNow(page, kBlueHue, [NSString stringWithFormat:@"the content's wrapper %@, the page before it shown", way]);
+        shownList.contentOffset = CGPointMake(0, title.bounds.size.height * 0.5 - shownList.adjustedContentInset.top);
+        [shownList layoutIfNeeded];
+        expectRingFaded(page, 0.5, [NSString stringWithFormat:@"the shown page's list scrolled half the title's height, the content's wrapper %@", way]);
+        shownList.contentOffset = CGPointMake(0, -shownList.adjustedContentInset.top);
+        // Shown again with no pass of any page: the content's coming back alone hands the ring and the title back.
+        NSUInteger feedPasses = sg_feedPasses, pagePasses = page.pagePasses;
+        if ([way isEqualToString:@"hidden"]) wrapper.hidden = NO;
+        else wrapper.alpha = 1;
+        if (sg_feedPasses != feedPasses || page.pagePasses != pagePasses) HARNESS_FAIL(@"a page laid out as the content's wrapper came back");
+        expectRingNow(page, kGreenHue, [NSString stringWithFormat:@"the content's wrapper no longer %@, with no layout", way]);
+        scrollTitle(page, 0.5);
+        expectRingFaded(page, 0.5, [NSString stringWithFormat:@"the content's list scrolled half the title's height, its wrapper no longer %@", way]);
+        scrollTitle(page, 0);
+    }
+    closePage(page);
+    answerWeekday(0);
+}
+
+// Two Homes: Spotify's image view of A's Friday cover moves into B's Friday card, then A's card takes another image view.
+// A late picture in the moved one colors B's ring.
+static void checkFridayCoverMoved(void) {
+    answerWeekday(6);
+    HarnessHomePage *a = openPage(kPortrait, NO);
+    arrive(a, @[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(a, kGreenHue, @"Home A");
+    UIImageView *moving = coverIn(a);
+    UIView *aHolder = moving.superview;
+    HarnessHomePage *b = openPage(kPortrait, NO);
+    arrive(b, @[cardShelf(kFridayHeading, kKoreanNMFCard, kCardWidth, NO, moving)]);
+    expectRing(b, kGreenHue, @"Home B, A's cover's image view moved into its Friday card");
+    UIImageView *replacement = [[UIImageView alloc] initWithFrame:aHolder.bounds];
+    replacement.image = picture(UIColor.blueColor);
+    [aHolder addSubview:replacement];
+    UIView *aCard = aHolder.superview;
+    [aCard setNeedsLayout];
+    [aCard layoutIfNeeded];
+    expectRing(a, kBlueHue, @"Home A's card given another image view");
+    moving.image = picture(UIColor.blueColor);
+    expectRing(b, kBlueHue, @"the moved image view's late picture in Home B");
+    closePage(b);
+    closePage(a);
+    answerWeekday(0);
+}
+
+// The same cell, where it is in the list, given the Friday heading over the card it holds, its cover loaded already: the
+// heading's own pass colors the ring, with no pass of the page's controller. Given an ordinary heading again, the card
+// it keeps, the playlist's name on it, takes another picture: the ring keeps the Friday shelf's color.
+static void checkFridayRetitled(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kOtherHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, pinkHue(), @"the card in an ordinary shelf, its cover loaded");
+    UICollectionViewCell *cell = page.feedList.visibleCells.firstObject;
+    NSUInteger passes = sg_feedPasses;
+    retitleShelf(page, kFridayHeading);
+    expectRing(page, kGreenHue, @"the same cell given the Friday heading over its loaded card");
+    if (sg_feedPasses != passes || page.feedList.visibleCells.count != 1 || page.feedList.visibleCells.firstObject != cell ||
+        [page.feedList indexPathForCell:cell].item != 0) HARNESS_FAIL(@"the heading changed with a pass of the page or another cell");
+    retitleShelf(page, kOtherHeading);
+    drainMainQueue();
+    coverIn(page).image = picture(UIColor.blueColor);
+    drainMainQueue();
+    expectRingNow(page, kGreenHue, @"the cell given an ordinary heading again, its card's cover another picture");
+    closePage(page);
+    answerWeekday(0);
+}
+
+// The page's list replaced while a reading of the old one waits: the reading is of the list the page holds by then.
+static void checkFridayListReplaced(void) {
+    answerWeekday(6);
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[shelf(kOtherHeading, kKoreanNMFCard, picture(UIColor.greenColor))]);
+    expectRing(page, pinkHue(), @"the card in an ordinary shelf");
+    [page.feed.view setNeedsLayout];
+    [page.feed.view layoutIfNeeded];
+    [page replaceListWithItems:@[shelf(kFridayHeading, kKoreanNMFCard, picture(UIColor.greenColor))]];
+    expectRing(page, kGreenHue, @"a list with the Friday shelf in place of the one a waiting reading was asked for");
+    closePage(page);
+    answerWeekday(0);
+}
+
 static void run(void) {
+    withPage(^{ checkFriday(); });
+    withPage(^{ checkFridayHomes(); });
+    withPage(^{ checkFridayCoverShared(YES); });
+    withPage(^{ checkFridayCoverShared(NO); });
+    withPage(^{ checkFridayFilterSwap(); });
+    withPage(^{ checkFridayListLate(); });
+    withPage(^{ checkFridayShownFallback(); });
+    withPage(^{ checkFridayContentHidden(); });
+    withPage(^{ checkFridayCoverMoved(); });
+    withPage(^{ checkFridayScrolledTo(); });
+    withPage(^{ checkFridayRetitled(); });
+    withPage(^{ checkFridayListReplaced(); });
     withPage(^{ checkTwoPages(); });
     withPage(^{ checkRecenter(kPortrait, kLandscape); });
     withPage(^{ checkRecenter(kLandscape, kPortrait); });

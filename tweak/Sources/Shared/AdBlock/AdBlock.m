@@ -18,6 +18,9 @@ static NSString *const adFlags[] = {
     @"ios-feature-adsbase.enable_minimal_preroll_management",
     @"ios-feature-adsnowplayingui.embedded_npv_video_show_with_canvas",
     @"ios-feature-nowplaying.keep_fullscreen_during_video_ads",   // 9.1.94's
+    @"ios-feature-instreamads.enable_podcast_creator_sponsorship_npv",
+    @"ios-feature-instreamads.enable_podcast_sponsorship_static_cta_title",
+    @"ios-adsplatform-elementimpl.enpv_display_v2_enabled",
 };
 
 static NSString *const upsellFlags[] = {
@@ -47,6 +50,9 @@ static NSString *const upsellFlags[] = {
     @"ios-nowplaying-scroll-impl.membership_upsell_banner_in_about_card_enabled",
     @"ios-settings-rootpage-impl.use_compact_upsell",
     @"ios-premiumvalue.enable_premium_value",
+    @"ios-premiumvalue.enable_premium_value_search",
+    @"ios-reinventfree-timecapupsellpage-impl.migrate_skip_next_upsell",
+    @"ios-feature-freeondemand.migrate_download_upsell",
 };
 
 // More of what Hide ads sets, by value: the ad features off, their guards and Skip buttons pinned on, and the
@@ -61,6 +67,7 @@ static NSDictionary<NSString *, NSNumber *> *adValues(void) {
             @"ios-adsnowplaying-embeddednpv-impl.embedded_ad_html_element_enabled": @NO,
             @"ios-adsnowplaying-embeddednpv-impl.reopen_refresh_enabled": @NO,
             @"ios-adsnowplaying-embeddednpv-impl.canvas_skeleton_enabled": @NO,
+            @"ios-adsnowplaying-embeddednpv-impl.embedded_ad_survey_element_enabled": @NO,
             @"ios-feature-adonappopen.core_fetch_enabled": @NO,
             @"ios-home-evopage-impl.video_brand_ads_tagline_and_logo_enabled": @NO,
             @"ios-jam-adsdisclaimersheetpage-impl.ads_disclaimer_sheet_enabled": @NO,

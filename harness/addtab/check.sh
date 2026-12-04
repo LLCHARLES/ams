@@ -21,6 +21,8 @@ check com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
 run 'PASS drag after stock shrink' stock-shrink
 run 'PASS organizer drafts and empty-group drag' organizer
 run 'PASS navbar preview split geometry' navbar verify
+run 'PASS preset glyphs by page alias' aliases
+run 'PASS preset glyphs by stale stock titles' stale-titles
 run 'PASS split-only preview and repeated labels-cell reuse' audit
 run 'PASS Add a Tab with the selected SF Symbol' added check-run
 xcrun simctl shutdown "$device"

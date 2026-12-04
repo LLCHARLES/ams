@@ -14,11 +14,12 @@
 #import "About.h"
 #import "SGDiagnosticRedaction.h"
 #import "Redesigned/Player/Player.h"
+#import "Shared/Player/DJQueue.h"
 
 // Install-local state must survive replacement as well as stay out of the exported document.
 static BOOL isSetting(NSString *key) {
     if (![key hasPrefix:@"spotifyglass."]) return NO;
-    if ([key isEqual:SGKeySearchRecents] || [key isEqual:SGKeySeenNew]) return NO;
+    if ([key isEqual:SGKeyDJQueueSession] || [key isEqual:SGKeySearchRecents] || [key isEqual:SGKeySeenNew]) return NO;
     if (SGPrivatePreferenceKey(key) || [key isEqual:SGKeySponsorBlockServer] || [key isEqual:SGKeyLyricsOpenAIBaseURL] ||
         [key isEqual:@"spotifyglass.wireguard"] || [key isEqual:SGKeyRedesignUntested] ||
         ([key hasPrefix:@"spotifyglass.dsp."] && [key hasSuffix:@".file"])) return NO;
@@ -203,6 +204,7 @@ static Class kindOf(id value) {
 // Most settings use fallback arguments, not NSRegistrationDomain. Describe those portable
 // settings here; never let the document itself decide the type of an unset preference.
 static Class settingClass(NSString *key, NSDictionary *registered) {
+    if ([key isEqual:SGKeyDJQueue] || [key isEqual:SGKeyDJQueuePickButton] || [key isEqual:SGKeyDJQueueSetMode]) return NSNumber.class;
     Class kind = kindOf(registered[key]);
     if (kind) return kind;
     if (![key hasPrefix:@"spotifyglass."]) return Nil;
@@ -235,9 +237,9 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "redesign.pageTitleWhenScrolled redesign.pageZoom redesign.pages.coverBeside redesign.plainCheck redesign.playInPageColour redesign.player.animatedStill "
             "redesign.player.animatedVisualizer redesign.player.holdNoClip redesign.player.noClipBackground redesign.player.background redesign.player.background.artwork redesign.player.followsCover redesign.player.headerGlass "
             "redesign.player.hideContext redesign.player.hideRepeat redesign.player.hideShuffle redesign.player.landscape redesign.player.lyricLine redesign.player.movingBackground "
-            "redesign.player.musicIcons redesign.player.queueHistory redesign.player.rollingDigits redesign.player.starAdd redesign.player.volume redesign.playlist.coverViewer redesign.playlist.creatorLine "
+            "redesign.player.musicIcons redesign.player.litDevice redesign.player.queueHistory redesign.player.rollingDigits redesign.player.starAdd redesign.player.volume redesign.playlist.coverViewer redesign.playlist.creatorLine "
             "redesign.playlist.creatorPicture redesign.playlist.description redesign.playlist.menuSortMix redesign.savedMark redesign.search.glassCards showCacheLimit simplifyTitles "
-            "sing sing.button sing.ignoreHeat sing.ignoreMemory sing.prepareAhead sing.runsOn sing.spatial sleepTimer.fade speed.pitchFollows sponsorblock.enabled sponsorblock.haptics "
+            "sing sing.button sing.ignoreHeat sing.ignoreMemory sing.prepareAhead sing.runsOn sing.spatial sleepTimer.fade speed.pitchFollows speed.remember sponsorblock.enabled sponsorblock.haptics "
             "sponsorblock.minDuration sponsorblock.overlay sponsorblock.respectManualSeek stats.recap.announce stats.record stock visualizer.ignoreHeat visualizer.shuffle "
             "dsp dsp.bass dsp.bass.gain dsp.compander dsp.compander.time dsp.convolver dsp.convolver.mode dsp.crossfeed dsp.crossfeed.mode dsp.ddc dsp.eq dsp.geq dsp.limiterRelease "
             "dsp.limiterThreshold dsp.liveprog dsp.postGain dsp.reverb dsp.reverb.amount dsp.reverb.preset dsp.tube dsp.tube.drive dsp.wide dsp.wide.level "
@@ -320,10 +322,10 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
     return [NSPropertyListSerialization propertyList:value isValidForFormat:NSPropertyListBinaryFormat_v1_0];
 }
 
-// Settings exported by Chroma (spoti.pw 0.50) under its own names, in ours. Its player background knows only
+// Settings exported by spoti.pw 0.50 under its own names, in ours. Its player background knows only
 // Fluid (0) and Animated (1); its artwork sources call Spotify's clips "spotify". Its menu row cache and
 // one-time notices have no counterpart and are left out.
-static NSDictionary *fromChroma(NSDictionary *settings) {
+static NSDictionary *fromSpotiExport(NSDictionary *settings) {
     NSDictionary<NSString *, NSString *> *renamed = @{
         @"spotifyglass.redesign.sing": @"spotifyglass.sing",
         @"spotifyglass.redesign.sing.ignoreHeat": @"spotifyglass.sing.ignoreHeat",
@@ -356,7 +358,7 @@ static NSDictionary *fromChroma(NSDictionary *settings) {
 }
 
 static void importSettings(NSDictionary *settings, NSUserDefaults *store, NSDictionary *stored) {
-    settings = fromChroma(settings);
+    settings = fromSpotiExport(settings);
     NSDictionary *registered = [store volatileDomainForName:NSRegistrationDomain];
     for (NSString *key in stored)
         if (!settings[key] && importable(key, stored[key], registered)) [store removeObjectForKey:key];

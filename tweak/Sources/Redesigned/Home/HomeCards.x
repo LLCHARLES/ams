@@ -60,6 +60,7 @@ static void style(UIView *button) {
     // Spotify reuses a button across kinds (a tile's became a shelf card on the phone, 2026-10-11): what the other
     // kind put on it comes off first.
     if ([identifier isEqualToString:@"Shortcut.Card.Home"]) {
+        SGRHomeContentChanged(button);
         settle(button);
         SGRHomeStyleLargeCard(button);
         CGFloat radius = SGRHomeShortcutGlass() ? SGRHomeTileRadius : SGRRadiusCover;
@@ -69,6 +70,7 @@ static void style(UIView *button) {
         return;
     }
     if ([identifier isEqualToString:@"Components.UI.HomeCard"]) {
+        SGRHomeContentChanged(button);
         settle(button);
         SGRHomeUnstyleTile(button);
         if (!SGRHomeStyleLargeCard(button)) roundCover(button);
@@ -115,7 +117,9 @@ static void relayoutButtonAround(UIView *label) {
     for (NSUInteger depth = 0; button && depth < 16 && ![button isKindOfClass:backing]; depth++) button = button.superview;
     if (![button isKindOfClass:backing]) return;
     NSString *identifier = button.accessibilityIdentifier;
-    if ([identifier isEqualToString:@"Shortcut.Card.Home"] || [identifier isEqualToString:@"Components.UI.HomeCard"]) [button setNeedsLayout];
+    if (![identifier isEqualToString:@"Shortcut.Card.Home"] && ![identifier isEqualToString:@"Components.UI.HomeCard"]) return;
+    [button setNeedsLayout];
+    SGRHomeContentChanged(button);
 }
 
 // The hooks the Home look and the shortcuts' glass need (SGRKeyHomeLook, SGRKeyHomeShortcutGlass): none of them install

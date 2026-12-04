@@ -15,6 +15,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Core/SGViewTree.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "../harness-fail.h"
@@ -96,7 +97,7 @@ float SGPlayerPitch(void) { return sg_pitch; }
 void SGSetPlayerPitch(float semitones) { sg_pitch = semitones; NSLog(@"[harness] pitch %.0f", semitones); }
 BOOL SGPlayerPitchAvailable(void) { return YES; }
 BOOL SGPlayerPitchFollowsSpeed(void) { return sg_follows; }
-void SGSetPlayerPitchFollowsSpeed(BOOL follows) { sg_follows = follows; }
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) { sg_follows = follows; return YES; }
 float SGPlayerReverb(void) { return sg_reverb; }
 void SGPlayerSetReverb(float amount) { sg_reverb = amount; }
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return YES; }
@@ -162,6 +163,11 @@ void SGRPinnedMoreTaken(void) { sg_pinnedMore = nil; }
 void SGRAnimate(NSInteger motion, void (^animations)(void), void (^completion)(BOOL finished)) {
     [UIView animateWithDuration:0.2 animations:animations completion:completion];
 }
+// SGRGlass.m is not built (group-check.sh runs the group's capsule for real): the source each menu told the Kit its
+// group's menu opened from and closed on.
+static __weak UIView *sg_groupOpened, *sg_groupClosed;
+void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator) { sg_groupOpened = source; }
+void SGRGlassGroupMenuClosed(UIView *source) { sg_groupClosed = source; }
 // AudioEffectsPage.m is not built (harness/audio-effects-page has the page): the summary reads 2 effects, and
 // Audio effects counts the sheet it is asked for, with the player's ⋯ as its source.
 static NSUInteger sg_effectsSheets;
@@ -304,6 +310,7 @@ static SGHarnessPlayer *sg_player;
 @property (nonatomic) NSUInteger arrowTaps, addTaps, banTaps, frontDowns, frontUps, frontCancels;
 @property (nonatomic, weak) UINavigationController *sheet;
 @property (nonatomic, weak) UIViewController *sleepSheet;
+@property (nonatomic, weak) UIViewController *createSheet;
 - (void)presentSleepOptions;
 - (void)presentMenuSheet;
 - (UIButton *)front;
@@ -418,6 +425,81 @@ __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController
     self.inner.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:self.inner.view];
     [self.inner didMoveToParentViewController:self];
+}
+@end
+
+#pragma mark - the Library's Create sheet
+
+// Spotify's Create sheet as the Library header's + brings it up, under its class name
+// (PlaylistCreation_SheetPageImpl.BICreatePlaylistSheetViewController, whose own viewWillAppear: and
+// viewDidLayoutSubviews ContextMenu.x hooks: both are its own on 9.1.90 and 9.2.0, notes/spotify-*/data/di-objc-*.txt).
+// Its rows are controls with id=Components.UI.CreateMenuItemRow acting on touch up inside, each a glyph, a 17pt title
+// and a 13pt line under it, in Korean; one has a promotional badge set smaller above its title. A pick dismisses
+// the sheet, as Spotify's does before its next screen.
+static NSString *sg_created;
+static NSUInteger sg_creates;
+
+@interface SGHarnessCreateRow : UIControl
+@property (nonatomic, copy) NSString *title;
+@end
+@implementation SGHarnessCreateRow
+@end
+
+@interface _TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController : UIViewController
+@end
+
+@implementation _TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.darkGrayColor;
+    NSArray<NSArray<NSString *> *> *rows = @[@[@"music.note.list", @"플레이리스트", @"곡이나 에피소드로 플레이리스트 만들기", @""],
+                                             @[@"person.2", @"블렌드", @"친구들의 취향을 하나의 플레이리스트로", @"새 기능"]];
+    CGFloat y = 40;
+    for (NSArray<NSString *> *spec in rows) {
+        SGHarnessCreateRow *row = [[SGHarnessCreateRow alloc] initWithFrame:CGRectMake(0, y, 402, 72)];
+        row.accessibilityIdentifier = @"Components.UI.CreateMenuItemRow";
+        row.title = spec[1];
+        UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:spec[0]]];
+        glyph.frame = CGRectMake(16, 24, 24, 24);
+        [row addSubview:glyph];
+        NSArray<NSArray *> *labels = @[@[spec[3], @11, @4], @[spec[1], @17, @20], @[spec[2], @13, @44]];
+        for (NSArray *label in labels) {
+            if (![label[0] length]) continue;
+            UILabel *text = [[UILabel alloc] initWithFrame:CGRectMake(56, [label[2] doubleValue], 300, ceil([label[1] doubleValue] * 1.3))];
+            text.text = label[0];
+            text.font = [UIFont systemFontOfSize:[label[1] doubleValue]];
+            [row addSubview:text];
+        }
+        [row addTarget:self action:@selector(picked:) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:row];
+        y += 72;
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+}
+
+- (void)picked:(SGHarnessCreateRow *)row {
+    sg_creates++;
+    sg_created = row.title;
+    NSLog(@"[harness] Spotify's Create row %@ ran", row.title);
+    [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+// A controller presented empty for the Create sheet, the sheet put into it only once that presentation is over and
+// with no appearance calls forwarded to it (`create-wrapped`): the sheet's first pass is a layout in the window, the
+// presentation done, and the presentation hook saw no sheet.
+@interface SGHarnessLateWrapper : UIViewController
+@end
+@implementation SGHarnessLateWrapper
+- (BOOL)shouldAutomaticallyForwardAppearanceMethods {
+    return NO;
 }
 @end
 
@@ -687,6 +769,41 @@ static void pick(NSString *title) {
     return UIModalPresentationNone;
 }
 
+// What the Library header's + does: Spotify's Create sheet in a navigation controller, presented animated; in
+// `create-wrapped`, an empty wrapper presented first and the sheet put in once it is up.
+- (void)presentCreateSheet {
+    UIViewController *create = [_TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController new];
+    if (is(@"create-wrapped")) {
+        SGHarnessLateWrapper *wrapper = [SGHarnessLateWrapper new];
+        self.createSheet = wrapper;
+        [self presentViewController:wrapper animated:YES completion:^{
+            [wrapper addChildViewController:create];
+            create.view.frame = wrapper.view.bounds;
+            [wrapper.view addSubview:create.view];
+            [create didMoveToParentViewController:wrapper];
+        }];
+        return;
+    }
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:create];
+    self.createSheet = navigation;
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+// The Create sheet's rows laid out in a window.
+- (BOOL)createRowsUp {
+    __block BOOL up = NO;
+    SGForEachView(self.createSheet.viewIfLoaded, ^(UIView *view) {
+        if ([view.accessibilityIdentifier isEqualToString:@"Components.UI.CreateMenuItemRow"] && view.window) up = YES;
+    });
+    return up;
+}
+
+// The Create sheet seen as Spotify's: in the app's window, its container opaque.
+- (BOOL)createShown {
+    UIView *container = self.createSheet.presentationController.containerView;
+    return self.createSheet.viewIfLoaded.window && container && container.alpha == 1;
+}
+
 - (void)presentSleepOptions {
     _TtC24ContextMenu_InternalImpl25ContextMenuViewController *options = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
     options.sleepOptions = YES;
@@ -850,6 +967,47 @@ static NSArray<NSString *> *quickTitles(void) {
                     printf("READY\n");
                     fflush(stdout);
                     after(3, verdict);
+                });
+            });
+        });
+        return;
+    }
+    // The Library header's +, Spotify's control between Search and the avatar: a finger on it brings Spotify's Create
+    // sheet up, which is taken over and its rows read into the system menu from the +. A Create sheet that no touch on
+    // the + brought is Spotify's. `create-wrapped` presents an empty wrapper and puts the sheet in once it is up.
+    if ([run isEqualToString:@"create"] || [run isEqualToString:@"create-wrapped"]) {
+        UIView *row = [[UIView alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 152, 62, 144, 48)];
+        [self.view addSubview:row];
+        NSArray<NSString *> *symbols = @[@"magnifyingglass", @"plus", @"person.crop.circle"];
+        UIButton *plus = nil;
+        for (NSUInteger i = 0; i < symbols.count; i++) {
+            UIButton *button = [UIButton systemButtonWithImage:[UIImage systemImageNamed:symbols[i]] target:nil action:nil];
+            button.frame = CGRectMake(48 * i, 0, 48, 48);
+            [row addSubview:button];
+            if (i == 1) plus = button;
+        }
+        plus.accessibilityIdentifier = @"YourLibraryHeader.plus";
+        [plus addTarget:self action:@selector(presentCreateSheet) forControlEvents:UIControlEventTouchUpInside];
+        SGRSystemMenuWatchCreate(plus);
+        [self touch:plus];
+        waitFor(^BOOL { return openMenu() != nil; }, 3, ^{
+            check(openMenu() && self.createSheet.viewIfLoaded.window && !self.createShown,
+                  @"a finger on the + opens the system menu over Spotify's Create sheet, the sheet unseen");
+            check([sg_groupOpened isDescendantOfView:plus], @"the menu comes from the +, which tells its group the menu opened");
+            check(sg_elements[@"플레이리스트"] && sg_elements[@"블렌드"] && !sg_elements[@"새 기능"],
+                  @"each Create row is titled by its title, the Korean badge set above one left out");
+            pick(@"블렌드");
+            waitFor(^BOOL { return sg_creates == 1 && !self.createSheet.viewIfLoaded.window && !openMenu(); }, 3, ^{
+                check(sg_creates == 1 && [sg_created isEqualToString:@"블렌드"], @"the pick runs Spotify's own Create row, once");
+                check(!self.createSheet.viewIfLoaded.window && !openMenu(), @"the menu and the Create sheet went");
+                check(sg_groupClosed && sg_groupClosed == sg_groupOpened, @"the menu's end told the group, from the source it opened from");
+                [self presentCreateSheet];
+                waitFor(^BOOL { return (self.createShown && self.createRowsUp) || openMenu(); }, 2, ^{
+                    // Its own passes in the window, past the Create sheet's first, take nothing either.
+                    after(0.5, ^{
+                        check(self.createShown && self.createRowsUp && !openMenu(), @"a Create sheet no touch on the + brought is Spotify's, shown");
+                        finish();
+                    });
                 });
             });
         });

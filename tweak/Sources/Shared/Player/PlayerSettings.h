@@ -5,6 +5,7 @@
 
 UIViewController *SGLockScreenWidgetPage(void);
 @class SGModRow, SGModSection;
+SGModSection *SGDJSettingsSection(void);
 SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blockedSongs);
 
 // YES hides Spotify's chip. With no override, only the redesigned player hides it.

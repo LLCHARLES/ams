@@ -294,6 +294,11 @@ void SGLyricsMeaningsFor(NSString *trackID, NSArray<SGKaraokeLine *> *lines,
 // The saved-library management screen is outside the player harness.
 UIViewController *SGSavedTranslationsPage(void) { return nil; }
 @implementation SGOnDeviceTranslation
++ (void)openTranslateSettings {}
++ (void)translate:(NSArray<NSString *> *)texts to:(NSString *)language from:(UIView *)view
+             done:(void (^)(NSArray<NSString *> *, NSString *))done {
+    [self translate:texts to:language done:done];
+}
 + (BOOL)translationAvailable { return NO; }
 + (BOOL)appleIntelligenceAvailable:(NSString *)language { return NO; }
 + (void)translate:(NSArray<NSString *> *)texts to:(NSString *)language
@@ -411,8 +416,11 @@ void SGRShownTitleRestyle(void) {}
 void SGRShownTitleSlide(CGFloat slide) {}
 
 // Speed and pitch: a number the harness keeps, with no audio behind it.
-static double sg_speed = 1;
+static double sg_speed = 1, sg_speedBeforeHold;
 double SGPlayerSpeed(void) { return sg_speed; }
+id SGRRemoteConnectEntity(void) { return nil; }
+BOOL SGPlayerBeginSpeedHold(double speed) { sg_speedBeforeHold = sg_speed; sg_speed = speed; return YES; }
+void SGPlayerEndSpeedHold(void) { sg_speed = sg_speedBeforeHold; }
 BOOL SGPlayerSpeedAllowed(void) { return YES; }
 void SGSetPlayerSpeed(double speed) { sg_speed = speed; NSLog(@"[harness] speed %.2f", speed); }
 

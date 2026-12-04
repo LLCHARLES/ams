@@ -13,9 +13,9 @@ done
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -I"$out/gen" -I"$src" -I"$src/Shared/ArtistBlock" -I"$src/Shared/LockScreenLyrics" \
-    -I"$src/Shared/AnimatedArtwork" -I"$src/Shared/LiveActivity" clip-main.m clip-unavailable.m "$np/activity.m" \
+    -I"$src/Shared/AnimatedArtwork" -I"$src/Shared/LiveActivity" clip-main.m clip-unavailable.m "$np/publication-driver.m" "$np/activity.m" \
     "$out"/gen/{LockScreenMotion,ArtistSkip,LyricsArtwork,NowPlayingExtras}.m "$np/row-clock-driver.m" "$np/activity-clock-driver.m" \
-    "$src/Shared/AnimatedArtwork/SGMotionFollower.m" "$src/Shared/AnimatedArtwork/SGMotionTicket.m" \
+    "$src/Shared/AnimatedArtwork/SGMotionFollower.m" "$src/Shared/AnimatedArtwork/SGMotionTicket.m" "$src/Shared/ArtistBlock/ArtistBlock.m" \
     "$src/Core/SGOptionalWork.m" "$src/Core/SGLog.m" "$src/Core/SGFileHash.m" "$src/Core/SGDataRoot.m" \
     "$src/Shared/Player/SGLastTrack.m" "$src/Shared/LyricsBackground/LyricsBackground.m" "$src/Shared/Lyrics/KaraokeTiming.m" "$src/Shared/Lyrics/Romanise.m" \
     "$src/Shared/AdBlock/Protobuf.m" -framework UIKit -framework MediaPlayer -framework CoreGraphics -framework Accelerate -framework Network \

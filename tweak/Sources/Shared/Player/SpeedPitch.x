@@ -48,7 +48,7 @@
 // Those buffers are in the unit's output format, the hardware's, not the one Spotify hands the unit
 // (harness/audio-effects/sim), so the fallback's unit is made for that one.
 //
-// Speed and pitch last until Spotify quits.
+// SpeedPitchSongs restores explicit choices through the admitted setters below.
 //
 // The music's render notify also scales each finished buffer by the gain SGPlayerSetGain asks for (the sleep
 // timer's fade), in the chain or not.
@@ -75,6 +75,14 @@
 #import "Shared/Lossless/SGAnchor.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 
+#if TARGET_OS_SIMULATOR
+// Audio-only hosts do not link PlayerState's Connect observer.
+#import <dlfcn.h>
+#define SGClockPublication(symbol) ((__typeof__(&symbol))dlsym(RTLD_DEFAULT, #symbol))
+#else
+#define SGClockPublication(symbol) (&symbol)
+#endif
+
 // The unit stays in this long after speed and pitch both came back to normal.
 static const double kOffAfter = 1.5;
 // An output silent this long gives the processors up to a connected one that is not; one started or connected
@@ -87,15 +95,25 @@ enum { kMaxOutputs = 8, kMaxWatchers = 5 }; // Effects, Haptics, Sing, sleep tim
 
 #pragma mark - shared between the threads
 
-static float sg_speed = 1, sg_semitones;     // main thread
+typedef struct { float speed, pitch; BOOL follows; } PitchTuple;
+static PitchTuple sg_accepted = {1, 0, YES};
 NSNotificationName const SGPlayerSpeedDidChangeNotification = @"spotifyglass.player.speedChanged";
-static atomic_uint sg_speedBits;             // sg_speed for SPTPlayerState, read on any thread
-static atomic_uint sg_semitoneBits;          // sg_semitones, for resetUnit() on whichever thread seeks
+static atomic_uint sg_speedBits;             // realized rate for the playback clock
+static atomic_uint sg_semitoneBits;          // accepted slider value, including manual deferral
 
 typedef struct {
     atomic_uint_fast64_t rateBits;
     atomic_uint flags, channels, bytes;
+    atomic_bool known;
 } Format;
+
+// The low word is the notification generation. The high word freezes the first unverified native frame (+1).
+typedef unsigned __int128 FormatIngress;
+_Static_assert(__atomic_always_lock_free(sizeof(FormatIngress), 0), "format ingress must be lock-free");
+typedef struct {
+    uint64_t generation, startFrame;
+    double rate;
+} NativeInterval;
 
 // A RemoteIO unit of Spotify's. A slot whose unit is NULL is free; slots are used again, never freed, since a
 // render thread may hold one.
@@ -114,6 +132,12 @@ typedef struct {
     // Spotify's side (input scope, element 0), which the callback fills, and the hardware's (output scope),
     // which render notifies get.
     Format client, hardware;
+    _Atomic(FormatIngress) formatIngress;
+    atomic_uint_fast64_t formatVerified, nativeFrames;
+    uint64_t nativeBase;                    // under sg_clockLock
+    double nativeRate;
+    NSMutableData *nativeIntervals;
+    uint64_t recordedFormats, discardedGeneration;
     atomic_bool running, busy;
     SGOutputPublication outputPublication;
     SGOutputSettings outputSettings;         // last complete snapshot, render-owned
@@ -123,12 +147,13 @@ typedef struct {
     float bufferBalance;                    // target when this buffer began, even across handoff
     atomic_bool sleepStarting;              // next render starts at the global level, not a saved level
     BOOL musicBuffer;                       // ownership at this buffer's pre-render
+    BOOL filledMusic;
     BOOL controlledMusic;                   // previous buffer's output-control ownership
     atomic_uint_fast64_t loudAt;             // host time of its last rendered buffer with sound
     // Under sg_outputsLock: when Spotify last started or connected it, as an order and as a host time,
     // and whether its notify and listener are on.
     uint64_t order, eventAt;
-    BOOL listened;
+    BOOL listened, notified, notifyAttempted, needsConnection;
 } Output;
 
 static Output sg_outputs[kMaxOutputs];
@@ -142,6 +167,17 @@ static BOOL sg_reachable;                    // Spotify's AudioOutputUnitStart c
 static BOOL sg_observesDisposal;
 static _Atomic(SGPlayerOutputEffects) sg_outputEffects;
 static _Atomic(SGPlayerOutputProcessor) sg_outputReader;
+static uint64_t sg_muteGeneration;
+static _Atomic uint64_t sg_muteUntilNS;
+
+uint64_t SGPlayerArmDJMute(NSTimeInterval seconds) {
+    atomic_store(&sg_muteUntilNS, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)(seconds * NSEC_PER_SEC));
+    return ++sg_muteGeneration;
+}
+
+void SGPlayerEndDJMute(uint64_t token) {
+    if (token == sg_muteGeneration) atomic_store(&sg_muteUntilNS, 0);
+}
 // Under sg_outputsLock. Coefficients are made off render for each hardware rate.
 static double sg_outputGain = 1, sg_outputThreshold = INFINITY, sg_outputReleaseMS = 100;
 // The timer publishes the process-wide fade level through SGPlayerSetGain.
@@ -149,10 +185,20 @@ static double sg_outputGain = 1, sg_outputThreshold = INFINITY, sg_outputRelease
 static atomic_uint sg_sleepLevelBits;
 static _Atomic float sg_balanceTarget;      // signed fraction; NaN is instantaneous master bypass
 
-// The unit in use and whether the render thread runs it: in the music's chain (pull), else in place (pitch only).
-static _Atomic(SGTimePitch *) sg_pull, sg_inPlace;
-static atomic_bool sg_engaged;
-static pthread_mutex_t sg_buildLock = PTHREAD_MUTEX_INITIALIZER;
+typedef struct {
+    Output *output;
+    AudioUnit device, source;
+    double rate;
+    UInt32 channels, bytes, flags, bus;
+    BOOL pull;
+} PitchRoute;
+static SGRenderGate sg_dspGate;
+static SGTimePitch *sg_dspUnit;
+static enum { Bypassed, Active, NeutralGrace } sg_realized;
+static PitchRoute sg_bound;
+static PitchTuple sg_verified;
+static BOOL sg_verifiedVarispeed;
+static uint64_t sg_revision;
 static _Atomic(SGPlayerStage) sg_stage;
 static _Atomic(SGPlayerSourceSelector) sg_sourceSelector;
 static atomic_uint_fast64_t sg_sourceEpoch = 1;
@@ -203,11 +249,104 @@ static void openProcessing(void) {
     pthread_mutex_unlock(&sg_processingChanges);
 }
 
-// Microseconds of song the music's mixer has handed over with sound, the own clock's (sg_clock).
+// Song time from the selected mixer's pulls, or from sounding hardware frames on a native 1× route.
 static _Atomic uint64_t sg_playedMicros;
+static os_unfair_lock sg_clockLock = OS_UNFAIR_LOCK_INIT;
+
+static uint64_t verifiedNativeEnd(FormatIngress ingress, uint64_t frames) {
+    uint64_t boundary = ingress >> 64;
+    return boundary ? boundary - 1 : frames;
+}
+
+static BOOL readScope(AudioUnit unit, AudioUnitScope scope, AudioStreamBasicDescription *format);
+
+static void invalidateFormat(Output *output, AudioUnit notifyingUnit, double rate) {
+    FormatIngress old = atomic_load(&output->formatIngress), next;
+    NativeInterval event;
+    do {
+        event.startFrame = atomic_load(&output->nativeFrames);
+        event.generation = (uint64_t)old + 1;
+        uint64_t boundary = (old >> 64) ?: event.startFrame + 1;
+        next = ((FormatIngress)boundary << 64) | event.generation;
+    } while (!atomic_compare_exchange_weak(&output->formatIngress, &old, next));
+    if (notifyingUnit) {
+        AudioStreamBasicDescription hardware;
+        readScope(notifyingUnit, kAudioUnitScope_Output, &hardware);
+        rate = (uint64_t)atomic_load(&output->formatIngress) == event.generation ? hardware.mSampleRate : 0;
+    }
+    event.rate = rate;
+    os_unfair_lock_lock(&sg_clockLock);
+    ++output->recordedFormats;
+    if (event.generation > output->discardedGeneration && (!notifyingUnit || notifyingUnit == atomic_load(&output->unit))) {
+        if (!output->nativeIntervals) output->nativeIntervals = [NSMutableData data];
+        NSMutableData *intervals = output->nativeIntervals;
+        const NativeInterval *list = intervals.bytes;
+        NSUInteger count = intervals.length / sizeof event, i = count;
+        // Listener reads can complete out of order. Only the last change at a frame has a duration.
+        while (i && list[i-1].generation > event.generation) --i;
+        if (i == count || list[i].startFrame != event.startFrame) {
+            BOOL replace = i && list[i-1].startFrame == event.startFrame;
+            [intervals replaceBytesInRange:NSMakeRange((i - replace) * sizeof event, replace ? sizeof event : 0)
+                                 withBytes:&event length:sizeof event];
+        }
+    }
+    os_unfair_lock_unlock(&sg_clockLock);
+}
+
+static double verifiedNativeSeconds(Output *output, uint64_t end) {
+    return output->nativeRate > 0 && end > output->nativeBase ? (end - output->nativeBase) / output->nativeRate : 0;
+}
 
 static double playedSeconds(void) {
-    return atomic_load_explicit(&sg_playedMicros, memory_order_relaxed) / 1e6;
+    os_unfair_lock_lock(&sg_clockLock);
+    double seconds = atomic_load_explicit(&sg_playedMicros, memory_order_relaxed) / 1e6;
+    for (int i = 0; i < kMaxOutputs; ++i) {
+        Output *output = &sg_outputs[i];
+        uint64_t frames = atomic_load(&output->nativeFrames);
+        seconds += verifiedNativeSeconds(output, MIN(frames, verifiedNativeEnd(atomic_load(&output->formatIngress), frames)));
+    }
+    os_unfair_lock_unlock(&sg_clockLock);
+    return seconds;
+}
+
+static void verifyFormat(Output *output, uint64_t generation, double rate) {
+    if (!(rate > 0)) return;
+    os_unfair_lock_lock(&sg_clockLock);
+    FormatIngress ingress = atomic_load(&output->formatIngress);
+    uint64_t frames = atomic_load(&output->nativeFrames);
+    uint64_t end = verifiedNativeEnd(ingress, frames);
+    if (output->recordedFormats == generation && (uint64_t)ingress == generation &&
+        atomic_compare_exchange_strong(&output->formatIngress, &ingress, (FormatIngress)generation)) {
+        double seconds = verifiedNativeSeconds(output, end);
+        uint64_t start = MAX(end, output->nativeBase);
+        double intervalRate = 0;
+        const NativeInterval *list = output->nativeIntervals.bytes;
+        for (NSUInteger i = 0; i < output->nativeIntervals.length / sizeof *list; ++i) {
+            if (intervalRate > 0) {
+                uint64_t boundary = MIN(frames, MAX(start, list[i].startFrame));
+                seconds += (boundary - start) / intervalRate;
+                start = boundary;
+            }
+            intervalRate = list[i].rate;
+        }
+        seconds += (frames - start) / (intervalRate > 0 ? intervalRate : rate);
+        output->nativeIntervals = nil;
+        atomic_fetch_add(&sg_playedMicros, (uint64_t)(seconds * 1e6));
+        output->nativeBase = frames;
+        output->nativeRate = rate;
+        atomic_store(&output->formatVerified, generation);
+    }
+    os_unfair_lock_unlock(&sg_clockLock);
+}
+
+// Keep verified elapsed time; unverified frames cannot cross an anchor or output lifetime.
+static void discardPendingNativeLocked(Output *output) {
+    uint64_t frames = atomic_load(&output->nativeFrames);
+    uint64_t end = MIN(frames, verifiedNativeEnd(atomic_load(&output->formatIngress), frames));
+    atomic_fetch_add(&sg_playedMicros, (uint64_t)(verifiedNativeSeconds(output, end) * 1e6));
+    output->nativeBase = frames;
+    output->nativeIntervals = nil;
+    output->discardedGeneration = (uint64_t)atomic_load(&output->formatIngress);
 }
 
 // Whether the music's output is fed through this file's callback.
@@ -221,6 +360,11 @@ static double rateOf(Format *format) {
     double rate;
     memcpy(&rate, &bits, sizeof rate);
     return rate;
+}
+
+static void countPlayed(UInt32 frames, Format *format) {
+    double rate = rateOf(format);
+    if (rate > 0) atomic_fetch_add_explicit(&sg_playedMicros, (uint64_t)(frames * 1e6 / rate), memory_order_relaxed);
 }
 
 static float loadFloat(atomic_uint *slot) {
@@ -362,8 +506,7 @@ static OSStatus pullSource(Output *output, AudioUnit source, const AudioTimeStam
         if (flags & kAudioUnitRenderAction_OutputIsSilence) {
             silence(target);
         } else if (output == music()) {
-            double rate = rateOf(&output->client);
-            if (rate > 0) atomic_fetch_add_explicit(&sg_playedMicros, (uint64_t)(count * 1e6 / rate), memory_order_relaxed);
+            countPlayed(count, &output->client);
         }
         SGPlayerSourceSelector selector = atomic_load(&sg_sourceSelector);
         if (selector && processing) {
@@ -432,6 +575,11 @@ static BOOL fitsUnit(const AudioBufferList *data, UInt32 frames, SGTimePitch *un
 }
 
 // A RemoteIO unit's input, in place of Spotify's connection from its mixer. `refCon` is its Output.
+static BOOL verifiedFormat(Output *output) {
+    uint64_t verified = atomic_load(&output->formatVerified);
+    return verified == atomic_load(&output->formatIngress);
+}
+
 static OSStatus feed(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *timestamp, UInt32 bus,
                      UInt32 frames, AudioBufferList *data) {
     Output *output = refCon;
@@ -445,15 +593,18 @@ static OSStatus feed(void *refCon, AudioUnitRenderActionFlags *flags, const Audi
         // Another chain, or a control-side handoff: native sound, no shared stage.
         status = pullSource(output, source, timestamp, frames, data, NULL, NO);
     } else {
-        // Read engagement before the pointer: disengage drains admitted users,
-        // and a replacement is published before engagement is enabled again.
-        BOOL engaged = atomic_load(&sg_engaged);
-        SGTimePitch *unit = engaged ? atomic_load(&sg_pull) : NULL;
-        // A unit made for another rate passes the sound as it is, until the main thread makes one for the new rate.
-        BOOL tried = unit && fitsUnit(data, frames, unit) && SGTimePitchSampleRate(unit) == rateOf(&output->client);
-        sg_unitPulled = false;
-        status = tried ? SGTimePitchRender(unit, frames, data) : -1;
-        if (status != noErr && tried && sg_unitPulled) {
+        BOOL consumed = NO;
+        output->filledMusic = YES;
+        status = -1;
+        if (SGRenderGateEnter(&sg_dspGate)) {
+            if (sg_dspUnit && sg_bound.pull && sg_bound.output == output && verifiedFormat(output) && fitsUnit(data, frames, sg_dspUnit)) {
+                sg_unitPulled = false;
+                status = SGTimePitchRender(sg_dspUnit, frames, data);
+                consumed = sg_unitPulled;
+            }
+            SGRenderGateLeave(&sg_dspGate);
+        }
+        if (status != noErr && consumed) {
             // The failed render took the mixer's sound already: a second pull would skip a buffer of the song,
             // so this one is silent instead.
             silence(data);
@@ -485,6 +636,8 @@ static inline void writeSample(void *data, UInt32 index, float value, UInt32 byt
     }
 }
 
+static BOOL shiftsSampleWidth(UInt32 bytes) { return bytes == 2 || bytes == 4; }
+
 static void shiftInPlace(SGTimePitch *unit, Format *hardware, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data) {
     UInt32 formatFlags = atomic_load_explicit(&hardware->flags, memory_order_relaxed);
     UInt32 bytes = atomic_load_explicit(&hardware->bytes, memory_order_relaxed);
@@ -492,7 +645,7 @@ static void shiftInPlace(SGTimePitch *unit, Format *hardware, AudioUnitRenderAct
     BOOL isFloat = (formatFlags & kAudioFormatFlagIsFloat) != 0;
     BOOL split = (formatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
     UInt32 fraction = (formatFlags & kLinearPCMFormatFlagsSampleFractionMask) >> kLinearPCMFormatFlagsSampleFractionShift;
-    if (frames > kSGTimePitchMaxFrames || (bytes != 2 && bytes != 4)) return;
+    if (frames > kSGTimePitchMaxFrames || !shiftsSampleWidth(bytes)) return;
     if (split ? data->mNumberBuffers != channels : data->mNumberBuffers != 1 || data->mBuffers[0].mNumberChannels != channels) return;
     for (UInt32 b = 0; b < data->mNumberBuffers; b++) {
         if (!data->mBuffers[b].mData || data->mBuffers[b].mDataByteSize < frames * bytes * (split ? 1 : channels)) return;
@@ -678,20 +831,32 @@ static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const 
     if (*flags & kAudioUnitRenderAction_PreRender) {
         output->bufferBalance = atomic_load_explicit(&sg_balanceTarget, memory_order_relaxed);
         output->musicBuffer = output == music();
+        output->filledMusic = NO;
     }
     if (!(*flags & kAudioUnitRenderAction_PostRender) || !data || !data->mNumberBuffers || !frames) return noErr;
     BOOL sourceMetered = atomic_load(&sg_sourceSelector) && atomic_load(&output->taken) && output == music();
     if (!sourceMetered && hasSound(&output->hardware, *flags, data)) atomic_store_explicit(&output->loudAt, mach_absolute_time(), memory_order_relaxed);
     BOOL admitted = SGPlayerBeginProcessing(atomic_load(&output->unit));
     BOOL musicBuffer = output->musicBuffer || output == music() || admitted;
-    if (admitted && !atomic_load(&output->taken) && atomic_load(&sg_engaged)) {
-        SGTimePitch *unit = atomic_load(&sg_inPlace);
-        if (unit && SGTimePitchSampleRate(unit) == rateOf(&output->hardware))
-            shiftInPlace(unit, &output->hardware, flags, frames, data);
+    if (admitted && !atomic_load(&output->taken)) {
+        if (!(*flags & kAudioUnitRenderAction_OutputIsSilence)) atomic_fetch_add(&output->nativeFrames, frames);
+        if (SGRenderGateEnter(&sg_dspGate)) {
+            if (sg_dspUnit && !sg_bound.pull && sg_bound.output == output && verifiedFormat(output))
+                shiftInPlace(sg_dspUnit, &output->hardware, flags, frames, data);
+            SGRenderGateLeave(&sg_dspGate);
+        }
     }
     SGPlayerOutputEffects effects = admitted ? atomic_load(&sg_outputEffects) : NULL;
     SGPlayerOutputProcessor reader = atomic_load(&sg_outputReader);
     applyOutputControl(output, flags, frames, data, musicBuffer, effects);
+    uint64_t until = atomic_load(&sg_muteUntilNS);
+    if (until && (musicBuffer || output->filledMusic)) {
+        if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) {
+            for (UInt32 b = 0; b < data->mNumberBuffers; ++b)
+                if (data->mBuffers[b].mData) memset(data->mBuffers[b].mData, 0, data->mBuffers[b].mDataByteSize);
+            *flags |= kAudioUnitRenderAction_OutputIsSilence;
+        } else atomic_compare_exchange_strong(&sg_muteUntilNS, &until, 0);
+    }
     if (admitted && reader) reader(flags, frames, data);
     if (admitted) SGPlayerEndProcessing();
     return noErr;
@@ -729,7 +894,7 @@ static Output *outputFor(AudioUnit unit) {
         output->controlledMusic = NO;
         SGOutputPublish(&output->outputPublication, output->outputSettings);
         output->order = output->eventAt = 0;
-        output->listened = NO;
+        output->listened = output->notified = output->notifyAttempted = output->needsConnection = NO;
         atomic_store(&output->unit, unit);
     }
     if (!output) {
@@ -744,25 +909,38 @@ static void waitFor(Output *output) {
     for (int i = 0; i < 400 && atomic_load(&output->busy); i++) usleep(250);
 }
 
-// Stops the render threads using the unit, and returns once none is.
-static void disengage(void) {
-    atomic_store(&sg_engaged, false);
-    closeProcessing();
-    openProcessing();
-}
+static void invalidateDSPLocked(void);
+static void closeDSP(void);
+static PitchRoute currentRouteLocked(void);
+static BOOL sameRoute(PitchRoute a, PitchRoute b);
+static void retireFormatLocked(void);
 
-static void readScope(AudioUnit unit, AudioUnitScope scope, Format *into, AudioStreamBasicDescription *format) {
+static BOOL readScope(AudioUnit unit, AudioUnitScope scope, AudioStreamBasicDescription *format) {
     UInt32 size = sizeof *format;
     OSStatus status = AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, scope, 0, format, &size);
     if (status != noErr || format->mFormatID != kAudioFormatLinearPCM || format->mSampleRate <= 0) {
         *format = (AudioStreamBasicDescription){0};
     }
+    return status == noErr;
+}
+
+static BOOL storeFormat(Format *into, const AudioStreamBasicDescription *format, BOOL known) {
+    if (known == atomic_load(&into->known) && rateOf(into) == format->mSampleRate &&
+        atomic_load(&into->flags) == format->mFormatFlags && atomic_load(&into->channels) == format->mChannelsPerFrame &&
+        atomic_load(&into->bytes) == format->mBitsPerChannel / 8) return NO;
+    atomic_store(&into->known, known);
     uint64_t bits;
     memcpy(&bits, &format->mSampleRate, sizeof bits);
     atomic_store(&into->rateBits, bits);
     atomic_store(&into->flags, format->mFormatFlags);
     atomic_store(&into->channels, format->mChannelsPerFrame);
     atomic_store(&into->bytes, format->mBitsPerChannel / 8);
+    return YES;
+}
+
+static PitchRoute pitchRoute(Output *output, BOOL pull, double rate, UInt32 channels, UInt32 bytes, UInt32 flags) {
+    return (PitchRoute){output, atomic_load(&output->unit), atomic_load(&output->source), rate, channels,
+        bytes, flags, output->sourceBus, pull};
 }
 
 static void publishOutput(Output *output) {
@@ -798,7 +976,8 @@ static NSString *refusal(Output *output, const AudioStreamBasicDescription *clie
     AudioStreamBasicDescription mixer = {0};
     UInt32 size = sizeof mixer;
     AudioUnit source = atomic_load(&output->source);
-    if (AudioUnitGetProperty(source, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, output->sourceBus, &mixer, &size) != noErr) return nil;
+    if (AudioUnitGetProperty(source, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, output->sourceBus, &mixer, &size) != noErr)
+        return @"its mixer format is unknown";
     UInt32 layout = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved;
     if (mixer.mSampleRate != client->mSampleRate || (mixer.mFormatFlags & layout) != (client->mFormatFlags & layout)
         || mixer.mChannelsPerFrame != client->mChannelsPerFrame || mixer.mBitsPerChannel != client->mBitsPerChannel) {
@@ -809,34 +988,53 @@ static NSString *refusal(Output *output, const AudioStreamBasicDescription *clie
 
 // Reads both formats and the mixer's slice, and puts in the callback or Spotify's own connection, whichever
 // the formats allow. Answers why Spotify's connection is kept, nil when the callback feeds the output.
-static NSString *settle(Output *output, AudioStreamBasicDescription *client, AudioStreamBasicDescription *hardware) {
+static NSString *settle(Output *output, AudioStreamBasicDescription *client, AudioStreamBasicDescription *hardware, BOOL *changed, OSStatus *connectionStatus) {
+    uint64_t generation = atomic_load(&output->formatIngress);
     AudioUnit unit = atomic_load(&output->unit);
-    readScope(unit, kAudioUnitScope_Input, &output->client, client);
-    readScope(unit, kAudioUnitScope_Output, &output->hardware, hardware);
-    publishOutput(output);
+    BOOL clientKnown = readScope(unit, kAudioUnitScope_Input, client);
+    BOOL hardwareKnown = readScope(unit, kAudioUnitScope_Output, hardware);
+    if (!(hardware->mSampleRate > 0) && verifiedFormat(output)) invalidateFormat(output, NULL, 0);
     AudioUnit source = atomic_load(&output->source);
-    if (!source) return @"not connected";
     UInt32 slice = 0, size = sizeof slice;
-    if (AudioUnitGetProperty(source, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &slice, &size) == noErr && slice >= 256) {
+    if (source && AudioUnitGetProperty(source, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &slice, &size) == noErr && slice >= 256) {
         atomic_store(&output->chunk, slice);
     }
-    NSString *why = refusal(output, client);
+    NSString *why = source ? refusal(output, client) : @"not connected";
     BOOL take = !why;
-    if (take == atomic_load(&output->taken)) return why;
-    OSStatus status;
-    if (take) {
+    const AudioStreamBasicDescription *active = take ? client : hardware;
+    PitchRoute proposed = pitchRoute(output, take, active->mSampleRate, active->mChannelsPerFrame,
+                                     active->mBitsPerChannel / 8, active->mFormatFlags);
+    BOOL changing = sg_dspUnit && sg_bound.output == output &&
+        (!sameRoute(sg_bound, proposed) || (connectionStatus && !take) || output->needsConnection);
+    if (changing) closeDSP();
+    BOOL clientChanged = storeFormat(&output->client, client, clientKnown);
+    BOOL hardwareChanged = storeFormat(&output->hardware, hardware, hardwareKnown);
+    publishOutput(output);
+    BOOL wasTaken = atomic_load(&output->taken);
+    if (source && take && !wasTaken) {
         AURenderCallbackStruct callback = {feed, output};
-        status = sg_setProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback);
-    } else {
-        // Its sound passes as Spotify made it; the callback's render in progress, if any, ends first.
+        if (!sg_setProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback))
+            atomic_store(&output->taken, true);
+        else why = @"the callback could not be set";
+    }
+    OSStatus status = noErr;
+    if (source && why && (wasTaken || connectionStatus || output->needsConnection)) {
         AudioUnitConnection connection = {source, output->sourceBus, 0};
         status = sg_setProperty(unit, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &connection, sizeof connection);
+        if (!status) atomic_store(&output->taken, false);
         waitFor(output);
     }
-    if (status == noErr) atomic_store(&output->taken, take);
-    SGLog(@"audio: output %p %@ (status %d)%@", unit, take ? @"fed through the mod's callback" : @"given Spotify's own connection back",
-          (int)status, why ? [@": " stringByAppendingString:why] : @"");
-    return atomic_load(&output->taken) ? nil : why ?: @"the callback could not be set";
+    output->needsConnection = status != noErr;
+    if (connectionStatus) *connectionStatus = status;
+    if (status) {
+        if (verifiedFormat(output)) invalidateFormat(output, NULL, hardware->mSampleRate);
+    } else if (hardware->mSampleRate > 0) verifyFormat(output, generation, hardware->mSampleRate);
+    if (changing) {
+        if (status || !sameRoute(sg_bound, currentRouteLocked())) retireFormatLocked();
+        SGRenderGateOpen(&sg_dspGate);
+    }
+    if (changed) *changed = clientChanged || hardwareChanged || wasTaken != atomic_load(&output->taken);
+    return why;
 }
 
 static void markEvent(Output *output) {
@@ -877,7 +1075,10 @@ static Output *choose(void) {
             bestRank = rank;
         }
     }
-    return best;
+    Output *previous = music();
+    // A paused direct output has no mixer connection to keep it selected. Keep its live pitch unit until handoff.
+    return best ?: (previous && sg_dspUnit && sg_bound.output == previous && !sg_bound.pull &&
+                    sg_bound.device == atomic_load(&previous->unit) ? previous : NULL);
 }
 
 // Hands the processors to the output that should have them; the watchers are told when they moved, or when
@@ -885,21 +1086,24 @@ static Output *choose(void) {
 static void reselect(BOOL always, NSString *why) {
     Output *previous = music(), *next = choose();
     if (next == previous && !always) return;
+    if (next != previous) invalidateDSPLocked();
     closeProcessing();
     if (next != previous) {
-        atomic_store(&sg_engaged, false);
+        if (previous) {
+            os_unfair_lock_lock(&sg_clockLock);
+            discardPendingNativeLocked(previous);
+            os_unfair_lock_unlock(&sg_clockLock);
+        }
         // The newest now, so it keeps the processors through a tie with the one it took them from.
         if (next) markEvent(next);
         if (next) atomic_store(&next->sleepStarting, true);
         atomic_store(&sg_music, next);
         SGLog(@"audio: the processors move from %@ to %@%@", describe(previous), describe(next), why ? [@", " stringByAppendingString:why] : @"");
     }
-    if (next != previous || always) {
-        SGPlayerInvalidateSource();
-        tellWatchers();
-        applyToFormat();
-    }
+    SGPlayerInvalidateSource();
+    tellWatchers();
     openProcessing();
+    applyToFormat();
 }
 
 static void checkSilence(void) {
@@ -915,14 +1119,19 @@ static void formatChanged(void *refCon, AudioUnit unit, AudioUnitPropertyID prop
     if (scope != kAudioUnitScope_Input && scope != kAudioUnitScope_Output) return;
     // Off the thread setting it: settling may set the unit's connection, which is not done from inside its own listener.
     Output *output = refCon;
+    if (atomic_load(&output->unit) != unit) return;
+    invalidateFormat(output, unit, 0);
     if (output == music()) SGPlayerInvalidateSource();
     dispatch_async(sg_outputsQueue, ^{
         pthread_mutex_lock(&sg_outputsLock);
-        if (atomic_load(&output->unit) == unit) {
+        AudioUnit current = atomic_load(&output->unit);
+        if (current && (current == unit || !verifiedFormat(output))) {
             AudioStreamBasicDescription client, hardware;
-            settle(output, &client, &hardware);
+            BOOL changed;
+            settle(output, &client, &hardware, &changed, NULL);
             SGLog(@"audio: output %p's format changed: Spotify's side %@, the hardware's %@", unit, formatText(&client), formatText(&hardware));
-            reselect(output == music(), nil);
+            if (changed) reselect(output == music(), nil);
+            else if (output == music()) applyToFormat();
         }
         pthread_mutex_unlock(&sg_outputsLock);
     });
@@ -932,18 +1141,18 @@ static void formatChanged(void *refCon, AudioUnit unit, AudioUnitPropertyID prop
 
 // A format or slice Spotify sets on a mixer feeding an output: settled again, the output's own listener
 // covering its side.
-static void sourceChanged(AudioUnit unit) {
+static void sourceChanged(AudioUnit unit, Output *settled) {
     pthread_mutex_lock(&sg_outputsLock);
     for (int i = 0; i < kMaxOutputs; i++) {
         Output *output = &sg_outputs[i];
         AudioUnit outputUnit = atomic_load(&output->unit);
-        if (!outputUnit || atomic_load(&output->source) != unit) continue;
+        if (!outputUnit || output == settled || atomic_load(&output->source) != unit) continue;
         if (output == music()) SGPlayerInvalidateSource();
         dispatch_async(sg_outputsQueue, ^{
             pthread_mutex_lock(&sg_outputsLock);
             AudioStreamBasicDescription client, hardware;
             if (atomic_load(&output->unit) == outputUnit && atomic_load(&output->source) == unit) {
-                settle(output, &client, &hardware);
+                settle(output, &client, &hardware, NULL, NULL);
                 if (output == music()) applyToFormat();
             }
             pthread_mutex_unlock(&sg_outputsLock);
@@ -952,17 +1161,43 @@ static void sourceChanged(AudioUnit unit) {
     pthread_mutex_unlock(&sg_outputsLock);
 }
 
+static BOOL alreadySet(AudioUnit unit, AudioUnitScope scope, AudioUnitElement element, const void *data, UInt32 size) {
+    if (!data || size != sizeof(AudioStreamBasicDescription)) return NO;
+    AudioStreamBasicDescription a, b;
+    memcpy(&b, data, sizeof b);
+    if (AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, scope, element, &a, &size)) return NO;
+    return a.mSampleRate == b.mSampleRate && a.mFormatID == b.mFormatID && a.mFormatFlags == b.mFormatFlags &&
+        a.mBytesPerPacket == b.mBytesPerPacket && a.mFramesPerPacket == b.mFramesPerPacket &&
+        a.mBytesPerFrame == b.mBytesPerFrame && a.mChannelsPerFrame == b.mChannelsPerFrame && a.mBitsPerChannel == b.mBitsPerChannel;
+}
+
 static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element,
                             const void *data, UInt32 size) {
     if (property != kAudioUnitProperty_MakeConnection || scope != kAudioUnitScope_Input || element != 0 || !data
         || size < sizeof(AudioUnitConnection) || !isRemoteIO(unit)) {
         // Invalidate before applying a format change: Core Audio's listener may arrive later. Even
         // setting the same format conservatively invalidates a prepared source's negotiated contract.
-        Output *current = music();
-        if (property == kAudioUnitProperty_StreamFormat && current
-            && (unit == atomic_load(&current->unit) || unit == atomic_load(&current->source))) SGPlayerInvalidateSource();
+        Output *settled = NULL;
+        BOOL format = property == kAudioUnitProperty_StreamFormat;
+        if (format) {
+            pthread_mutex_lock(&sg_outputsLock);
+            Output *current = music();
+            if (current && (unit == atomic_load(&current->unit) || unit == atomic_load(&current->source))) {
+                SGPlayerInvalidateSource();
+                if (!alreadySet(unit, scope, element, data, size)) invalidateFormat(current, NULL, 0);
+                settled = current;
+            }
+        }
         OSStatus status = sg_setProperty(unit, property, scope, element, data, size);
-        if (status == noErr && (property == kAudioUnitProperty_StreamFormat || property == kAudioUnitProperty_MaximumFramesPerSlice)) sourceChanged(unit);
+        if (settled) {
+            AudioStreamBasicDescription client, hardware;
+            BOOL changed;
+            settle(settled, &client, &hardware, &changed, NULL);
+            if (changed) reselect(YES, nil);
+            else applyToFormat();
+        }
+        if (format) pthread_mutex_unlock(&sg_outputsLock);
+        if (status == noErr && (format || property == kAudioUnitProperty_MaximumFramesPerSlice)) sourceChanged(unit, settled);
         return status;
     }
     const AudioUnitConnection *connection = data;
@@ -974,6 +1209,7 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
         return sg_setProperty(unit, property, scope, element, data, size);
     }
     if (!connection->sourceAudioUnit) {
+        if (output == music()) invalidateDSPLocked();
         BOOL wasTaken = atomic_exchange(&output->taken, false);
         atomic_store(&output->source, NULL);
         waitFor(output);
@@ -983,25 +1219,30 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
         }
         SGLog(@"audio: Spotify disconnected output %p", unit);
         OSStatus status = sg_setProperty(unit, property, scope, element, data, size);
-        reselect(NO, @"its output disconnected");
+        reselect(output == music(), @"its output disconnected");
         pthread_mutex_unlock(&sg_outputsLock);
         return status;
     }
     // A new mixer: the old one's render, if any, ends first, and the new one's time starts at 0.
-    atomic_store(&output->taken, false);
-    atomic_store(&output->source, NULL);
-    waitFor(output);
-    output->sourceBus = connection->sourceOutputNumber;
-    output->sourceTime = 0;
-    atomic_store(&output->source, connection->sourceAudioUnit);
+    BOOL newSource = atomic_load(&output->source) != connection->sourceAudioUnit || output->sourceBus != connection->sourceOutputNumber;
+    if (newSource) {
+        if (output == music()) invalidateDSPLocked();
+        atomic_store(&output->taken, false);
+        atomic_store(&output->source, NULL);
+        waitFor(output);
+        output->sourceBus = connection->sourceOutputNumber;
+        output->sourceTime = 0;
+        atomic_store(&output->source, connection->sourceAudioUnit);
+    }
     markEvent(output);
     AudioStreamBasicDescription client, hardware;
     // Spotify's connection is made too only when the callback cannot stand in for it.
-    NSString *why = settle(output, &client, &hardware);
-    OSStatus status = why ? sg_setProperty(unit, property, scope, element, data, size) : noErr;
+    BOOL formatChanged;
+    OSStatus status;
+    NSString *why = settle(output, &client, &hardware, &formatChanged, &status);
     SGLog(@"audio: Spotify connects mixer %p (bus %u) to output %p, %@%@", connection->sourceAudioUnit, (unsigned)connection->sourceOutputNumber,
           unit, formatText(&client), why ? [@"; its own connection kept: " stringByAppendingString:why] : @"; fed through the mod's callback");
-    reselect(NO, @"Spotify connected it last");
+    reselect(output == music() && (newSource || formatChanged), @"Spotify connected it last");
     pthread_mutex_unlock(&sg_outputsLock);
     return status;
 }
@@ -1038,16 +1279,15 @@ static OSStatus startOutput(AudioUnit unit) {
     Output *output = outputFor(unit);
     if (output) {
         AudioStreamBasicDescription client, hardware;
-        NSString *why = settle(output, &client, &hardware);
+        NSString *why = settle(output, &client, &hardware, NULL, NULL);
         markEvent(output);
         atomic_store(&output->sleepStarting, true);
         atomic_store(&output->running, true);
         updateChecking();
-        if (!output->listened) {
-            output->listened = YES;
-            AudioUnitAddRenderNotify(unit, rendered, output);
-            AudioUnitAddPropertyListener(unit, kAudioUnitProperty_StreamFormat, formatChanged, output);
-        }
+        output->notifyAttempted = YES;
+        if (!output->notified) output->notified = AudioUnitAddRenderNotify(unit, rendered, output) == noErr;
+        if (!output->listened)
+            output->listened = AudioUnitAddPropertyListener(unit, kAudioUnitProperty_StreamFormat, formatChanged, output) == noErr;
         // Every start of the music's output is told, so what holds sound from before the pause starts over.
         reselect(music() == output, @"Spotify started it last");
         AudioUnit source = atomic_load(&output->source);
@@ -1082,20 +1322,26 @@ static OSStatus (*sg_dispose)(AudioComponentInstance unit);
 static OSStatus disposeUnit(AudioComponentInstance unit) {
     SGPlayerInvalidateSource();
     pthread_mutex_lock(&sg_outputsLock);
-    BOOL changed = NO;
+    BOOL changed = NO, selected = NO;
     for (int i = 0; i < kMaxOutputs; i++) {
         Output *output = &sg_outputs[i];
         AudioUnit outputUnit = atomic_load(&output->unit);
         if (!outputUnit) continue;
         if (outputUnit == unit) {
-            if (output == music()) disengage();
+            if (output == music()) { invalidateDSPLocked(); selected = YES; }
             atomic_store(&output->running, false);
             atomic_store(&output->source, NULL);
             waitFor(output);
             atomic_store(&output->unit, NULL);
+            if (output != music()) {
+                os_unfair_lock_lock(&sg_clockLock);
+                discardPendingNativeLocked(output);
+                os_unfair_lock_unlock(&sg_clockLock);
+            }
             SGLog(@"audio: output %p disposed (Spotify's side %.0f Hz)", unit, rateOf(&output->client));
             changed = YES;
         } else if (atomic_load(&output->source) == unit) {
+            if (output == music()) { invalidateDSPLocked(); selected = YES; }
             atomic_store(&output->source, NULL);
             waitFor(output);
             SGLog(@"audio: mixer %p disposed, output %p plays silence until Spotify connects another", unit, outputUnit);
@@ -1104,7 +1350,7 @@ static OSStatus disposeUnit(AudioComponentInstance unit) {
     }
     if (changed) {
         updateChecking();
-        reselect(NO, @"a unit disposed");
+        reselect(selected, @"a unit disposed");
     }
     // Under the lock, so its slot is not used again while its last render may still be running.
     OSStatus status = sg_dispose(unit);
@@ -1114,111 +1360,66 @@ static OSStatus disposeUnit(AudioComponentInstance unit) {
 
 #pragma mark - engaging the unit
 
-// The unit for the music's format and the way in use, made when there is none or the format changed. A
-// replaced one retires after disengage's admission barrier, never after waitFor's timeout.
-static SGTimePitch *unitForFormat(void) {
+static PitchRoute currentRouteLocked(void) {
     Output *output = music();
-    if (!output) return NULL;
+    if (!output) return (PitchRoute){0};
     BOOL pull = atomic_load(&output->taken);
     Format *format = pull ? &output->client : &output->hardware;
-    double rate = rateOf(format);
-    UInt32 channels = atomic_load(&format->channels);
-    if (rate <= 0 || channels < 1 || channels > kSGTimePitchMaxChannels) return NULL;
-    _Atomic(SGTimePitch *) *slot = pull ? &sg_pull : &sg_inPlace;
-    pthread_mutex_lock(&sg_buildLock);
-    SGTimePitch *unit = atomic_load(slot);
-    if (!unit || SGTimePitchSampleRate(unit) != rate || SGTimePitchChannels(unit) != channels) {
-        BOOL wasEngaged = atomic_load(&sg_engaged);
-        disengage();
-        SGTimePitch *retired = unit;
-        unit = SGTimePitchCreate(rate, channels, pull ? pullForUnit : NULL, NULL);
-        if (unit) {
-            SGTimePitchSetFollows(unit, SGPlayerPitchFollowsSpeed());
-            SGTimePitchSetRate(unit, pull ? sg_speed : 1);
-            SGTimePitchSetSemitones(unit, sg_semitones);
-            SGTimePitchReset(unit);
-        }
-        atomic_store(slot, unit);
-        SGTimePitchFree(retired);
-        SGLog(@"redesign speed: %@ %@ for %.0f Hz, %u channels", unit ? @"a unit" : @"no unit", pull ? @"in the chain" : @"in place", rate, (unsigned)channels);
-        if (unit && wasEngaged) atomic_store(&sg_engaged, true);
-    }
-    pthread_mutex_unlock(&sg_buildLock);
-    return unit;
+    return pitchRoute(output, pull, rateOf(format), atomic_load(&format->channels), atomic_load(&format->bytes), atomic_load(&format->flags));
 }
 
-static void report(void) {
-    SGTimePitch *unit = atomic_load(tapped() ? &sg_pull : &sg_inPlace);
-    if (!unit) return;
-    SGLog(@"redesign speed: %.2fx, %+.0f st, %u underruns, %u failures, largest pull %u, %.1f s of input", sg_speed, sg_semitones,
-          SGTimePitchUnderruns(unit), SGTimePitchFailures(unit), SGTimePitchLargestPull(unit),
-          SGTimePitchConsumed(unit) / SGTimePitchSampleRate(unit));
+static BOOL sameRoute(PitchRoute a, PitchRoute b) {
+    return a.output == b.output && a.device == b.device && a.source == b.source && a.rate == b.rate &&
+        a.channels == b.channels && a.bytes == b.bytes && a.flags == b.flags && a.bus == b.bus && a.pull == b.pull;
 }
 
-// Hands the render thread to the unit's other half, reset, when the speed, the pitch or Pitch follows speed
-// now call for it. That costs the unit's delay once (93 ms going to the stretch), the same as putting it in,
-// where rendering the other half as it was left would play what it held from last time. Under sg_buildLock.
-static void switchIfAsked(SGTimePitch *unit) {
-    if (!atomic_load(&sg_engaged) || !SGTimePitchSwitchPending(unit)) return;
-    disengage();
-    SGTimePitchReset(unit);
-    atomic_store(&sg_engaged, true);
+static BOOL usableFormat(PitchRoute r) {
+    return r.device && isfinite(r.rate) && r.rate > 0 && r.channels && r.channels <= kSGTimePitchMaxChannels &&
+        (r.pull ? r.source && r.bytes == sizeof(float) && (r.flags & kAudioFormatFlagIsFloat) &&
+                  (r.flags & kAudioFormatFlagIsNonInterleaved) : shiftsSampleWidth(r.bytes));
 }
 
-// Puts the unit in or takes it out for the current speed and pitch.
-static void apply(void) {
-    BOOL normal = sg_speed == 1 && sg_semitones == 0;
-    static NSUInteger change;
-    NSUInteger thisChange = ++change;
-    if (normal) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kOffAfter * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (thisChange != change || sg_speed != 1 || sg_semitones != 0 || !atomic_load(&sg_engaged)) return;
-            report();
-            pthread_mutex_lock(&sg_buildLock);
-            disengage();
-            pthread_mutex_unlock(&sg_buildLock);
-        });
-    }
-    SGTimePitch *unit = unitForFormat();
-    if (!unit) {
-        static int logged;
-        if (!normal && logged++ < 3) SGLog(@"redesign speed: Spotify's output has not started, or is in a format the unit does not take; nothing to change yet");
-        return;
-    }
-    // A seek's resetUnit() may run on Spotify's own thread: the unit is reset and engaged by one side at a time.
-    pthread_mutex_lock(&sg_buildLock);
-    SGTimePitchSetRate(unit, tapped() ? sg_speed : 1);
-    SGTimePitchSetSemitones(unit, sg_semitones);
-    if (!normal && !atomic_load(&sg_engaged)) {
-        disengage();
-        SGTimePitchReset(unit);
-        atomic_store(&sg_engaged, true);
-    }
-    switchIfAsked(unit);
-    pthread_mutex_unlock(&sg_buildLock);
+static void closeDSP(void) {
+    SGRenderGateClose(&sg_dspGate);
+    while (!SGRenderGateIdle(&sg_dspGate)) usleep(100);
 }
 
-// A speed or pitch chosen before the output started, or kept across a new format or another output, applies
-// now: apply() makes the unit again when the rate or the channels changed, and puts it back in, reset, after
-// a change of output took it out.
-static void applyToFormat(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (sg_speed != 1 || sg_semitones != 0) apply();
-    });
+static void retireLocked(void) {
+    SGTimePitchFree(sg_dspUnit);
+    sg_dspUnit = NULL;
+    sg_bound = (PitchRoute){0};
+    sg_realized = Bypassed;
+    ++sg_revision;
 }
 
 #pragma mark - the calls
 
 double SGPlayerSpeed(void) {
-    return sg_speed;
+    pthread_mutex_lock(&sg_outputsLock);
+    float value = sg_accepted.speed;
+    pthread_mutex_unlock(&sg_outputsLock);
+    return value;
 }
 
 BOOL SGPlayerSpeedAllowed(void) {
-    return tapped();
+    pthread_mutex_lock(&sg_outputsLock);
+    PitchRoute route = currentRouteLocked();
+    BOOL allowed = route.pull && usableFormat(route) && verifiedFormat(route.output);
+    pthread_mutex_unlock(&sg_outputsLock);
+    return allowed;
 }
 
 // The position Spotify counted in the last -position on this thread, before the own clock and before Sing's lead.
-static _Thread_local double sg_spotifyPosition;
+@interface SGPitchAnchor : NSObject {
+@public
+    double raw, played, lead, held, stamp;
+    NSString *track;
+    uint64_t generation;
+}
+@end
+@implementation SGPitchAnchor
+@end
+static _Thread_local SGPitchAnchor *__unsafe_unretained sg_sampling;
 
 // The own clock (see the top), in what is heard: `on` while it counts, from `position` song seconds heard when
 // `played` was playedSeconds() and Sing held `lead` ahead, for `track`. `armed` takes the first report stamped at or
@@ -1265,82 +1466,272 @@ static struct {
 static CFAbsoluteTime sg_speedChangedAt;
 static const double kSeekGap = 3;
 static NSString *sg_clockTrack;
-static os_unfair_lock sg_clockLock = OS_UNFAIR_LOCK_INIT;
+static atomic_uint_fast64_t sg_clockGeneration;
+static atomic_bool sg_remoteClock;
 
 static NSString *trackOf(SPTPlayerState *state) {
     return [state.track.URI description];
 }
 
 // Away from 1x, Spotify's next report from now starts the own clock over.
+static void clockDiscontinuityLocked(void) {
+    for (int i = 0; i < kMaxOutputs; ++i) discardPendingNativeLocked(&sg_outputs[i]);
+    ++sg_clockGeneration;
+}
+
+static void rearmClockLocked(void) {
+    clockDiscontinuityLocked();
+    sg_clock = (typeof(sg_clock)){.armed = !sg_remoteClock && loadFloat(&sg_speedBits) != 1, .notBefore = CFAbsoluteTimeGetCurrent()};
+}
+
 static void rearmClock(void) {
     os_unfair_lock_lock(&sg_clockLock);
-    sg_clock = (typeof(sg_clock)){.armed = loadFloat(&sg_speedBits) != 1, .notBefore = CFAbsoluteTimeGetCurrent()};
+    rearmClockLocked();
     os_unfair_lock_unlock(&sg_clockLock);
 }
 
-// Drops what the unit holds from before (93 ms when it is in).
-static void resetUnit(void) {
-    pthread_mutex_lock(&sg_buildLock);
-    SGTimePitch *unit = atomic_load(tapped() ? &sg_pull : &sg_inPlace);
-    if (unit) {
-        disengage();
-        SGTimePitchReset(unit);
-        if (loadFloat(&sg_speedBits) != 1 || loadFloat(&sg_semitoneBits) != 0) atomic_store(&sg_engaged, true);
-    }
-    pthread_mutex_unlock(&sg_buildLock);
+static SGPitchAnchor *sampleAnchor(void) {
+    SGPitchAnchor *a = [SGPitchAnchor new];
+    os_unfair_lock_lock(&sg_clockLock);
+    a->generation = sg_clockGeneration;
+    os_unfair_lock_unlock(&sg_clockLock);
+    a->raw = -1;
+    SPTPlayerState *state = SGPlayerState();
+    sg_sampling = a;
+    [state position];
+    sg_sampling = nil;
+    a->track = trackOf(state);
+    a->stamp = state.timestamp.timeIntervalSinceReferenceDate;
+    a->lead = leadOfState(state);
+    a->held = heldLeadNow();
+    return a;
 }
 
-// Spotify's clock again from here, and the unit starts clean at the new place.
-static void handBack(void) {
-    rearmClock();
-    resetUnit();
+static BOOL publishClockLocked(SGPitchAnchor *anchor) {
+    float rate = sg_dspUnit ? sg_verified.speed : 1;
+    os_unfair_lock_lock(&sg_clockLock);
+    BOOL changed = rate != loadFloat(&sg_speedBits);
+    if (changed) {
+        BOOL invalidated = anchor && anchor->generation != sg_clockGeneration;
+        if (rate != 1 && (!sg_clock.on || invalidated || (anchor && ![anchor->track isEqual:sg_clockTrack]))) {
+            if (anchor && anchor->raw >= 0 && !invalidated && anchor->stamp >= sg_clock.notBefore) {
+                sg_clock = (typeof(sg_clock)){.on = YES, .position = anchor->raw - anchor->lead,
+                    .played = anchor->played, .lead = anchor->held};
+                sg_clockTrack = anchor->track;
+            } else {
+                sg_clock = (typeof(sg_clock)){.armed = YES, .notBefore = CFAbsoluteTimeGetCurrent()};
+            }
+        } else if (rate == 1 && !sg_clock.on) {
+            sg_clock = (typeof(sg_clock)){.notBefore = sg_clock.notBefore};
+        }
+        ++sg_clockGeneration;
+        sg_speedChangedAt = CFAbsoluteTimeGetCurrent();
+        storeFloat(&sg_speedBits, rate);
+    }
+    os_unfair_lock_unlock(&sg_clockLock);
+    return changed;
+}
+
+static void speedChanged(void) {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
+}
+
+static BOOL sg_rateNoticePending;
+static void retireFormatLocked(void) {
+    retireLocked();
+    sg_rateNoticePending |= publishClockLocked(nil);
+}
+
+static void invalidateDSPLocked(void) {
+    closeDSP();
+    retireFormatLocked();
+    SGRenderGateOpen(&sg_dspGate);
+}
+
+static void endGrace(uint64_t revision, PitchRoute route, PitchTuple intent) {
+    pthread_mutex_lock(&sg_outputsLock);
+    if (revision == sg_revision && sg_realized == NeutralGrace && sg_verified.speed == 1 && sg_verified.pitch == 0 &&
+        sg_accepted.speed == intent.speed && sg_accepted.pitch == intent.pitch && sg_accepted.follows == intent.follows &&
+        sameRoute(route, currentRouteLocked())) {
+        closeDSP();
+        retireLocked();
+        SGRenderGateOpen(&sg_dspGate);
+    }
+    pthread_mutex_unlock(&sg_outputsLock);
+}
+
+typedef enum { SpeedEdit, PitchRestore, PitchEdit, FollowsEdit, Reconcile, Seek } PitchAction;
+typedef enum { Rejected, Applied, DeferredManualPitch, AwaitSeekReturn } PitchResult;
+static NSUInteger sg_seeksAwaitingReturn;
+
+static SGRateResult program(SGTimePitch *unit, PitchTuple tuple, BOOL forceReset, BOOL *attemptedReset) {
+    SGRateResult result = SGTimePitchSetRate(unit, tuple.speed);
+    if (result != SGRateApplied) return result;
+    if (!SGTimePitchSetSemitones(unit, tuple.pitch)) return SGRateRejected;
+    SGTimePitchSetFollows(unit, tuple.follows);
+    if (forceReset || SGTimePitchSwitchPending(unit)) {
+        *attemptedReset = YES;
+        if (!SGTimePitchReset(unit)) return SGRateRejected;
+    }
+    return SGRateApplied;
+}
+
+static PitchResult realizeLocked(PitchAction action, PitchTuple candidate) {
+    if (sg_seeksAwaitingReturn) {
+        if (action != Seek) return Rejected;
+        ++sg_seeksAwaitingReturn;
+        return AwaitSeekReturn;
+    }
+    PitchRoute route = currentRouteLocked();
+    BOOL formatOK = usableFormat(route);
+    BOOL ready = formatOK && (route.pull || route.output->notified);
+    BOOL verified = !route.output || verifiedFormat(route.output);
+    PitchTuple physical = candidate;
+    if (!route.pull) physical.speed = 1;
+    BOOL neutral = physical.speed == 1 && physical.pitch == 0;
+    if (action == Seek) {
+        if (!neutral && ready && verified && sg_dspUnit && sameRoute(route, sg_bound) && SGTimePitchReset(sg_dspUnit)) return Applied;
+        retireLocked();
+        if (candidate.speed == 1 && candidate.pitch == 0) return Applied;
+        ++sg_seeksAwaitingReturn;
+        return AwaitSeekReturn;
+    }
+    if (!verified) return Rejected;
+    if (sg_dspUnit && !sameRoute(route, sg_bound)) retireLocked();
+    if (!ready && sg_dspUnit) retireLocked();
+    if (action == SpeedEdit && !route.pull) return Rejected;
+    if (!ready) {
+        if (action == FollowsEdit) return Applied;
+        if (action == PitchEdit && sg_reachable && (!route.output || (!route.pull && !route.output->notifyAttempted &&
+            !atomic_load(&route.output->running) && (formatOK || !atomic_load(&route.output->hardware.known))))) return DeferredManualPitch;
+        return Rejected;
+    }
+    if (neutral && (!sg_dspUnit || (route.pull && physical.follows && !SGTimePitchHasVarispeed(sg_dspUnit)))) {
+        retireLocked();
+        return Applied;
+    }
+    if (neutral && sg_realized == NeutralGrace && physical.follows == sg_verified.follows &&
+        candidate.speed == sg_accepted.speed && candidate.pitch == sg_accepted.pitch) return Applied;
+    SGTimePitch *unit = sg_dspUnit ?: SGTimePitchCreate(route.rate, route.channels, route.pull ? pullForUnit : NULL, NULL);
+    if (!unit) return Rejected;
+    BOOL reset = NO;
+    SGRateResult status = program(unit, physical, !sg_dspUnit, &reset);
+    if (status != SGRateApplied) {
+        if (!sg_dspUnit) SGTimePitchFree(unit);
+        else if (neutral || status == SGRateUncertain || program(unit, sg_verified, reset, &reset) != SGRateApplied ||
+                 SGTimePitchUsesVarispeed(unit) != sg_verifiedVarispeed)
+            retireLocked();
+        return neutral ? Applied : Rejected;
+    }
+    sg_bound = route;
+    sg_verified = physical;
+    sg_verifiedVarispeed = SGTimePitchUsesVarispeed(unit);
+    sg_dspUnit = unit;
+    sg_realized = neutral ? NeutralGrace : Active;
+    uint64_t revision = ++sg_revision;
+    if (neutral) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kOffAfter * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{ endGrace(revision, route, candidate); });
+    return Applied;
+}
+
+static PitchResult transact(PitchAction action, float value) {
+    SGPitchAnchor *anchor = nil;
+    if (action != Seek && loadFloat(&sg_speedBits) == 1 && (action == SpeedEdit ? value : SGPlayerSpeed()) != 1)
+        anchor = sampleAnchor();
+    pthread_mutex_lock(&sg_outputsLock);
+    PitchTuple candidate = sg_accepted;
+    if (action == Reconcile && sg_dspUnit && sameRoute(sg_bound, currentRouteLocked()) && verifiedFormat(sg_bound.output)) {
+        // The published unit already realizes the accepted tuple. A start or slice change needs no DSP gap.
+        BOOL changed = sg_rateNoticePending;
+        sg_rateNoticePending = NO;
+        pthread_mutex_unlock(&sg_outputsLock);
+        if (changed) speedChanged();
+        return Applied;
+    }
+    if (action == SpeedEdit) candidate.speed = value;
+    if (action == PitchEdit || action == PitchRestore) candidate.pitch = value;
+    if (action == FollowsEdit) candidate.follows = value != 0;
+    closeDSP();
+    if (action == Seek) rearmClock();
+    Output *output = music();
+    FormatIngress formatGen = output ? atomic_load(&output->formatIngress) : 0;
+    PitchResult result = realizeLocked(action, candidate);
+    if (output && atomic_load(&output->formatIngress) != formatGen) {
+        retireLocked();
+        if (action != Seek) result = Rejected;
+        else if (result == Applied && (candidate.speed != 1 || candidate.pitch != 0)) {
+            ++sg_seeksAwaitingReturn;
+            result = AwaitSeekReturn;
+        }
+    }
+    if (result == Applied || result == DeferredManualPitch) {
+        sg_accepted = candidate;
+        storeFloat(&sg_semitoneBits, candidate.pitch);
+    }
+    BOOL changed = publishClockLocked(anchor) || sg_rateNoticePending;
+    sg_rateNoticePending = NO;
+    SGRenderGateOpen(&sg_dspGate);
+    pthread_mutex_unlock(&sg_outputsLock);
+    if (changed) {
+        if (NSThread.isMainThread) speedChanged();
+        else dispatch_async(dispatch_get_main_queue(), ^{ speedChanged(); });
+    }
+    return result;
+}
+
+static BOOL handBack(void) { return transact(Seek, 0) == AwaitSeekReturn; }
+
+static void seekReturned(BOOL needsRecovery) {
+    if (!needsRecovery) return;
+    pthread_mutex_lock(&sg_outputsLock);
+    BOOL ready = --sg_seeksAwaitingReturn == 0;
+    pthread_mutex_unlock(&sg_outputsLock);
+    if (ready) applyToFormat();
+}
+
+static void applyToFormat(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        transact(Reconcile, 0);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGSpeedPitchOutputReady object:nil];
+    });
+}
+
+BOOL SGTrySetPlayerSpeed(double speed) {
+    return transact(SpeedEdit, (float)speed) == Applied;
 }
 
 void SGSetPlayerSpeed(double speed) {
-    if (!tapped()) return;
-    // Spotify's clock is right until the speed leaves 1x, so it is read before, as Spotify counts it: Sing's
-    // -position, outside this file's, takes its lead off what this one returns.
-    SPTPlayerState *state = SGPlayerState();
-    sg_spotifyPosition = -1;
-    [state position];
-    double position = sg_spotifyPosition, lead = leadOfState(state), held = heldLeadNow();
-    os_unfair_lock_lock(&sg_clockLock);
-    if (!sg_clock.on && !sg_clock.armed && speed != 1 && state && position >= 0) {
-        sg_clock = (typeof(sg_clock)){.on = YES, .position = position - lead, .played = playedSeconds(), .lead = held};
-        sg_clockTrack = trackOf(state);
-    }
-    BOOL changed = (float)speed != sg_speed;
-    if (changed) sg_speedChangedAt = CFAbsoluteTimeGetCurrent();
-    os_unfair_lock_unlock(&sg_clockLock);
-    sg_speed = (float)speed;
-    storeFloat(&sg_speedBits, sg_speed);
-    apply();
-    SGSpeedPitchSongValuesChanged(@"speed");
-    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
+    SGTrySetPlayerSpeed(speed);
 }
 
 float SGPlayerPitch(void) {
-    return sg_semitones;
+    return loadFloat(&sg_semitoneBits);
+}
+
+BOOL SGTrySetPlayerPitch(float semitones) {
+    return transact(PitchRestore, semitones) == Applied;
+}
+
+BOOL SGAcceptManualPlayerPitch(float semitones) {
+    return transact(PitchEdit, semitones) != Rejected;
 }
 
 void SGSetPlayerPitch(float semitones) {
-    if (!sg_reachable && !tapped()) return;
-    sg_semitones = semitones;
-    storeFloat(&sg_semitoneBits, semitones);
-    apply();
-    SGSpeedPitchSongValuesChanged(@"pitch");
+    SGAcceptManualPlayerPitch(semitones);
 }
 
 BOOL SGPlayerPitchFollowsSpeed(void) {
-    return SGEnabled(SGKeyPitchFollowsSpeed);
+    pthread_mutex_lock(&sg_outputsLock);
+    BOOL follows = sg_accepted.follows;
+    pthread_mutex_unlock(&sg_outputsLock);
+    return follows;
 }
 
-void SGSetPlayerPitchFollowsSpeed(BOOL follows) {
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) {
+    if (transact(FollowsEdit, follows) != Applied) return NO;
     SGSetEnabled(SGKeyPitchFollowsSpeed, follows);
-    SGTimePitch *unit = atomic_load(&sg_pull);
-    if (unit) SGTimePitchSetFollows(unit, follows);
-    apply();
     SGSpeedPitchSongValuesChanged(@"follows");
+    return YES;
 }
 
 BOOL SGPlayerPitchAvailable(void) {
@@ -1499,17 +1890,23 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
 %hook SPTPlayerState
 - (double)playbackSpeed {
     double speed = %orig;
+    if (atomic_load(&sg_remoteClock)) return speed;
     float ours = loadFloat(&sg_speedBits);
     return ours > 0 && ours != 1 ? speed * ours : speed;
 }
 
 - (double)position {
     if (sg_correcting) return %orig;
+    uint64_t generation = atomic_load(&sg_clockGeneration);
     sg_correcting = YES;
     double position = %orig;
     sg_correcting = NO;
-    sg_spotifyPosition = position;
-    if (position < 0) return position;
+    if (sg_sampling) {
+        sg_sampling->raw = position;
+        sg_sampling->played = playedSeconds();
+        return position;
+    }
+    if (position < 0 || atomic_load(&sg_remoteClock)) return position;
     double played = playedSeconds();
     CFAbsoluteTime stamp = self.timestamp.timeIntervalSinceReferenceDate;
     // Spotify's own, from the position it counted: Sing's positionAsOfTimestamp has its lead taken off, which
@@ -1518,6 +1915,10 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
     NSString *track = nil;
     double lead = 0, held = 0;
     os_unfair_lock_lock(&sg_clockLock);
+    if (generation != sg_clockGeneration) {
+        os_unfair_lock_unlock(&sg_clockLock);
+        return position;
+    }
     // Keep the lock on the idle path: a newly started clock must never see an unread track.
     // Only the active path needs Spotify and Sing's readers, which may reenter this hook.
     if (sg_clock.on || sg_clock.armed) {
@@ -1526,6 +1927,10 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
         lead = leadOfState(self);
         held = heldLeadNow();
         os_unfair_lock_lock(&sg_clockLock);
+        if (generation != sg_clockGeneration) {
+            os_unfair_lock_unlock(&sg_clockLock);
+            return position;
+        }
     }
     BOOL seeked = NO;
     if (stamp > sg_lastReport.stamp) {
@@ -1533,7 +1938,9 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
         sg_lastReport = (typeof(sg_lastReport)){stamp, asOf, speed};
     }
     BOOL seekedAway = sg_clock.on && seeked;
+    if (seeked && !sg_clock.on) ++sg_clockGeneration;
     if (seekedAway || (sg_clock.on && ![track isEqualToString:sg_clockTrack])) {
+        clockDiscontinuityLocked();
         sg_clock = (typeof(sg_clock)){.armed = loadFloat(&sg_speedBits) != 1};
     }
     if (!sg_clock.on && sg_clock.armed && stamp >= sg_clock.notBefore) {
@@ -1550,20 +1957,28 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
 
 %hook SPTEsperantoPlayer
 - (id)seekTo:(double)position relative:(long long)relative options:(id)options creatorTimestampPositionMs:(double)creator {
-    handBack();
-    return %orig;
+    BOOL recover = handBack();
+    id result = %orig;
+    seekReturned(recover);
+    return result;
 }
 - (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params {
-    handBack();
-    return %orig;
+    BOOL recover = handBack();
+    id result = %orig;
+    seekReturned(recover);
+    return result;
 }
 - (id)skipToPreviousTrackWithOptions:(id)options track:(id)track loggingParams:(id)params {
-    handBack();
-    return %orig;
+    BOOL recover = handBack();
+    id result = %orig;
+    seekReturned(recover);
+    return result;
 }
 - (id)stop {
-    handBack();
-    return %orig;
+    BOOL recover = handBack();
+    id result = %orig;
+    seekReturned(recover);
+    return result;
 }
 %end
 
@@ -1575,7 +1990,16 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
 @end
 
 @implementation SGSpeedObserver
-- (void)playerStateDidChange:(SPTPlayerState *)state {}
+- (void)playerStateDidChange:(SPTPlayerState *)state {
+    static NSString *lastTrack;
+    NSString *track = trackOf(state);
+    if (track != lastTrack && ![track isEqual:lastTrack]) {
+        lastTrack = [track copy];
+        os_unfair_lock_lock(&sg_clockLock);
+        clockDiscontinuityLocked();
+        os_unfair_lock_unlock(&sg_clockLock);
+    }
+}
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if (loadFloat(&sg_speedBits) == 1 || !state.isPlaying || state.isPaused) return;
     BOOL buffering = [state respondsToSelector:NSSelectorFromString(@"isBuffering")] && [[state valueForKey:@"isBuffering"] boolValue];
@@ -1584,10 +2008,22 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
 @end
 
 %ctor {
+    sg_accepted.follows = SGEnabled(SGKeyPitchFollowsSpeed);
     storeFloat(&sg_speedBits, 1);
     storeFloat(&sg_sleepLevelBits, 1);
     [NSNotificationCenter.defaultCenter addObserverForName:SGOutputBalanceDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
         atomic_store_explicit(&sg_balanceTarget, note.object ? [note.object floatValue] / 100 : NAN, memory_order_relaxed);
+    }];
+    NSNotificationName const *location = SGClockPublication(SGPlayerPlaybackLocationDidChangeNotification);
+    BOOL (*isRemote)(void) = SGClockPublication(SGPlayerPlaybackIsRemote);
+    if (location && isRemote) [NSNotificationCenter.defaultCenter addObserverForName:*location object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BOOL remote = isRemote();
+        os_unfair_lock_lock(&sg_clockLock);
+        if (remote != sg_remoteClock) {
+            atomic_store(&sg_remoteClock, remote);
+            rearmClockLocked();
+        }
+        os_unfair_lock_unlock(&sg_clockLock);
     }];
     rebind();
     %init;
@@ -1615,11 +2051,10 @@ bool SGPlayerAnchorRead(SGAnchorSample *latest, unsigned *dropped) {
 }
 
 double SGPlayerAnchorLatency(bool *engaged) {
-    pthread_mutex_lock(&sg_buildLock);
-    *engaged = atomic_load(&sg_engaged);
-    SGTimePitch *unit = atomic_load(tapped() ? &sg_pull : &sg_inPlace);
-    double latency = *engaged && unit ? SGTimePitchLatency(unit) : 0;
-    pthread_mutex_unlock(&sg_buildLock);
+    pthread_mutex_lock(&sg_outputsLock);
+    *engaged = sg_realized != Bypassed;
+    double latency = *engaged ? SGTimePitchLatency(sg_dspUnit) : 0;
+    pthread_mutex_unlock(&sg_outputsLock);
     return latency;
 }
 #endif

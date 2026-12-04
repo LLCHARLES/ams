@@ -22,6 +22,7 @@
 #pragma mark - what the footer reaches outside the file
 
 static BOOL sg_contrast, sg_lyricsOpen, sg_musicIcons = YES;
+static BOOL sg_litDevice = YES, sg_quoteAvailable = YES;
 #ifndef SGR_PLAYER_ACCENT_CHECK
 static int checked, failed;
 #endif
@@ -31,12 +32,18 @@ BOOL UIAccessibilityIsReduceMotionEnabled(void) { return YES; }
 
 #ifndef SGR_PLAYER_ACCENT_CHECK
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGEnabled(NSString *key) { return [key isEqualToString:SGRKeyPlayerMusicIcons] ? sg_musicIcons : NO; }
+BOOL SGEnabled(NSString *key) {
+    return [key isEqualToString:SGRKeyPlayerMusicIcons] ? sg_musicIcons : [key isEqual:SGRKeyPlayerLitDevice] && sg_litDevice;
+}
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 void SGRequireClasses(NSArray<NSString *> *names) {}
 #endif
 NSString *SGL(NSString *key, NSString *english) { return english; }
+#ifndef SGR_ROUTE_CHECK
+id SGRRemoteConnectEntity(void) { return nil; }
+#endif
+NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"fixture.playbackLocation";
 
 // The backdrop's reading: none, so the inks are the plain whites they are with no reading.
 NSNotificationName const SGRBackdropInkDidChangeNotification = @"spotifyglass.redesign.backdropInkDidChange";
@@ -55,7 +62,11 @@ void SGRPlayerWatchLook(UIView *host) {}
 // The row's other parts, which only the footer unit's layout pass (not run here) reaches.
 #ifndef SGR_PLAYER_ACCENT_CHECK
 UIColor *SGRAccentColor(void) { return nil; }
-void SGForEachView(UIView *view, void (^fn)(UIView *)) {}
+void SGForEachView(UIView *view, void (^fn)(UIView *)) {
+    if (!view) return;
+    fn(view);
+    for (UIView *v in view.subviews) SGForEachView(v, fn);
+}
 BOOL SGIsRow(UIView *view) { return NO; }
 UIView *SGFindRemembered(UIView *root, const void *key, BOOL (^match)(UIView *view)) { return nil; }
 BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { return NO; }
@@ -75,7 +86,7 @@ BOOL SGRPlayerVolumeOn(void) { return NO; }
 BOOL SGRPlayerPlaceVolume(UIView *stack, UIView *controls, UIView *row, CGFloat margin, BOOL rhythm) { return NO; }
 #ifndef SGR_PLAYER_ACCENT_CHECK
 void SGRPlayerPaintCover(UIView *stack) {}
-BOOL SGRPlayerAccentLike(UIColor *color) { return NO; }
+BOOL SGRPlayerAccentLike(UIColor *color) { return [color isEqual:UIColor.greenColor]; }
 UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image; }
 SGRAccentToken *SGRAccentImageSource(UIImage *image) { return nil; }
 UIColor *SGRPlayerImageInk(UIImage *image) { return nil; }
@@ -84,12 +95,13 @@ void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 
 #pragma mark - Spotify's glyph view, a stand-in
 
-// Draws a filled shape in its foreground color, as Spotify's draws its icon: a tall bar for the microphone, a wide one
+// Draws a filled shape in its foreground color, as Spotify's draws its icon: a tall bar for the active quote, a wide one
 // for any other icon, switched in place by -harnessSetIcon:.
 @interface SPTEncoreIcon : NSObject
 @end
 @implementation SPTEncoreIcon
-+ (id)microphone { return @"microphone"; }
++ (id)quote { return @"quote"; }
++ (id)quoteActive { return sg_quoteAvailable ? @"quoteActive" : nil; }
 + (id)queue { return @"queue"; }
 @end
 
@@ -125,13 +137,14 @@ static int sg_encoreRenders;
     [self setNeedsLayout];
     [self layoutIfNeeded];
 }
+- (void)setIcon:(id)icon { [self harnessSetIcon:icon]; }
 - (void)layoutSubviews {
     [super layoutSubviews];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _shape.frame = self.bounds;
     CGRect bounds = self.bounds;
-    CGRect bar = [_icon isEqualToString:@"microphone"] ? CGRectInset(bounds, 5, 1) : CGRectInset(bounds, 1, 5);
+    CGRect bar = [_icon isEqualToString:@"quoteActive"] ? CGRectInset(bounds, 5, 1) : CGRectInset(bounds, 1, 5);
     _shape.path = [UIBezierPath bezierPathWithRect:bar].CGPath;
     [CATransaction commit];
 }
@@ -151,7 +164,7 @@ static int sg_encoreRenders;
 @implementation _TtC20NowPlaying_ModesImpl18FooterElementsUnit
 @end
 
-#ifndef SGR_PLAYER_ACCENT_CHECK
+#if !defined(SGR_PLAYER_ACCENT_CHECK) && !defined(SGR_ROUTE_CHECK)
 #pragma mark - pixels
 
 static const CGFloat kScale = 2;
@@ -220,9 +233,9 @@ static BOOL touched(Pixels shape, int x, int y) {
 
 // The middle of the hole: of the glyph's pixels, the one deepest inside its shape (every pixel within `depth` of it the
 // glyph's too), nearest the glyph's middle; `outside`, when given, must not touch any of them.
-static CGPoint holeMiddle(Pixels shape, Pixels *outside, CGPoint middle) {
+static CGPoint holeMiddle(Pixels shape, Pixels *outside, CGPoint middle, int minDepth) {
     CGPoint best = CGPointZero;
-    for (int depth = 1; depth < 12; depth++) {
+    for (int depth = minDepth; depth < 12; depth++) {
         CGFloat bestDistance = CGFLOAT_MAX;
         BOOL found = NO;
         for (int y = 0; y < shape.height; y++) {
@@ -244,7 +257,7 @@ static CGPoint holeMiddle(Pixels shape, Pixels *outside, CGPoint middle) {
             }
         }
         if (!found) {
-            if (depth == 1) HARNESS_FAIL(@"the glyph has no inside to sample");
+            if (depth == minDepth) HARNESS_FAIL(@"the glyph has no inside to sample");
             return best;
         }
     }
@@ -408,7 +421,7 @@ static void runChecks(UIWindow *window) {
     // 2. Over the blue and the gray backdrop.
     CGPoint middle = [root convertPoint:CGPointMake(CGRectGetMidX(lyrics.glyph.bounds), CGRectGetMidY(lyrics.glyph.bounds)) fromView:lyrics.glyph];
     Pixels shape = shapeOf(lyrics.glyph, root);
-    CGPoint hole = holeMiddle(shape, NULL, middle);
+    CGPoint hole = holeMiddle(shape, NULL, middle, 1);
     holeShowsBackdrop(root, lyrics.glyph, disc, hole, blue, @"blue");
     holeShowsBackdrop(root, lyrics.glyph, disc, hole, gray, @"gray");
 
@@ -503,7 +516,7 @@ static void runChecks(UIWindow *window) {
           @"encore on: the disc shows, Spotify's glyph clear with no filter");
     CGPoint encoreMiddle = [root convertPoint:CGPointMake(CGRectGetMidX(encore.bounds), CGRectGetMidY(encore.bounds)) fromView:encore];
     Pixels tall = shapeOf(encore, root);
-    CGPoint tallHole = holeMiddle(tall, NULL, encoreMiddle);
+    CGPoint tallHole = holeMiddle(tall, NULL, encoreMiddle, 1);
     holeShowsBackdrop(root, encore, disc, tallHole, blue, @"encore, blue");
     holeShowsBackdrop(root, encore, disc, tallHole, gray, @"encore, gray");
     // New readings of the backdrop change only the disc's fill: Spotify's glyph is not drawn again each time.
@@ -518,7 +531,7 @@ static void runChecks(UIWindow *window) {
     SGRPlayerLyricsChanged();
     check(sg_encoreRenders > 0, @"encore, new icon: the lyrics change draws Spotify's glyph again");
     Pixels wide = shapeOf(encore, root);
-    CGPoint wideHole = holeMiddle(wide, &tall, CGPointMake(encoreMiddle.x + 7, encoreMiddle.y));
+    CGPoint wideHole = holeMiddle(wide, &tall, CGPointMake(encoreMiddle.x + 7, encoreMiddle.y), 1);
     {
         root.backgroundColor = blue;
         CGFloat bg[3], discWant[3];
@@ -574,14 +587,15 @@ static void runChecks(UIWindow *window) {
     newReading();
     check(!lyrics.glyph.hidden && encore.superview == nil, @"music icons on: the symbol is back, Spotify's glyph out");
     Pixels symbolShape = shapeOf(lyrics.glyph, root);
-    CGPoint symbolOnly = holeMiddle(symbolShape, &wide, middle);
-    CGPoint encoreOnly = holeMiddle(wide, &symbolShape, encoreMiddle);
-    pixelIs(root, symbolOnly, blueBg, 3, @"music icons on: the symbol's hole is the backdrop");
-    pixelIs(root, encoreOnly, blueDisc, 4, @"music icons on: Spotify's glyph's place is the disc");
+    CGPoint symbolOnly = holeMiddle(symbolShape, &wide, middle, 1);
+    CGPoint encoreOnly = holeMiddle(wide, &symbolShape, encoreMiddle, 0);
+    holeShowsBackdrop(root, lyrics.glyph, disc, symbolOnly, blue, @"music icons on again");
+    pixelIs(root, encoreOnly, blueDisc, 4, @"music icons on: the Encore-only pixel is filled with disc ink");
     sg_musicIcons = NO;
     newReading();
     check(lyrics.glyph.hidden && encore.superview == lyrics, @"music icons off: Spotify's glyph is back");
-    pixelIs(root, encoreOnly, blueBg, 3, @"music icons off: Spotify's glyph's hole is the backdrop");
+    pixelIs(root, wideHole, blueBg, 3, @"music icons off: Spotify's glyph's hole is the backdrop");
+    pixelIs(root, encoreOnly, blueBg, 3, @"music icons off: the scaled Encore-only cutout returns");
     pixelIs(root, symbolOnly, blueDisc, 4, @"music icons off: the symbol's place is the disc");
     free(symbolShape.bytes);
     free(wide.bytes);

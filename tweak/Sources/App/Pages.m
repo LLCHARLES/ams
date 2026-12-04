@@ -14,6 +14,7 @@
 #import "Shared/LyricsMeanings/Meanings.h"
 #import "Shared/Player/PlayerSettings.h"
 #import "Shared/Player/AudioQuality.h"
+#import "Shared/Player/SpeedPitch.h"
 #import "Shared/Sing/Sing.h"
 #import "Native/Appearance/Appearance.h"
 #import "Native/Navbar/Navbar.h"
@@ -244,9 +245,14 @@ UIViewController *SGPlaybackSettingsPage(void) {
 
 UIViewController *SGPlayerSettingsPage(void) {
     BOOL native = !SGRedesignedUIStored();
+    SGModRow *remember = SGSwitchRow(SGL(@"settings.player.remember_speed.title", @"Remember Speed & Pitch"),
+        SGL(@"settings.player.remember_speed.subtitle", @"Restore your last slider values when Spotify opens again."), SGKeyRememberSpeedPitch);
+    remember.changed = ^(BOOL on) { SGPlayerRememberSpeedPitchChanged(on); };
+    SGSearchKeywords(remember, SGL(@"settings.player.remember_speed.keywords", @"playback rate tempo semitones persist sliders"));
     // AirPods gestures, the lock screen widget and Vibrations have rows of their own on Mod Settings' main page.
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithObject:SGSection(nil, @[
         named(SGPageRow(SGL(@"settings.player.gestures.title", @"Gestures"), ^UIViewController *{ return SGGesturesSettingsPage(); }), @"player.gestures"),
+        SGWithTile(remember, @"speedometer", UIColor.systemOrangeColor),
     ])];
     if (native) {
         [sections addObject:SGSection(nil, @[
@@ -275,6 +281,9 @@ UIViewController *SGPlayerSettingsPage(void) {
 
     // The redesign's page leads with a card of its player and the background's control, the background's
     // rows and the Mini player section under it.
+    [sections addObject:SGDJSettingsSection()];
     if (!native) return SGRPlayerSettingsPage(sections);
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:SGRestartNote sections:sections footer:nil];
+    SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:SGRestartNote sections:sections footer:nil];
+    page.tiles = YES;
+    return page;
 }

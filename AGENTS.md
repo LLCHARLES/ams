@@ -27,6 +27,7 @@ redesign runs only after a warning that it is untested there (`SGKeyRedesignUnte
 the native look with both switches off. All supported Spotify IPAs require iOS 16.1, the native look's
 floor. Retrine supports Spotify 9.1.90, 9.2.0 and 9.2.2; 9.2.2 is the release base (`SGSpotifyMadeFor`).
 Pixie admits all three; 9.2.2's profile (Eevee `8c08046`) was checked on a phone.
+Spotify 9.2.4 is listed as likely working, not supported; Pixie and WireGuard are unverified on it.
 Other versions get the generic install warning, not a launch block. A new version goes in one of the two lists
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text
 and About follow. The IPA build reads

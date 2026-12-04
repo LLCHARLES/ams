@@ -24,6 +24,7 @@ SGModRow *SGSearchIdentified(SGModRow *row, NSString *identifier) { row.searchId
 UIVisualEffect *SGGlassEffect(void) { return nil; }
 void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) {}
 BOOL SGRReduceTransparency(void) { return NO; }
+BOOL SGRReduceMotion(void) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }
 UIColor *SGRSolidGlassFill(void) { return UIColor.clearColor; }
 void SGSetInt(NSString *key, NSInteger value) { values[key] = @(value); }

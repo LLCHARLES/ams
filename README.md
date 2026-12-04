@@ -58,7 +58,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 설정 검색으로 원하는 항목을 바로 찾을 수 있습니다. 직접 둘러볼 때는 **모양 및 탐색**, **화면**, **오디오 및 재생**, **Spotify 외부 및 기기**, **개인정보 보호, 네트워크 및 다운로드**, **고급 및 정보**의 여섯 구역을 이용하세요.
 
-**앱 아이콘**은 **화면 모양 → 앱 아이콘**에서 여섯 가지 중 고를 수 있습니다.
+**앱 아이콘**은 **화면 모양 → 앱 아이콘**에서 일곱 가지 중 고를 수 있습니다.
 
 <p align="center">
   <img src="icons/Retrine.png" width="56" alt="Retrine">
@@ -66,6 +66,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
   <img src="icons/Retrine_Emerald.png" width="56" alt="Retrine Emerald">
   <img src="icons/Retrine_Ember.png" width="56" alt="Retrine Ember">
   <img src="icons/Retrine_Twilight.png" width="56" alt="Retrine Twilight">
+  <img src="icons/Retrine_Smoke.png" width="56" alt="Retrine Smoke">
   <img src="icons/20th_Anniversary.png" width="56" alt="20th Anniversary">
 </p>
 
@@ -82,6 +83,10 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 | Black · Your Photo | 검은 배경이나 직접 고른 사진을 씁니다. 사진은 가사가 잘 읽히도록 어둡게 표시됩니다. |
 
 **재생 대기열.** iPhone의 기본 대기열은 Spotify 방식입니다. **모드 설정 → 플레이어 → 대기열**에서 **Apple Music**을 고르고 Spotify를 다시 시작하면 플레이어 안에서 셔플·반복·수면 타이머·AutoMix를 조작하고 곡 옆 손잡이를 끌어 순서를 바꿀 수 있습니다.
+
+두 화면 모두 **DJ 대기열**을 켜고 재시작하면 Spotify 대기열에서 DJ가 틀 다음 곡을 보거나, 순서를 바꾸거나, 곡을 뺄 수 있습니다. **다음 DJ 세트** 버튼으로 다음 구간을 시작하거나 DJ에게 새 믹스를 요청할 수 있습니다. **재생 속도와 음높이 기억**을 켜면 앱을 다시 열어도 마지막으로 조절한 값이 유지됩니다.
+
+재설계 화면에서 **음악 앱 아이콘**을 쓰면 플레이어에 현재 출력 기기가 표시되며, 기기 버튼을 강조 색상으로 표시할 수도 있습니다. 검색 설정에서 **Spotify 코드**를 켜면 헤더에서 코드를 스캔할 수 있고, 내 라이브러리의 **+**를 누르면 만들기 메뉴가 열립니다. 금요일에는 홈 헤더 오른쪽 버튼을 감싼 테두리가 New Music Friday 배너나 카드 커버 색상을 따르고, 둘 다 없으면 분홍·보라색으로 표시됩니다.
 
 같은 플레이어 설정에서 최근 재생 목록을 표시하거나 숨길 수 있습니다. 대기열의 **지우기**는 이 화면에 표시된 항목만 숨기며, Spotify 계정의 청취 기록은 유지됩니다.
 
@@ -108,7 +113,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 | 재생과 오디오 | 그래픽 EQ와 프리셋, AutoEq 헤드폰 보정, 리버브, 크로스피드, 속도·피치를 조절합니다. Spotify의 Automix와 크로스페이드도 한 페이지에서 설정합니다. |
 | 제스처와 진동 | 플레이어의 더블 탭 영역, AirPods 머리 제스처, 컨트롤 햅틱과 iOS 음악 햅틱을 지원합니다. |
 | 차단과 개인정보 | 차단한 곡·아티스트를 건너뜁니다. 팟캐스트용 SponsorBlock은 기본으로 꺼져 있습니다. 청취 통계는 기기에만 저장하며, 텔레메트리를 차단하고 공유 링크에서 추적 정보를 지울 수 있습니다. |
-| 광고와 Premium 상태 | 첫 실행의 **광고 없음**으로 광고 숨기기·업셀 숨기기·Premium 위장을 함께 켭니다. Premium 위장을 켜면 전체 DJ 기능과 앨범 페이지의 **대기열에 추가**를 쓸 수 있습니다. |
+| 광고와 Premium 상태 | 첫 실행의 **광고 없음**으로 광고 숨기기·업셀 숨기기·Premium 위장을 함께 켭니다. 업셀 숨기기는 앱 내 Premium 가입 권유도 거릅니다. Premium 위장은 DJ, SongDNA 카드, 뮤직 비디오 옵션과 앨범 페이지의 **대기열에 추가**를 활성화합니다. |
 | Live Activity | iOS 17 이상에서 잠금 화면과 Dynamic Island에 현재 가사, 다음 곡 목록 또는 재생·대기열·수면 타이머 컨트롤을 표시합니다. |
 | 네트워크 | Spotify 앱 안에서 WireGuard나 프록시를 사용할 수 있습니다. 직접 설정한 뒤 켜야 합니다. [적용 범위와 한계](#wireguard--프록시) |
 
@@ -116,7 +121,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 | 항목 | 지원 범위 |
 |---|---|
-| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전)의 복호화된 IPA. 다른 버전에서는 경고를 표시하지만 실행을 막지는 않습니다. |
+| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전)의 복호화된 IPA. **9.2.4**는 동작할 가능성이 있는 버전이며 정식 지원 대상은 아닙니다. Pixie와 WireGuard는 확인된 버전만 받아들이므로 기본 IPA 빌드는 9.2.4를 거부합니다. 시험하려면 `PIXIE=0 WIREGUARD=0`으로 빌드하세요. Retrine이 감지한 버전이 두 목록에 모두 없으면 경고를 표시하지만 앱 실행을 막지는 않습니다. |
 | 재설계 화면 | **iOS 26 이상** |
 | Spotify 기본 화면 | iOS 16.1 이상 |
 | Live Activity | iOS 17 이상 |

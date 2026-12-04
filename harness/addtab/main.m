@@ -7,6 +7,7 @@
 #import "Shared/Navigation/TabIcons.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Core/SGViewTree.h"
+#import "Core/SGLocalize.h"
 #import "../harness-fail.h"
 #import "../tabbar/touch.h"
 
@@ -30,6 +31,7 @@ static id glyph(NSString *name) { SGHarnessGlyph *g = [SGHarnessGlyph new]; g.na
 + (id)playlist { return glyph(@"playlist"); }
 + (id)plus { return glyph(@"plus"); }
 + (id)queue { return glyph(@"queue"); }
++ (id)collection { return glyph(@"collection"); }
 // Not glyphs: one takes an argument, one returns no object, one has no name.
 + (id)iconNamed:(NSString *)name { return glyph(name); }
 + (NSInteger)count { return 8; }
@@ -43,7 +45,8 @@ static id glyph(NSString *name) { SGHarnessGlyph *g = [SGHarnessGlyph new]; g.na
 @implementation SPTEncoreIconView
 - (instancetype)initWithIcon:(id)icon {
     NSDictionary *symbols = @{@"home": @"house", @"search": @"magnifyingglass", @"heart": @"heart", @"podcasts": @"mic",
-                              @"star": @"star", @"playlist": @"music.note.list", @"plus": @"plus", @"queue": @"list.bullet"};
+                              @"star": @"star", @"playlist": @"music.note.list", @"plus": @"plus", @"queue": @"list.bullet",
+                              @"collection": @"books.vertical"};
     if (!(self = [super initWithImage:[UIImage systemImageNamed:symbols[[icon name]] ?: @"questionmark"]])) return nil;
     self.contentMode = UIViewContentModeScaleAspectFit;
     return self;
@@ -298,6 +301,30 @@ static void checkOrganizer(UITableViewController *page) {
 // tapped, which opens its sheet; `remove` Remove Tab on that sheet. Each step logs the preview and the list.
 static void inspectNavbar(UITableViewController *page, NSString *mode);
 
+// Each tab whose own glyph is not to be had is drawn with the glyph of the preset for its page, which the stand-in
+// Encore views draw as these SF Symbols.
+static void checkPresetGlyphs(UITableViewController *page, NSArray<NSArray<NSString *> *> *tabs, NSString *pass) {
+    for (NSArray<NSString *> *tab in tabs) {
+        UIImage *shown = ((UIListContentConfiguration *)reveal(page, rowNamed(page, tab[0])).contentConfiguration).image;
+        NSData *wanted = UIImagePNGRepresentation([UIImage systemImageNamed:tab[1]]);
+        if (!shown || ![UIImagePNGRepresentation(shown) isEqual:wanted]) HARNESS_FAIL(@"%@ drawn as %@, not its preset's %@", tab[0], shown, tab[1]);
+    }
+    NSLog(@"[harness] PASS %@", pass);
+    exit(0);
+}
+
+static void checkAliases(UITableViewController *page) {
+    checkPresetGlyphs(page, @[@[@"Find", @"magnifyingglass"], @[@"Make", @"plus"]], @"preset glyphs by page alias");
+}
+
+// Spotify's tabs saved under their English labels, read back with Spotify and the mod both in Korean: no item on the
+// bar and no preset has those labels any more.
+static void checkStaleTitles(UITableViewController *page) {
+    if (![SGLanguage() isEqual:@"ko"]) HARNESS_FAIL(@"the mod reads %@, not Korean", SGLanguage());
+    checkPresetGlyphs(page, @[@[@"Home", @"house"], @[@"Search", @"magnifyingglass"], @[@"Your Library", @"books.vertical"],
+                              @[@"Create", @"plus"]], @"preset glyphs by stale stock titles");
+}
+
 static void runNavbar(UIViewController *root, NSString *mode) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     [store setBool:NO forKey:SGRKeyNavbarHideLabels];
@@ -326,6 +353,22 @@ static void runNavbar(UIViewController *root, NSString *mode) {
         SGRSetNavbarLayout(layout);
         SGRSetNavbarSplit(@[layout[1]]);
     }
+    // Spotify's Search and Create under names no preset has, opening their pages by the URIs 9.1.90 uses for them.
+    if ([mode isEqual:@"aliases"]) {
+        SGRSetNavbarStockURIs(@{@"Find": @"spotify:find", @"Make": @"spotify:internal:playlist-creation-container"});
+        SGRSetNavbarStock(@[@"Home", @"Find", @"Your Library", @"Make"]);
+        SGRSetNavbarLayout(@[@{SGRNavbarID: @"Home", SGRNavbarTitle: @"Home"}, @{SGRNavbarID: @"Find", SGRNavbarTitle: @"Find"},
+                             @{SGRNavbarID: @"Your Library", SGRNavbarTitle: @"Your Library"}, @{SGRNavbarID: @"Make", SGRNavbarTitle: @"Make"}]);
+        SGRSetNavbarSplit(@[]);
+    }
+    if ([mode isEqual:@"stale-titles"]) {
+        SGRSetNavbarStockURIs(@{@"홈": @"spotify:home", @"검색하기": @"spotify:find", @"내 라이브러리": @"spotify:collection",
+                                @"만들기": @"spotify:internal:playlist-creation-container"});
+        SGRSetNavbarStock(@[@"홈", @"검색하기", @"내 라이브러리", @"만들기"]);
+        SGRSetNavbarLayout(@[@{SGRNavbarID: @"Home", SGRNavbarTitle: @"Home"}, @{SGRNavbarID: @"Search", SGRNavbarTitle: @"Search"},
+                             @{SGRNavbarID: @"Your Library", SGRNavbarTitle: @"Your Library"}, @{SGRNavbarID: @"Create", SGRNavbarTitle: @"Create"}]);
+        SGRSetNavbarSplit(@[]);
+    }
     if ([mode isEqualToString:@"audit"]) {
         NSMutableArray *hidden = [NSMutableArray array];
         for (NSString *name in SGRNavbarStock()) {
@@ -344,6 +387,8 @@ static void runNavbar(UIViewController *root, NSString *mode) {
             [page.view layoutIfNeeded];
             if (shrink) checkStockShrink(page);
             else if ([mode isEqual:@"organizer"]) checkOrganizer(page);
+            else if ([mode isEqual:@"aliases"]) checkAliases(page);
+            else if ([mode isEqual:@"stale-titles"]) checkStaleTitles(page);
             else inspectNavbar(page, mode);
         }];
     }];
@@ -438,7 +483,7 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
     self.window.rootViewController = root;
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     NSString *mode = args.count > 1 ? args[1] : @"sheet";
-    if ([@[@"navbar", @"edit", @"remove", @"links", @"audit", @"organizer", @"stock-shrink"] containsObject:mode]) {
+    if ([@[@"navbar", @"edit", @"remove", @"links", @"audit", @"organizer", @"stock-shrink", @"aliases", @"stale-titles"] containsObject:mode]) {
         root.onAppearance = ^(UIViewController *owner) { runNavbar(owner, mode); };
         [self.window makeKeyAndVisible];
         return;
@@ -516,6 +561,10 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        // The mod's translations are in the app, so the simulator's language would pick the mod's; each check reads it
+        // in the language it was written for.
+        BOOL korean = argc > 1 && !strcmp(argv[1], "stale-titles");
+        [NSUserDefaults.standardUserDefaults setInteger:korean ? 2 : 1 forKey:SGKeyLanguage];
         return UIApplicationMain(argc, argv, nil, nil);
     }
 }

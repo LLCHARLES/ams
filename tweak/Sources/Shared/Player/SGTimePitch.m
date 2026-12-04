@@ -52,67 +52,52 @@ static OSStatus input(void *refCon, AudioUnitRenderActionFlags *flags, const Aud
     return noErr;
 }
 
-SGTimePitch *SGTimePitchCreate(double sampleRate, UInt32 channels, SGTimePitchSource source, void *context) {
-    if (sampleRate <= 0 || channels < 1 || channels > kSGTimePitchMaxChannels) return NULL;
+static AudioUnit makeProcessor(SGTimePitch *unit, OSType subtype, AudioUnitParameterID rateParameter, float rate) {
     AudioComponentDescription description = {
         .componentType = kAudioUnitType_FormatConverter,
-        .componentSubType = kAudioUnitSubType_NewTimePitch,
+        .componentSubType = subtype,
         .componentManufacturer = kAudioUnitManufacturer_Apple,
     };
     AudioComponent component = AudioComponentFindNext(NULL, &description);
     if (!component) return NULL;
+    AudioUnit processor = NULL;
+    if (AudioComponentInstanceNew(component, &processor) != noErr) return NULL;
+    AudioStreamBasicDescription format = {
+        .mSampleRate = unit->sampleRate,
+        .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+        .mBytesPerPacket = sizeof(float),
+        .mFramesPerPacket = 1,
+        .mBytesPerFrame = sizeof(float),
+        .mChannelsPerFrame = unit->channels,
+        .mBitsPerChannel = 32,
+    };
+    UInt32 maxFrames = kSGTimePitchMaxFrames;
+    AURenderCallbackStruct callback = {input, unit};
+    OSStatus status = AudioUnitSetProperty(processor, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
+    if (!status) status = AudioUnitSetProperty(processor, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format);
+    if (!status) status = AudioUnitSetProperty(processor, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, sizeof maxFrames);
+    if (!status) status = AudioUnitSetProperty(processor, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback);
+    if (!status) status = AudioUnitSetParameter(processor, rateParameter, kAudioUnitScope_Global, 0, rate, 0);
+    if (!status) status = AudioUnitInitialize(processor);
+    if (status) {
+        AudioComponentInstanceDispose(processor);
+        return NULL;
+    }
+    return processor;
+}
+
+SGTimePitch *SGTimePitchCreate(double sampleRate, UInt32 channels, SGTimePitchSource source, void *context) {
+    if (sampleRate <= 0 || channels < 1 || channels > kSGTimePitchMaxChannels) return NULL;
     SGTimePitch *unit = calloc(1, sizeof *unit);
     if (!unit) return NULL;
     unit->sampleRate = sampleRate;
     unit->channels = channels;
     unit->source = source;
     unit->context = context;
-    if (AudioComponentInstanceNew(component, &unit->unit) != noErr) {
-        free(unit);
-        return NULL;
-    }
-    AudioStreamBasicDescription format = {
-        .mSampleRate = sampleRate,
-        .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-        .mBytesPerPacket = sizeof(float),
-        .mFramesPerPacket = 1,
-        .mBytesPerFrame = sizeof(float),
-        .mChannelsPerFrame = channels,
-        .mBitsPerChannel = 32,
-    };
-    UInt32 maxFrames = kSGTimePitchMaxFrames;
-    AURenderCallbackStruct callback = {input, unit};
-    OSStatus status = AudioUnitSetProperty(unit->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
-    if (!status) status = AudioUnitSetProperty(unit->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format);
-    if (!status) status = AudioUnitSetProperty(unit->unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, sizeof maxFrames);
-    if (!status) status = AudioUnitSetProperty(unit->unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback);
-    if (!status) status = AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Rate, kAudioUnitScope_Global, 0, 1, 0);
-    if (!status) status = AudioUnitInitialize(unit->unit);
     atomic_store(&unit->rate, 1);
-    // Varispeed beside it, pulling the same source: a resampler, so speed and pitch move together.
-    AudioComponentDescription varispeed = {
-        .componentType = kAudioUnitType_FormatConverter,
-        .componentSubType = kAudioUnitSubType_Varispeed,
-        .componentManufacturer = kAudioUnitManufacturer_Apple,
-    };
-    AudioComponent variComponent = source ? AudioComponentFindNext(NULL, &varispeed) : NULL;
-    if (!status && variComponent && AudioComponentInstanceNew(variComponent, &unit->vari) == noErr) {
-        OSStatus vstatus = AudioUnitSetProperty(unit->vari, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
-        if (!vstatus) vstatus = AudioUnitSetProperty(unit->vari, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format);
-        if (!vstatus) vstatus = AudioUnitSetProperty(unit->vari, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, sizeof maxFrames);
-        if (!vstatus) vstatus = AudioUnitSetProperty(unit->vari, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback);
-        if (!vstatus) vstatus = AudioUnitInitialize(unit->vari);
-        if (vstatus) {
-            AudioComponentInstanceDispose(unit->vari);
-            unit->vari = NULL;
-        }
-    }
-    if (status) {
-        AudioComponentInstanceDispose(unit->unit);
-        free(unit);
-        return NULL;
-    }
+    unit->unit = makeProcessor(unit, kAudioUnitSubType_NewTimePitch, kNewTimePitchParam_Rate, 1);
+    if (!unit->unit) { free(unit); return NULL; }
     Float64 latency = 0;
     UInt32 size = sizeof latency;
     if (AudioUnitGetProperty(unit->unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &latency, &size) == noErr) {
@@ -130,16 +115,19 @@ SGTimePitch *SGTimePitchCreate(double sampleRate, UInt32 channels, SGTimePitchSo
     return unit;
 }
 
+static void retireVarispeed(SGTimePitch *unit) {
+    AudioUnitUninitialize(unit->vari);
+    AudioComponentInstanceDispose(unit->vari);
+    unit->vari = NULL;
+}
+
 void SGTimePitchFree(SGTimePitch *unit) {
     if (!unit) return;
     if (unit->unit) {
         AudioUnitUninitialize(unit->unit);
         AudioComponentInstanceDispose(unit->unit);
     }
-    if (unit->vari) {
-        AudioUnitUninitialize(unit->vari);
-        AudioComponentInstanceDispose(unit->vari);
-    }
+    if (unit->vari) retireVarispeed(unit);
     for (UInt32 c = 0; c < unit->channels; c++) {
         free(unit->fifo[c]);
         free(unit->outputData[c]);
@@ -155,25 +143,32 @@ UInt32 SGTimePitchChannels(const SGTimePitch *unit) {
     return unit->channels;
 }
 
-void SGTimePitchSetRate(SGTimePitch *unit, float rate) {
-    AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Rate, kAudioUnitScope_Global, 0, rate, 0);
-    if (unit->vari) AudioUnitSetParameter(unit->vari, kVarispeedParam_PlaybackRate, kAudioUnitScope_Global, 0, rate, 0);
+SGRateResult SGTimePitchSetRate(SGTimePitch *unit, float rate) {
+    if (AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Rate, kAudioUnitScope_Global, 0, rate, 0)) return SGRateRejected;
+    if (unit->vari && AudioUnitSetParameter(unit->vari, kVarispeedParam_PlaybackRate, kAudioUnitScope_Global, 0, rate, 0)) {
+        if (atomic_load(&unit->resampling))
+            return AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Rate, kAudioUnitScope_Global, 0, atomic_load(&unit->rate), 0)
+                ? SGRateUncertain : SGRateRejected;
+        retireVarispeed(unit);
+    }
     atomic_store(&unit->rate, rate);
+    return SGRateApplied;
 }
 
 void SGTimePitchSetFollows(SGTimePitch *unit, bool follows) {
     atomic_store(&unit->follows, follows);
 }
 
-void SGTimePitchSetSemitones(SGTimePitch *unit, float semitones) {
-    AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Pitch, kAudioUnitScope_Global, 0, semitones * 100, 0);
+bool SGTimePitchSetSemitones(SGTimePitch *unit, float semitones) {
+    if (AudioUnitSetParameter(unit->unit, kNewTimePitchParam_Pitch, kAudioUnitScope_Global, 0, semitones * 100, 0)) return false;
     atomic_store(&unit->semitones, semitones);
+    return true;
 }
 
 // Varispeed while following, through normal speed too, so coming back to 1x never changes units; the time
 // and pitch unit for a stretch, and for pitch alone at normal speed.
 static bool wantsVarispeed(const SGTimePitch *unit) {
-    return unit->vari && atomic_load(&unit->follows)
+    return unit->source && atomic_load(&unit->follows)
            && (atomic_load(&unit->rate) != 1 || atomic_load(&unit->semitones) == 0);
 }
 
@@ -181,12 +176,28 @@ bool SGTimePitchSwitchPending(const SGTimePitch *unit) {
     return wantsVarispeed(unit) != atomic_load(&unit->resampling);
 }
 
-void SGTimePitchReset(SGTimePitch *unit) {
-    AudioUnitReset(unit->unit, kAudioUnitScope_Global, 0);
-    if (unit->vari) AudioUnitReset(unit->vari, kAudioUnitScope_Global, 0);
+bool SGTimePitchUsesVarispeed(const SGTimePitch *unit) {
+    return atomic_load(&unit->resampling);
+}
+
+bool SGTimePitchHasVarispeed(const SGTimePitch *unit) {
+    return unit->vari != NULL;
+}
+
+bool SGTimePitchReset(SGTimePitch *unit) {
     unit->written = unit->read = 0;
     unit->sampleTime = 0;
-    atomic_store(&unit->resampling, wantsVarispeed(unit));
+    BOOL useVari = wantsVarispeed(unit);
+    if (useVari && !unit->vari) {
+        unit->vari = makeProcessor(unit, kAudioUnitSubType_Varispeed, kVarispeedParam_PlaybackRate, atomic_load(&unit->rate));
+        if (!unit->vari) return false;
+    }
+    OSStatus stretch = AudioUnitReset(unit->unit, kAudioUnitScope_Global, 0);
+    OSStatus vari = unit->vari ? AudioUnitReset(unit->vari, kAudioUnitScope_Global, 0) : noErr;
+    if (vari && !useVari) retireVarispeed(unit);
+    if (stretch || (vari && useVari)) return false;
+    atomic_store(&unit->resampling, useVari);
+    return true;
 }
 
 OSStatus SGTimePitchRender(SGTimePitch *unit, UInt32 frames, AudioBufferList *data) {

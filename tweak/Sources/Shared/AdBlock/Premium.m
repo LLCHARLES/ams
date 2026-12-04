@@ -371,6 +371,12 @@ static const SGRule rules[] = {
     // Smart shuffle stays on in a Jam, as on Premium.
     {"ios-system-smartshuffle", "allow_smart_shuffle_in_jams", SGRuleForce, YES, NULL},
     {"core-player", "disable_smart_shuffle_when_in_jam", SGRuleForce, NO, NULL},
+    // Music videos: the core plays them without its Premium check, and the player draws Switch to video.
+    {"core-player", "enable_music_video_playback", SGRuleForce, YES, NULL},
+    {"core-player", "enable_music_video_with_mft_improvements", SGRuleForce, YES, NULL},
+    {"core-restrictions", "enable_music_video_premium_check", SGRuleForce, NO, NULL},
+    {"ios-feature-nowplaying", "floating_music_videos_unit_enabled", SGRuleForce, YES, NULL},
+    {"ios-musicvideos-relatedvideopage-impl", "npv_music_video_enabled", SGRuleForce, YES, NULL},
 };
 static const size_t ruleCount = sizeof(rules) / sizeof(rules[0]);
 

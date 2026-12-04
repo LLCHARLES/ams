@@ -94,7 +94,7 @@ UIScrollView *SGRStretchHeroScrollAbove(UIView *view) {
     if (_restHeight <= 0) return;
     CGFloat scale = _stretchesContent ? self.bounds.size.height / _restHeight : 1;
     CGRect rest = self.restBounds;
-    CGFloat fade = (_dissolveHeight > 0 ? _dissolveHeight : round(_restHeight * SGRStretchHeroDissolve)) / scale;
+    CGFloat fade = (_dissolveHeight > 0 ? _dissolveHeight : round((_restHeight - _topOverhang) * SGRStretchHeroDissolve)) / scale;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _content.bounds = rest;
@@ -111,7 +111,7 @@ UIScrollView *SGRStretchHeroScrollAbove(UIView *view) {
 - (void)sgr_place {
     if (!self.superview || _restHeight <= 0) return;
     CGFloat pull = self.pull;
-    CGRect frame = CGRectMake(0, -pull, self.superview.bounds.size.width, _restHeight + pull);
+    CGRect frame = CGRectMake(0, -pull - _topOverhang, self.superview.bounds.size.width, _restHeight + pull);
     if (!CGRectEqualToRect(self.frame, frame)) self.frame = frame;
 }
 

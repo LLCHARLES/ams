@@ -297,9 +297,10 @@ static void runArtworkChecks(UIWindow *window) {
     [host layoutSubviews];
     [player handleTap];
     [album handleTap];
-    HARNESS_CHECK(!player.inspected);
+    HARNESS_CHECK(player.inspected); // No touch in the grid claimed this programmatic tap.
     HARNESS_CHECK(album.inspected);
     [store setBool:NO forKey:SGKeyGestures];
+    player.inspected = NO;
     [player handleTap];
     HARNESS_CHECK(player.inspected);
 

@@ -10,11 +10,12 @@
 // EeveeSpotify's, less its Ably hooks, which it does not turn on for 9.1 either.
 #import "Core/SGCore.h"
 #import "AdBlock.h"
+#import "Protobuf.h"
 #import "OfflineCompanion.h"
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 
-static BOOL ads, premium;
+static BOOL ads, premium, upsells;
 // Spoof Premium on Spotify 9.2 or later. 9.1.x still gets both parts inside customize, and keeps the
 // path it was tested on.
 static BOOL premiumSplit;
@@ -43,6 +44,7 @@ static dispatch_queue_t offlineInstallQueue;
 static char kBufferKey, kServedKey, kPassKey, kKindKey, kOfflineKey, kGenerationKey, kOfflineReplayKey, kAdResponseKey, kAdDispositionKey, kAdCompleteKey;
 
 typedef NS_ENUM(NSInteger, SGNet) { SGNetPass, SGNetBlock, SGNetPatch };
+static char kPartialMessageURL;
 
 static NSTimeInterval elapsed(void) {
     return -started.timeIntervalSinceNow;
@@ -58,6 +60,62 @@ static BOOL isAttributes(NSString *path) { return [path isEqualToString:@"/nebul
 // The signed-in configuration only; v3/unauth/configuration is the logged-out one.
 static BOOL isRemoteConfig(NSString *path) { return has(path, @"/remote-config-resolver/v3/configuration"); }
 static BOOL isSplitConfig(NSString *path) { return isAttributes(path) || isRemoteConfig(path); }
+static BOOL isMessage(NSURL *url) {
+    if (!upsells || ![url.path isEqualToString:@"/pendragon.ClientMessageService/FetchMessage"]
+        || ![url.scheme.lowercaseString isEqual:@"https"]) return NO;
+    NSString *host = url.host.lowercaseString;
+    BOOL wg = [host hasSuffix:@".wg.spotify.com"];
+    NSString *suffix = wg ? @".wg.spotify.com" : @".spotify.com";
+    if (![host hasSuffix:suffix]) return NO;
+    NSString *label = [host substringToIndex:host.length - suffix.length];
+    if ([label isEqualToString:@"spclient"]) return YES;
+    if (![label hasSuffix:@"-spclient"] && (wg || ![label hasPrefix:@"spclient-"])) return NO;
+    if (label.length > 63 || [label hasPrefix:@"-"] || [label hasSuffix:@"-"]) return NO;
+    for (NSUInteger i = 0; i < label.length; i++) {
+        unichar c = [label characterAtIndex:i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-') return NO;
+    }
+    return YES;
+}
+
+static BOOL purchaseText(NSData *body) {
+    NSString *text = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+    if (!text.length) return NO;
+    static NSDataDetector *links;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ links = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:NULL]; });
+    __block BOOL found = NO;
+    [links enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length)
+                        usingBlock:^(NSTextCheckingResult *result, NSMatchingFlags flags, BOOL *stop) {
+        NSURL *url = result.URL;
+        NSString *host = url.host.lowercaseString;
+        if (!([host isEqual:@"spotify.com"] || [host hasSuffix:@".spotify.com"])
+            || !([url.path isEqual:@"/purchase"] || [url.path hasPrefix:@"/purchase/"])) return;
+        NSString *literal = [text substringWithRange:result.range].lowercaseString;
+        found = [literal hasPrefix:@"https://"] || [literal hasPrefix:@"http://"];
+        *stop = found;
+    }];
+    return found;
+}
+
+static BOOL quotedPurchaseText(NSData *body) {
+    const uint8_t *bytes = body.bytes;
+    if (bytes[0] != '"') return NO;
+    for (NSUInteger i = 1; i < body.length; i++)
+        if (bytes[i] < 0x20 || bytes[i] == 0x7f) return NO;
+    return purchaseText(body);
+}
+
+static BOOL hasPurchaseLink(NSData *body, NSUInteger depth) {
+    NSArray<SGPBField *> *fields = SGPBParse(body);
+    if (!fields) return purchaseText(body);
+    // A quoted URL can parse as a single field: 0x22 is its tag and the 'h' is its length.
+    if (depth > 0 && fields.count == 1 && quotedPurchaseText(body)) return YES;
+    if (depth >= 100) return NO;
+    for (SGPBField *field in fields)
+        if (field.wire == 2 && hasPurchaseLink(field.payload, depth + 1)) return YES;
+    return NO;
+}
 
 static NSUInteger offlineEndpoint(NSURL *url) {
     NSString *host = url.host.lowercaseString;
@@ -139,7 +197,7 @@ static unsigned kindOf(NSURL *url) {
          | (premium && isLogout(path) ? kBlocked : 0)
          | (premium && isRefetch(path) ? kRefetch : 0)
          | ((premium && (isBootstrap(path) || isCustomize(path))) || (premiumSplit && isSplitConfig(path))
-            || (ads && isFeed(path)) ? kPatched : 0);
+            || (ads && isFeed(path)) || isMessage(url) ? kPatched : 0);
 }
 
 // The thirty seconds are read at each call, as the task's data and its end arrive.
@@ -158,6 +216,7 @@ static unsigned taskKind(NSURLSessionTask *task, NSURL *url) {
 static SGNet classify(NSURLSessionTask *task) {
     unsigned kind = taskKind(task, task.currentRequest.URL);
     if ((kind & (kBlocked | kAd)) || ((kind & kRefetch) && elapsed() > 30)) return SGNetBlock;
+    if ((kind & kPatched) && [objc_getAssociatedObject(task, &kPartialMessageURL) isEqual:task.currentRequest.URL]) return SGNetPass;
     return kind & kPatched ? SGNetPatch : SGNetPass;
 }
 
@@ -228,7 +287,7 @@ static void storeOffline(NSURL *url, uint64_t generation, NSData *body) {
 static NSHTTPURLResponse *rewrittenResponse(NSHTTPURLResponse *response, NSInteger status) {
     NSMutableDictionary *headers = [response.allHeaderFields mutableCopy];
     for (NSString *key in headers.allKeys) {
-        if ([@[@"content-length", @"etag", @"last-modified", @"content-md5", @"digest", @"content-encoding"] containsObject:key.lowercaseString])
+        if ([@[@"content-length", @"etag", @"last-modified", @"content-md5", @"digest", @"content-digest", @"repr-digest", @"content-encoding"] containsObject:key.lowercaseString])
             [headers removeObjectForKey:key];
     }
     return [[NSHTTPURLResponse alloc] initWithURL:response.URL statusCode:status HTTPVersion:@"HTTP/2.0" headerFields:headers];
@@ -256,6 +315,11 @@ static NSData *blockedReply(NSString *path) {
 
 static NSData *patched(NSURL *url, NSData *body) {
     NSString *path = url.path.lowercaseString ?: @"";
+    if (isMessage(url)) {
+        if (!hasPurchaseLink(body, 0)) return body;
+        SGAdBlockCountOne(@"Requests");
+        return NSData.data;
+    }
     if (isFeed(path)) return SGStripFeed(body);
     SGAdBlockSawOne(@"Config rewrites");
     NSData *result = isAttributes(path) ? SGPatchAccountAttributes(body)
@@ -467,6 +531,28 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     if (completeAd(delegate, session, task, finish)) return;
     NSURL *url = task.currentRequest.URL;
     NSString *path = url.path.lowercaseString ?: @"";
+    if (isMessage(url)) {
+        static char kTerminalDelegates, kFinishingThread;
+        BOOL forward;
+        @synchronized (task) {
+            NSHashTable *delegates = objc_getAssociatedObject(task, &kTerminalDelegates);
+            if ([delegates containsObject:delegate]) return;
+            forward = delegates != nil;
+            if (forward && objc_getAssociatedObject(task, &kFinishingThread) != NSThread.currentThread) return;
+            if (!delegates) {
+                delegates = [NSHashTable hashTableWithOptions:NSHashTableObjectPointerPersonality | NSHashTableWeakMemory];
+                objc_setAssociatedObject(task, &kTerminalDelegates, delegates, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            [delegates addObject:delegate];
+        }
+        if (forward) { finish(error); return; }
+        void (^original)(NSError *) = finish;
+        finish = ^(NSError *passed) {
+            objc_setAssociatedObject(task, &kFinishingThread, NSThread.currentThread, OBJC_ASSOCIATION_RETAIN);
+            @try { original(passed); }
+            @finally { objc_setAssociatedObject(task, &kFinishingThread, nil, OBJC_ASSOCIATION_RETAIN); }
+        };
+    }
     NSMutableData *buffer = objc_getAssociatedObject(task, &kBufferKey);
     objc_setAssociatedObject(task, &kBufferKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (objc_getAssociatedObject(task, &kServedKey)) {
@@ -503,12 +589,23 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     }
 }
 
+static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *response) {
+    if (!isMessage(task.currentRequest.URL) || ![response isKindOfClass:NSHTTPURLResponse.class]) return response;
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+    if (!fullResponse(http, task.currentRequest)) {
+        objc_setAssociatedObject(task, &kPartialMessageURL, task.currentRequest.URL, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return response;
+    }
+    objc_setAssociatedObject(task, &kPartialMessageURL, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return rewrittenResponse(http, http.statusCode);
+}
+
 %hook SPTDataLoaderService
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))handler {
     BOOL consumed = receiveAdResponse(task, handler, ^(NSHTTPURLResponse *empty, SGResponseHandler decision) { %orig(session, task, empty, decision); });
     if (consumed) return;
     NSHTTPURLResponse *replay = replayFor(task, response);
-    %orig(session, task, replay ?: response, replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
+    %orig(session, task, replay ?: messageResponse(task, response), replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     if (!holds(task, data)) %orig;
@@ -523,7 +620,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     BOOL consumed = receiveAdResponse(task, handler, ^(NSHTTPURLResponse *empty, SGResponseHandler decision) { %orig(session, task, empty, decision); });
     if (consumed) return;
     NSHTTPURLResponse *replay = replayFor(task, response);
-    %orig(session, task, replay ?: response, replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
+    %orig(session, task, replay ?: messageResponse(task, response), replay ? replayBody((id)self, session, task, objc_getAssociatedObject(task, &kServedKey), handler) : handler);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     if (!holds(task, data)) %orig;
@@ -802,13 +899,14 @@ static void offlineImageAdded(const struct mach_header *image, intptr_t slide) {
 
 %ctor {
     ads = SGHidden(SGKeyHideAds);
+    upsells = SGHidden(SGKeyHideUpsells);
     premium = SGHidden(SGKeyFakePremium);
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     premiumSplit = premium && version && [version compare:@"9.2" options:NSNumericSearch] != NSOrderedAscending;
     started = NSDate.date;
     cacheLock = [NSObject new];
+    if (ads || premium || upsells) installDelegates();
     if (ads || premium) {
-        installDelegates();
         %init(TaskRequests);
         if (premium) installRequestFactories();
     }

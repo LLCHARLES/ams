@@ -11,6 +11,36 @@ static UIImage *symbolImage(NSString *name) {
     return [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]];
 }
 
+UIImage *SGSymbolImage(NSString *name) {
+    if (!name.length) return nil;
+    UIImage *image = symbolImage(name);
+    if (image) return image;
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
+    SEL lookup = NSSelectorFromString(@"_systemImageNamed:withConfiguration:allowPrivate:");
+    if ([UIImage respondsToSelector:lookup]) {
+        image = ((UIImage *(*)(id, SEL, id, id, BOOL))objc_msgSend)(UIImage.class, lookup, name, config, YES);
+        if (image) return image;
+    }
+    static id manager;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = NSClassFromString(@"SFSCoreGlyphsBundle");
+        SEL sel = NSSelectorFromString(@"private");
+        NSBundle *bundle = [cls respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(cls, sel) : nil;
+        bundle = bundle ?: [NSBundle bundleWithPath:@"/System/Library/PrivateFrameworks/SFSymbols.framework/CoreGlyphsPrivate.bundle"]
+                        ?: [NSBundle bundleWithPath:@"/System/Library/CoreServices/CoreGlyphsPrivate.bundle"];
+        cls = NSClassFromString(@"_UIAssetManager");
+        sel = NSSelectorFromString(@"assetManagerForBundle:");
+        if (bundle && [cls respondsToSelector:sel]) manager = ((id (*)(id, SEL, id))objc_msgSend)(cls, sel, bundle);
+    });
+    if ([manager respondsToSelector:@selector(imageNamed:)]) {
+        @synchronized (manager) {
+            image = ((id (*)(id, SEL, id))objc_msgSend)(manager, @selector(imageNamed:), name);
+        }
+    }
+    return [image imageByApplyingSymbolConfiguration:config] ?: image;
+}
+
 // SPTEncoreIcon exposes one class method per glyph ("podcasts", "heart"), 538 of them in 9.1.78.
 static UIView *encoreView(NSString *name, UIColor *color) {
     Class icon = NSClassFromString(@"SPTEncoreIcon");

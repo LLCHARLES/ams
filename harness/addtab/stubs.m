@@ -23,9 +23,11 @@ void SGRRefreshBarFade(void) {}
 UIColor *SGRAccentColor(void) { return nil; }
 #import "../shared/placeholder-artwork.m"
 
-// Spotify's own tabs by the English label under them; a tab of the mod's own by its icon, as on the bar.
+// Spotify's own tabs by the English label under them while an item on the bar has that label; a tab of the mod's own,
+// or any entry with an icon, by its icon, as on the bar.
 UIImage *SGRNavbarGlyph(NSDictionary *entry, BOOL active) {
-    if (!entry[SGRNavbarURI]) {
+    if (!entry[SGRNavbarURI] && ![entry[SGRNavbarIcon] length]) {
+        if (![SGRNavbarStock() containsObject:entry[SGRNavbarID]]) return nil;
         NSDictionary *stock = @{@"Home": @"house", @"Search": @"magnifyingglass", @"Your Library": @"books.vertical", @"Create": @"plus"};
         NSString *name = stock[entry[SGRNavbarID]];
         if (!name) return nil;

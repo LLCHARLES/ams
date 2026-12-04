@@ -770,11 +770,11 @@
 
 "settings.environment.app_changes.message" = "Retrine의 일부 기능은 IPA 빌드 과정에서만 적용할 수 있는 앱 수정 사항이 필요합니다. 이러한 수정이 없으면 %@. .deb 파일을 주입하는 대신 Retrine을 포함하여 IPA를 직접 빌드하세요.";
 "settings.environment.app_changes.title" = "Retrine의 앱 수정 사항 없이 설치됨";
-"settings.environment.chroma.action.keep" = "유지";
-"settings.environment.chroma.alert.message" = "Chroma의 노래방 음성 모델과 저장된 잠금 화면 비디오가 여전히 Spotify 저장 공간에 남아 있으며, Retrine은 둘 다 사용하지 않습니다. 감상 기록과 오디오 효과는 유지됩니다.";
-"settings.environment.chroma.alert.title" = "Chroma가 이 iPhone에 남긴 파일 %@";
-"settings.environment.chroma.subtitle" = "Retrine이 사용하지 않는 %@. 탭하여 삭제";
-"settings.environment.chroma.title" = "Chroma 잔여 파일이 남아 있음";
+"settings.environment.leftovers.action.keep" = "유지";
+"settings.environment.leftovers.alert.message" = "이전에 설치한 트윅의 노래방 음성 모델과 저장된 잠금 화면 비디오가 여전히 Spotify 저장 공간에 남아 있으며, Retrine은 둘 다 사용하지 않습니다. 감상 기록과 오디오 효과는 유지됩니다.";
+"settings.environment.leftovers.alert.title" = "이전 트윅이 이 iPhone에 남긴 파일 %@";
+"settings.environment.leftovers.subtitle" = "Retrine이 사용하지 않는 %@. 탭하여 삭제";
+"settings.environment.leftovers.title" = "이전 트윅이 남긴 파일이 있음";
 "settings.environment.current_version.subtitle" = "현재 버전은 %@입니다. 탭하여 영향 확인";
 "settings.environment.eevee.message" = "Retrine은 이미 광고를 차단하고 가사를 제공하며, EeveeSpotify는 Spotify의 동일한 부분을 후킹합니다. 둘 다 사용하면 시작 시 Spotify가 멈추거나 잘못된 가사가 표시될 수 있습니다. EeveeSpotify 없이 Spotify를 다시 서명하세요.";
 "settings.environment.eevee.title" = "EeveeSpotify도 함께 주입됨";
@@ -2703,7 +2703,7 @@
 "settings.player.buttons.video" = "비디오";
 "settings.player.connect_bottom_sheet.title" = "하단 시트 형태의 연결";
 "settings.player.connect_sheet_switcher.title" = "비디오 전환기에서 연결 시트 열기";
-"settings.player.controls.footer" = "음량 설정은 이 iPhone의 음량 슬라이더를 컨트롤 아래에 추가하고, 다른 기기에서 재생 중일 때는 스피커 음량 슬라이더를 추가합니다. '커버 색상 따르기'를 켜면 좋아요, 셔플, 반복 버튼이 재생 중인 노래의 색상으로 표시됩니다. 모든 컨트롤 변경 사항을 적용하려면 Spotify를 다시 시작하세요.";
+"settings.player.controls.footer" = "음량 설정은 이 iPhone의 음량 슬라이더를 컨트롤 아래에 추가하고, 다른 기기에서 재생 중일 때는 스피커 음량 슬라이더를 추가합니다. '커버 색상 따르기'를 켜면 좋아요, 셔플, 반복 버튼이 재생 중인 노래의 색상으로 표시됩니다. '음악 앱 아이콘'과 '기기 버튼에 색상 표시'는 즉시 적용됩니다. 일부 다른 설정은 Spotify를 다시 시작해야 적용됩니다.";
 "settings.player.controls.header" = "컨트롤";
 "settings.player.cover_cd.subtitle" = "앨범 커버 옆에 회전하는 CD를 표시합니다";
 "settings.player.cover_cd.title" = "CD와 함께";
@@ -2779,6 +2779,12 @@
 "settings.player.motion_low_data.title" = "저데이터 모드에서 다운로드";
 "settings.player.music_icons.subtitle" = "컨트롤 아래에 Spotify 아이콘 대신 음악 앱의 가사, AirPlay, 대기열 아이콘을 표시하고, AI DJ 버튼을 파형으로 바꿉니다.";
 "settings.player.music_icons.title" = "음악 앱 아이콘";
+"settings.player.lit_device.title" = "기기 버튼에 색상 표시";
+"settings.player.lit_device.subtitle" = "음악 앱 아이콘을 사용할 때 재생 중인 기기 버튼을 강조 색상으로 표시합니다.";
+"settings.player.lit_device.keywords" = "에어플레이 AirPlay 커넥트 Connect 출력 스피커 연결 색상";
+"settings.player.remember_speed.title" = "재생 속도와 음높이 기억";
+"settings.player.remember_speed.subtitle" = "Spotify를 다시 열면 마지막으로 조절한 슬라이더 값을 복원합니다.";
+"settings.player.remember_speed.keywords" = "배속 템포 피치 반음 저장 슬라이더 유지 복원";
 "settings.player.new_slider.title" = "새로운 진행 슬라이더";
 "settings.player.no_clip.hold" = "배경 움직임 멈추기";
 "settings.player.no_clip.sheet_note" = "이 설정은 클립이 없는 노래에만 적용됩니다.";
@@ -3012,6 +3018,7 @@
 "settings.search_tab.cards.header" = "카테고리 카드";
 "settings.search_tab.glass_cards.subtitle" = "각 카드를 고유 색상의 Liquid Glass로 표시합니다. 끄면 Spotify 기본 카드로 표시됩니다.";
 "settings.search_tab.glass_cards.title" = "색조 글래스";
+"settings.search_tab.header.header" = "헤더";
 "settings.search_tab.hide.header" = "검색에서 숨기기";
 "settings.search_tab.hide.note" = "카테고리 카드는 항상 표시됩니다.";
 "settings.search_tab.hide.other.subtitle" = "프로모션과 Spotify가 보내는 기타 섹션";
@@ -3019,6 +3026,8 @@
 "settings.search_tab.hide.watch_feeds.subtitle" = "볼 수 있는 플레이리스트, 추천 에피소드 둘러보기";
 "settings.search_tab.hide.watch_feeds.title" = "동영상 캐러셀";
 "settings.search_tab.preview.a11y" = "검색 미리보기";
+"settings.search_tab.spotify_codes.subtitle" = "Spotify 코드를 스캔하는 Spotify 카메라를 프로필 사진 옆에 표시합니다";
+"settings.search_tab.spotify_codes.title" = "Spotify 코드";
 "settings.search_tab.title" = "검색";
 
 "settings.signing.action.copy_bundle_id" = "번들 ID 복사";
@@ -3705,3 +3714,28 @@
 "settings.pixie.library.album_metadata_unavailable" = "앨범 메타데이터를 사용할 수 없습니다";
 "settings.pixie.library.artist_identity_missing" = "아티스트 메타데이터 식별자가 없습니다";
 "settings.pixie.library.artist_metadata_unavailable" = "아티스트 메타데이터를 사용할 수 없습니다";
+"dj.change_failed" = "DJ 세트를 바꾸지 못했어요";
+"dj.changing" = "변경 중…";
+"dj.next_set" = "다음 DJ 세트";
+"dj.request_hint" = "DJ에게 새로운 세트를 추천해 달라고 요청합니다";
+"dj.skip_hint" = "다음 DJ 구간으로 건너뜁니다";
+"dj.not_ready" = "지금은 DJ가 요청을 받을 수 없어요.";
+"dj.send_failed" = "DJ에게 요청을 보내지 못했어요. 다시 시도해 주세요.";
+"dj.load_failed" = "DJ가 다음 구간을 불러오지 못했어요. 다시 시도해 주세요.";
+"dj.unavailable" = "다음 DJ 세트로 넘어갈 수 없어요";
+"dj.local_wait" = "아직 이 기기에서 재생 구간을 바꿀 준비가 되지 않았어요.";
+"dj.queued_first" = "대기열에 추가한 곡을 먼저 재생한 뒤 DJ 세트를 바꿔 주세요.";
+"dj.mixed_edit" = "대기열 곡과 DJ 트랙은 따로 편집해 주세요";
+"settings.dj.queue" = "DJ 대기열";
+"settings.dj.queue_detail" = "DJ가 다음에 재생할 곡을 대기열에 표시합니다";
+"settings.dj.button" = "다음 DJ 세트 버튼";
+"settings.dj.button_detail" = "DJ 대기열의 편집 버튼 옆에 다음 DJ 세트 버튼을 표시합니다";
+"settings.dj.action" = "다음 DJ 세트 버튼 동작";
+"settings.dj.action_detail" = "대기열에서 버튼을 눌렀을 때의 동작을 선택합니다";
+"settings.dj.skip" = "다음 DJ 구간으로 건너뛰기";
+"settings.dj.request" = "DJ에게 선곡 요청";
+"settings.dj.skip_note" = "요청을 보내지 않고 다음 구간을 시작합니다.";
+"settings.dj.request_note" = "내 취향에 맞는 새 믹스를 DJ에게 요청합니다. 요청은 영어로 전송됩니다.";
+"settings.dj.keywords" = "AI DJ 인공지능 선곡 대기열 순서 변경 삭제 다음 곡";
+"settings.dj.section" = "DJ";
+"settings.dj.footer" = "Spotify의 DJ 대기열에서 곡 순서를 바꾸거나 곡을 삭제할 수 있습니다. DJ 대기열 설정은 앱을 다시 시작하면 적용됩니다. 버튼 표시와 동작은 즉시 바뀝니다.";

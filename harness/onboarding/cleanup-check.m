@@ -69,7 +69,7 @@ void CheckKeptCleanup(UIWindow *window) {
     HARNESS_CHECK(rows.count >= 2);
     CleanupPage *page = [[CleanupPage alloc] initWithTitle:@"Settings" intro:nil sections:@[SGSection(nil, rows)] footer:nil];
     page.cleanup = rows.lastObject;
-    HARNESS_CHECK([page.cleanup.title isEqual:@"Chroma left files behind"]);
+    HARNESS_CHECK([page.cleanup.title isEqual:@"A previous tweak left files behind"]);
     page.expectedSubtitle = [NSString stringWithFormat:@"%@ Retrine never uses. Tap to delete",
         [NSByteCountFormatter stringFromByteCount:bytes.longLongValue countStyle:NSByteCountFormatterCountStyleFile]];
     window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;

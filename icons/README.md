@@ -22,3 +22,6 @@ colors, no `#`) and a seed:
 | `Retrine_Emerald.png` | `seed=7&palette=1ed760,0f8f6e,b8ff5c` |
 | `Retrine_Ember.png` | `seed=11&palette=ff6a1a,ff2d55,ffc93d` |
 | `Retrine_Twilight.png` | `seed=3&palette=b36bff,ff4fd8,4d7cff` |
+
+`Retrine_Smoke.png` is not drawn by that page: it was generated with OpenAI gpt-image-2 (a smoked-glass play
+triangle with three lyric lines on black) and scaled to 1024 × 1024.

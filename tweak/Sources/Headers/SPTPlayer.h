@@ -12,6 +12,7 @@
 // Where the track came from in the tracks to come: the album or playlist, a hand queue, autoplay
 // (Shared/Player/SleepTimer.m reads it).
 @property (nonatomic, readonly, copy) NSString *provider;
+@property (nonatomic, readonly, copy) NSString *UID;
 @end
 
 @interface SPTPlayerOptions : NSObject

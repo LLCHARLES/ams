@@ -4,6 +4,7 @@
 
 NSString *const SGArtistURI = @"uri";
 NSString *const SGArtistName = @"name";
+NSString *const SGBlockedArtistsDidChangeNotification = @"SGBlockedArtistsDidChange";
 NSString *const SGBlockedSongsDidChangeNotification = @"SGBlockedSongsDidChange";
 static NSString *const kSongListKey = @"spotifyglass.blockedSongs";
 
@@ -47,6 +48,7 @@ BOOL SGArtistBlocked(NSString *uri) {
 void SGBlockArtist(NSDictionary *artist) {
     if (SGArtistBlocked(artist[SGArtistURI])) return;
     save([SGBlockedArtists() arrayByAddingObject:artist]);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGBlockedArtistsDidChangeNotification object:artist[SGArtistURI]];
 }
 
 void SGUnblockArtist(NSString *uri) {
@@ -54,6 +56,7 @@ void SGUnblockArtist(NSString *uri) {
         return ![artist[SGArtistURI] isEqualToString:uri];
     }];
     save([SGBlockedArtists() filteredArrayUsingPredicate:other]);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGBlockedArtistsDidChangeNotification object:uri];
 }
 
 static void addArtist(NSMutableArray<NSDictionary *> *artists, NSString *uri, NSString *name) {

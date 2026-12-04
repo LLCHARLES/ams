@@ -47,7 +47,7 @@ is not in the dump. Check it on the phone, or read the class's ivar list with `o
 
 When a selector is gone, read what the old version's method did. It is often a thin wrapper around one the new
 version still has. Use Retrine's own decrypted base IPAs in `ipa/` only. Never open upstream builds or the
-Eevee+Chroma IPAs; the clean-room rule (`clean-room-describer`) still holds.
+Eevee+spoti.pw IPAs; the clean-room rule (`clean-room-describer`) still holds.
 
 1. Unzip the binary outside the repo (`$CLAUDE_JOB_DIR/tmp` in a background job, else `$TMPDIR`). The
    later steps run in that folder:

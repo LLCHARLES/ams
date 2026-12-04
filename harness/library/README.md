@@ -52,7 +52,8 @@ title leads and the avatar ends 8pt from the trailing edge, both as the page's c
 has been seen (`late`: the list loads after the page, on its own pass), the header shrinks to its row, the list's inset
 drops by the chips' band and holds through Spotify's next pass; the row reads title, menu button, controls, avatar
 from the leading edge, each starting where the one before ends and the avatar 8pt from the trailing edge, mirrored
-right to left, the menu with its VoiceOver label, hint and large content; the menu reads `Sort (Recents) | List,
+right to left, the menu with its VoiceOver label, hint and large content; with the +'s Create menu up (the real Kit's
+group told from an anchor inside the +), a page pass under it and its end leave the menu button where it stood; the menu reads `Sort (Recents) | List,
 Grid*`. Sorted on the mock's own row and the row then scrolled away, the menu names no order rather than the old one;
 Sort picked then scrolls the list to its top in sight, fires the row's control only once it is there, and the list is
 still at its top after the reload the sort makes; with the row on screen Sort fires in place, the list left where it

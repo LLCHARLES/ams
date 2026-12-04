@@ -4,6 +4,13 @@
 #import "SGSettingsSearch.h"
 #import "Core/SGCore.h"
 
+#ifndef __IPHONE_17_0
+// UIKit calls it from iOS 13 on (back-deployed); the iOS 16.5 SDK the tweak builds with does not declare it.
+@interface UIViewController (SGModPageIsAppearing)
+- (void)viewIsAppearing:(BOOL)animated;
+@end
+#endif
+
 NSString *SGRestartNoteText(void) {
     return SGL(@"settings.page.restart_note", @"Changes apply after you restart Spotify.");
 }
@@ -686,6 +693,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
     NSIndexPath *_nudgeAfterScroll;   // the switch a waiting row's tap is scrolling to
     NSString *_reveal;                // the title of the row to light once the page appears (-revealRowTitled:)
     NSIndexPath *_revealed;           // that row, scrolled to as the page appeared, lit once it has
+    BOOL _appeared;                   // the page has shown once: the field is hidden at most then (searchStartsHidden)
 }
 
 - (NSArray<SGModSection *> *)sections {
@@ -897,12 +905,9 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 
 - (void)revealRowTitled:(NSString *)title {
     _reveal = [title copy];
-    if (!self.viewIfLoaded.window) return;
-    // On screen already: the search's results are going away over it, so the row is found once they have.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self scrollToReveal];
-        [self lightRevealed];
-    });
+    if (!_appeared || !self.viewIfLoaded.window) return;
+    [self scrollToReveal];
+    [self lightRevealed];
 }
 
 // The row is put in the middle of the page before the page shows, so the push does not end on a jump.
@@ -926,7 +931,9 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 - (void)lightRevealed {
     NSIndexPath *path = _revealed;
     _revealed = nil;
-    UITableViewCell *cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
+    if (!path) return;
+    [self.tableView layoutIfNeeded];
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:path];
     if (!cell) return;
     UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, cell);
     light(cell, 0.4, 1.0);
@@ -934,7 +941,26 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    if (_reveal) [self scrollToReveal];
     [self lightRevealed];
+}
+
+// Where the page's insets are first known. A row being revealed or a page already scrolled keeps its place.
+- (void)viewIsAppearing:(BOOL)animated {
+    [super viewIsAppearing:animated];
+    BOOL first = !_appeared;
+    _appeared = YES;
+    if (!first || !self.searchStartsHidden || _reveal || _revealed) return;
+    UISearchController *search = SGSettingsSearchField(self);
+    if (!search || search.active || search.searchBar.searchTextField.isFirstResponder) return;
+    UITableView *table = self.tableView;
+    [table layoutIfNeeded];
+    CGFloat top = -table.adjustedContentInset.top;
+    if (table.contentOffset.y > top + 0.5) return;
+    CGFloat edge = CGRectGetMaxY(table.tableHeaderView.frame);
+    if (!_sections.firstObject.title && _shown.firstObject.count)
+        edge += [self tableView:table heightForHeaderInSection:0];
+    table.contentOffset = CGPointMake(table.contentOffset.x, top + edge);
 }
 
 - (void)viewWillLayoutSubviews {

@@ -20,6 +20,7 @@
 #import <objc/runtime.h>
 #import "../harness-fail.h"
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRGlass.h"
 #import "Library.h"
 
 void SGRRunKitChecks(void);
@@ -842,6 +843,29 @@ void SGRRunSettingsChecks(UIWindow *window);
     spin(0.2);
 }
 
+// The +'s Create menu up, from an anchor inside the + as ContextMenu.x opens it, which tells the real Kit's group
+// (SGRGlass.m): Search and the avatar go out of its way, the page laid out again under the menu keeps every place, and
+// once the menu ends the Sort/view button stands where it stood.
+- (void)expectCreateMenuKeepsPlaces {
+    UIView *header = self.page.header, *plus = self.controls[@"plus"], *search = self.controls[@"search"];
+    UIButton *menu = menuButtonIn(header);
+    CGRect before = menu.frame;
+    UIButton *anchor = [[UIButton alloc] initWithFrame:plus.bounds];
+    [plus addSubview:anchor];
+    SGRGlassGroupMenuOpened(anchor, nil);
+    if (search.alpha > 0.01) HARNESS_FAIL(@"the Create menu up: Search at alpha %.2f, its group not held out", search.alpha);
+    [self pass];
+    CGRect during = menu.frame;
+    SGRGlassGroupMenuClosed(anchor);
+    [anchor removeFromSuperview];
+    CGRect after = menu.frame;
+    if (!CGRectEqualToRect(during, before) || !CGRectEqualToRect(after, before) || search.alpha < 0.99) {
+        HARNESS_FAIL(@"the Sort/view button %@ before the Create menu, %@ under it laid out again, %@ after; Search at alpha %.2f",
+                     NSStringFromCGRect(before), NSStringFromCGRect(during), NSStringFromCGRect(after), search.alpha);
+    }
+    printf("PASS the Create menu laid out under and closed: the Sort/view button stays at %s\n", NSStringFromCGRect(before).UTF8String);
+}
+
 // The chips as Spotify draws them and the page under them as Spotify lays it out.
 - (void)expectChipsShown:(NSString *)moment {
     UIView *header = self.page.header, *filters = [header valueForKey:@"filters"];
@@ -968,6 +992,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     }
     [self expectChipsFolded:@"loaded"];
     [self expectMenuButton:@"loaded"];
+    [self expectCreateMenuKeepsPlaces];
     expectMenu(page, @"Sort (Recents) | List, Grid*", @"loaded");
     // Spotify states the list's inset again on every pass of its page.
     [self pass];

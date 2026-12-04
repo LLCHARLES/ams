@@ -21,6 +21,8 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     -framework UIKit -framework IOKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$OUT/AddTabHarness.app/AddTabHarness"
+# The mod's translations, inside the app where cyan puts them in the IPA; main() picks their language per check.
+cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$OUT/AddTabHarness.app/"
 
 # iOS 27 ends an app without a scene delegate at launch, so the scene is named here.
 cat > "$OUT/AddTabHarness.app/Info.plist" <<'PLIST'

@@ -3809,19 +3809,29 @@ int main(void) {
         SGLyricsUnpin(@"song");
         oldPinReply(chosen);
         CHECK(!answer && !sg_kept[@"song"]);
-        sg_providerReply(SGLrcLibRecordResult(@{@"syncedLyrics": @"[00:03]After unpin"}));
+        SGLyricsResult *afterUnpin = SGLrcLibRecordResult(@{@"syncedLyrics": @"[00:03]After unpin"});
+        sg_providerReply(afterUnpin);
         CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"After unpin"]);
+        // The page has its answer; the keeper's queued fetch may miss the walk cache.
+        SGLyricsForgetAnswer(@"song");
+        SGLyricsProvider *provider = SGLyricsProviderFor(@"musixmatch");
+        SGLyricsAsk held = provider.ask;
+        provider.ask = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
+            if ([query.trackID isEqual:@"song"]) done(afterUnpin);
+            else held(query, done);
+        };
         CHECK(SGLyricsPin(@"fallback", record));
         [sg_kept removeObjectForKey:@"fallback"];
         sg_pinnedReply = nil; sg_providerReply = nil; sg_providerTrack = nil; answer = nil;
         SGLyricsFetch(@"fallback", ^(SGLyricsResult *result) { answer = result; });
         pumpUntil(^BOOL { return sg_pinnedReply != nil; });
-        // A slow run lets "song"'s later work reach the provider meanwhile; only this track must wait for its stored id.
+        CHECK([SGKaraokeLineText(SGKaraokeLinesForTrack(@"song").firstObject) isEqual:@"After unpin"]);
         CHECK(![sg_providerTrack isEqualToString:@"fallback"]);
         sg_pinnedReply(nil);
         CHECK(sg_providerReply != nil && [sg_providerTrack isEqualToString:@"fallback"]);
         sg_providerReply(SGLrcLibRecordResult(@{@"plainLyrics": @"Fallback words"}));
         CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"Fallback words"]);
+        provider.ask = held;
         CHECK(SGLyricsPin(@"instrumental", @{@"id": @9, @"instrumental": @YES}));
         CHECK(SGKaraokeLinesForTrack(@"instrumental") && !SGKaraokeLinesForTrack(@"instrumental").count);
         checkHookPins();

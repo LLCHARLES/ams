@@ -65,15 +65,20 @@
 
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Library.h"
 
 // Spotify's own inset for the header's controls: a 48pt button flush against the header's trailing edge has its
 // 24pt glyph 20pt from the screen, and the 32pt avatar inside its own 48pt box 16pt from it, which is the
 // margin Home gives the avatar.
 static const CGFloat kRowInset = 8;
+// The trailing controls side by side on one glass capsule, as iOS 26 groups a bar's buttons and as Home's pill holds
+// its own: as tall as Home's pill, reaching this far past the first and last control (the 48pt buttons hold their
+// glyphs well inside).
+static const CGFloat kGroupHeight = 44, kGroupPad = -2;
 static char kTitleKey, kRowWatchedKey, kListKey, kInsetKey, kHeightKey, kFoldedKey, kHoldKey, kChainKey;
-static char kRecentsKey, kSearchKey, kPlusKey, kHeaderTitleKey;
-static char kBackKey, kMenuKey, kFolderPlusKey, kPlayKey, kPauseKey, kFolderTitleKey;
+static char kRecentsKey, kSearchKey, kPlusKey, kHeaderTitleKey, kGroupKey;
+static char kBackKey, kMenuKey, kFolderPlusKey, kPlayKey, kPauseKey, kFolderTitleKey, kFolderGroupKey;
 
 UIView *SGRLibraryRootHeaderIn(UIView *page) {
     UIView *header = SGRChildNamed(page, @"YourLibraryHeaderView");
@@ -103,7 +108,8 @@ static NSMutableArray<UIView *> *controlsIn(UIView *header, NSArray<NSString *> 
     NSMutableArray<UIView *> *found = [NSMutableArray array];
     for (NSUInteger i = 0; i < identifiers.count; i++) {
         UIView *control = SGRFindByIdentifier(header, identifiers[i], keys[i]);
-        if (control && !control.hidden && control.alpha > 0.01 && control.bounds.size.width > 1) [found addObject:control];
+        // A control the + menu holds out of its group keeps its place (SGRGlassGroupAlpha), so nothing moves under the menu.
+        if (control && !control.hidden && SGRGlassGroupAlpha(control) > 0.01 && control.bounds.size.width > 1) [found addObject:control];
     }
     return found;
 }
@@ -212,6 +218,13 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     if (!trailing.count) return trailing;
 
     CGFloat leading = placeTrailing(header, trailing);
+    // One capsule behind them, while they share the row Spotify arranges them in. The + opens Spotify's Create actions
+    // as the system menu (ContextMenu.h), which takes the capsule and the other controls away while it is up.
+    UIView *host = trailing.firstObject.superview;
+    BOOL shared = trailing.count > 1;
+    for (UIView *control in trailing) shared = shared && control.superview == host;
+    SGRGlassGroupPill(host, shared ? trailing : @[], &kGroupKey, kGroupHeight, kGroupPad);
+    SGRSystemMenuWatchCreate(SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey));
     CGRect row = SGFrameIn(trailing.firstObject, header);
     // Compact library's menu, as tall and as wide as the row's controls, before the first of them.
     if (SGRLibraryCompact() && header.superview) {
@@ -240,6 +253,11 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
     if (!placed.count && !back) return placed;
 
     CGFloat trailingEdge = placed.count ? placeTrailing(header, placed) : header.bounds.size.width - kRowInset;
+    // ⋯ and + beside each other on one capsule, as on the root header; Play stays Spotify's.
+    UIView *more = SGRFindByIdentifier(header, @"YourLibraryFolderHeader.contextMenu", &kMenuKey);
+    UIView *plus = SGRFindByIdentifier(header, @"YourLibraryFolderHeader.plus", &kFolderPlusKey);
+    BOOL paired = [placed containsObject:more] && [placed containsObject:plus] && more.superview == plus.superview;
+    SGRGlassGroupPill(more.superview ?: plus.superview, paired ? @[more, plus] : @[], &kFolderGroupKey, kGroupHeight, kGroupPad);
     if (back) [placed insertObject:back atIndex:0];
     CGRect rowFrame = SGFrameIn(placed.firstObject, header);
     CGFloat leading = back ? endFromLeading(header, rowFrame) + SGRGrid : SGRSideMargin;

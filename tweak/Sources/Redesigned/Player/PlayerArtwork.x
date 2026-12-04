@@ -1001,7 +1001,7 @@ static char kHoldKey, kBadgeGlassKey;
 @end
 
 @implementation SGRCoverHold {
-    double _before;
+    BOOL _holdingSpeed;
     UIView *_badge;
     UILabel *_badgeLabel;
     BOOL _badgeShown;
@@ -1018,15 +1018,15 @@ static char kHoldKey, kBadgeGlassKey;
             return;
         }
         double speed = SGGestureHoldSpeed();
-        _before = SGPlayerSpeed();
-        SGSetPlayerSpeed(speed);
+        _holdingSpeed = SGPlayerBeginSpeedHold(speed);
+        if (!_holdingSpeed) return;
         SGPlayFeedback(SGFeedbackGrab);
         [self showBadge:YES on:cover];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGGestureHoldAnnouncement(speed));
     } else if (self.state == UIGestureRecognizerStateEnded || self.state == UIGestureRecognizerStateCancelled
                || self.state == UIGestureRecognizerStateFailed) {
-        if (_before > 0) SGSetPlayerSpeed(_before);
-        _before = 0;
+        if (_holdingSpeed) SGPlayerEndSpeedHold();
+        _holdingSpeed = NO;
         [self showBadge:NO on:cover];
     }
 }

@@ -37,7 +37,7 @@ typedef NS_ENUM(NSInteger, SGRHomeKind) {
     SGRHomeKindDrop,
 };
 
-static char kCollapsedKey, kDroppedKey, kModelKey;
+static char kCollapsedKey, kDroppedKey, kModelKey, kHeadingStackKey, kRestoreHeadingKey;
 
 @interface SGRHomeFeed : NSObject
 + (NSArray *)sectionsOf:(id)page;
@@ -193,6 +193,14 @@ static SGRHomeKind optionalKind(NSString *name) {
     return SGRHomeKindDrop;
 }
 
+static BOOL containsDJCard(UIView *root) {
+    NSString *name = NSStringFromClass(root.class);
+    if ([name containsString:@"Discovery_DJElementKit"] || [name containsString:@"DJMDCElement"] || [name containsString:@"DJMDCView"]) return YES;
+    if ([root isKindOfClass:UICollectionView.class]) return NO;
+    for (UIView *child in root.subviews) if (containsDJCard(child)) return YES;
+    return NO;
+}
+
 // Decide before constructing cells where the model names the kind. In particular, a hidden music preview
 // must never be materialized merely because collapsing shelves brought it into the viewport: Spotify's
 // DataElement can ask for its not-yet-ready data while creating the cell, before self-sizing can hide it.
@@ -222,7 +230,6 @@ static BOOL modelDrops(UICollectionViewCompositionalLayout *layout, NSInteger se
 static SGRHomeKind stackKind(UIStackView *stack) {
     for (UIView *part in stack.arrangedSubviews) {
         NSString *name = NSStringFromClass(part.class);
-        if ([name containsString:@"Discovery_DJElementKit"]) return SGHidden(SGRKeyHomeHideDJ) ? SGRHomeKindDrop : SGRHomeKindKeep;
         SGRHomeKind optional = optionalKind(name);
         if (optional == SGRHomeKindKeep) return optional;
     }
@@ -239,13 +246,37 @@ static SGRHomeKind shelfKind(UIView *shelf) {
 }
 
 // Before the cell is measured, so the height it reports is without the heading.
+static void restoreDJHeading(UIView *content) {
+    dispatch_block_t restore = objc_getAssociatedObject(content, &kRestoreHeadingKey);
+    if (!restore) return;
+    objc_setAssociatedObject(content, &kRestoreHeadingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(content, &kHeadingStackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    restore();
+}
+
 static void dropDJHeading(UIView *content) {
     UIStackView *stack = (UIStackView *)content.subviews.firstObject.subviews.firstObject;
-    if (![stack isKindOfClass:UIStackView.class] || stackKind(stack) != SGRHomeKindKeep) return;
+    BOOL dj = [stack isKindOfClass:UIStackView.class] && containsDJCard(stack);
+    if (dj && objc_getAssociatedObject(content, &kHeadingStackKey) == stack) return;
+    restoreDJHeading(content);
+    if (!dj) return;
     for (UIView *part in stack.arrangedSubviews) {
         if (part.hidden || ![NSStringFromClass(part.class) containsString:@"Home_HeadingElementKit"]) continue;
-        part.hidden = YES;
+        NSUInteger index = [stack.arrangedSubviews indexOfObjectIdenticalTo:part];
+        CGFloat alpha = part.alpha;
+        BOOL interactive = part.userInteractionEnabled;
+        [stack removeArrangedSubview:part];
+        part.alpha = 0;
+        part.userInteractionEnabled = NO;
+        objc_setAssociatedObject(content, &kHeadingStackKey, stack, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(content, &kRestoreHeadingKey, ^{
+            part.alpha = alpha;
+            part.userInteractionEnabled = interactive;
+            if (part.superview == stack && ![stack.arrangedSubviews containsObject:part])
+                [stack insertArrangedSubview:part atIndex:MIN(index, stack.arrangedSubviews.count)];
+        }, OBJC_ASSOCIATION_COPY_NONATOMIC);
         SGLogOnce(&sg_loggedMessages, @"DJ heading hidden", kLogFormat);
+        break;
     }
 }
 
@@ -253,6 +284,7 @@ static SGRHomeKind kindOf(UIView *content, NSString **rootName) {
     UIView *root = content.subviews.firstObject.subviews.firstObject;
     if (!root) return SGRHomeKindPending;
     *rootName = NSStringFromClass(root.class);
+    if (containsDJCard(root)) return SGHidden(SGRKeyHomeHideDJ) ? SGRHomeKindDrop : SGRHomeKindKeep;
     static Class shelf;
     if (!shelf) shelf = NSClassFromString(@"_TtC16Home_CarouselKit29TouchCancellingCollectionView");
     if (shelf && [root isKindOfClass:shelf]) return shelfKind(root);
@@ -321,14 +353,17 @@ void SGRHomeMeasureAgain(UIView *view) {
     return result;
 }
 
-// The cell's own passes may size the content to the cell again.
+// The cell's own passes may size the content to the cell again. A section kept and laid out (a banner come into view)
+// is what the page shows (HomeHeader.x).
 - (void)layoutSubviews {
     %orig;
     NSNumber *natural = objc_getAssociatedObject(self, &kCollapsedKey);
     if (natural) SGRCollapseCell((UICollectionViewCell *)self, natural.doubleValue, &kCollapsedKey);
+    else SGRHomeContentChanged((UIView *)self);
 }
 
 - (void)prepareForReuse {
+    restoreDJHeading(((UICollectionViewCell *)self).contentView);
     %orig;
     if (objc_getAssociatedObject(self, &kCollapsedKey)) SGRRestoreCell((UICollectionViewCell *)self, &kCollapsedKey);
 }

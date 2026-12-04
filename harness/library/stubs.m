@@ -5,3 +5,5 @@
 
 // Shared/AlbumQueue/AlbumQueueMenu.x: a tapped album header ⋯ records its album for the menu; no menu here.
 void SGAlbumQueueMarkSource(UIView *view) {}
+// ContextMenu.x: the + opens its Create sheet as the system menu (harness/system-menu's `create` covers it); no menu here.
+void SGRSystemMenuWatchCreate(UIView *button) {}

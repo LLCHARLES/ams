@@ -193,6 +193,172 @@ UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
     return SGRGlassCapsuleInside(control, key, CGSizeMake(side, side), NO);
 }
 
+#pragma mark - a group of controls on one capsule
+
+// How far apart two controls may stand and still share a group's capsule.
+static const CGFloat kGroupGap = 16;
+// The fade and the capsule's return out of the control whose menu ended.
+static const NSTimeInterval kGroupReturn = 0.25;
+static char kGroupKey;
+
+// The controls one capsule backs. While a menu opened from one of them is up: its source, and the alphas the others
+// come back at. The source is held until its menu ends, so the group is never left waiting on a source that is gone.
+@interface SGRGlassGroup : NSObject
+@property (nonatomic, weak) UIView *holder, *pane;
+@property (nonatomic, strong) UIView *source;
+@property (nonatomic, strong) NSHashTable<UIView *> *controls;
+@property (nonatomic, strong) NSMapTable<UIView *, NSNumber *> *peerAlphas;
+@end
+
+@implementation SGRGlassGroup
+@end
+
+static SGRGlassGroup *groupHolding(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        SGRGlassGroup *group = objc_getAssociatedObject(v, &kGroupKey);
+        if ([group.controls containsObject:v]) return group;
+    }
+    return nil;
+}
+
+UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, const void *key, CGSize size) {
+    if (!holder || !key) return nil;
+    SGRGlassGroup *group = objc_getAssociatedObject(holder, &kGroupKey);
+    if (group.source) return group.pane;
+    if (!group) {
+        group = [SGRGlassGroup new];
+        group.holder = holder;
+        group.controls = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(holder, &kGroupKey, group, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *control in group.controls.allObjects) {
+        if (![controls containsObject:control] && objc_getAssociatedObject(control, &kGroupKey) == group)
+            objc_setAssociatedObject(control, &kGroupKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [group.controls removeAllObjects];
+    holder.hidden = !controls.count;
+    if (!controls.count) return nil;
+    UIView *pane = SGRGlassCapsuleInside(holder, key, size, NO);
+    group.pane = pane;
+    for (UIView *control in controls) {
+        [group.controls addObject:control];
+        objc_setAssociatedObject(control, &kGroupKey, group, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return pane;
+}
+
+UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void *key, CGFloat height, CGFloat pad) {
+    if (!host || !key) return nil;
+    UIView *holder = objc_getAssociatedObject(host, key);
+    SGRGlassGroup *group = objc_getAssociatedObject(holder, &kGroupKey);
+    if (group.source) return group.pane;
+    if (!holder && !controls.count) return nil;
+    if (!holder) {
+        holder = [UIView new];
+        holder.userInteractionEnabled = NO;
+        objc_setAssociatedObject(host, key, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // Trailing first; the capsule takes the run that stands side by side from the trailing control, so one parked
+    // apart (a button Spotify shows later stands at the row's leading edge until it is placed) does not stretch it.
+    NSMutableArray<UIView *> *visible = [NSMutableArray array];
+    for (UIView *control in controls) {
+        if (control.bounds.size.width >= 1 && !control.hidden && control.alpha >= 0.01) [visible addObject:control];
+    }
+    [visible sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = CGRectGetMaxX(SGFrameIn(a, host)), bx = CGRectGetMaxX(SGFrameIn(b, host));
+        return ax > bx ? NSOrderedAscending : ax < bx ? NSOrderedDescending : NSOrderedSame;
+    }];
+    CGFloat minX = CGFLOAT_MAX, maxX = -CGFLOAT_MAX, midY = 0;
+    NSMutableArray<UIView *> *grouped = [NSMutableArray array];
+    for (UIView *control in visible) {
+        CGRect span = SGFrameIn(control, host);
+        if (grouped.count && minX - CGRectGetMaxX(span) > kGroupGap) break;
+        minX = MIN(minX, CGRectGetMinX(span));
+        maxX = MAX(maxX, CGRectGetMaxX(span));
+        midY += CGRectGetMidY(span);
+        [grouped addObject:control];
+    }
+    if (!grouped.count) return SGRGlassGroupPillInside(holder, @[], key, CGSizeZero);
+    midY /= grouped.count;
+    if (holder.superview != host) [host insertSubview:holder atIndex:0];
+    else if (host.subviews.firstObject != holder) [host sendSubviewToBack:holder];
+    CGRect frame = CGRectMake(round(minX - pad), round(midY - height / 2), round(maxX - minX + 2 * pad), height);
+    if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
+    return SGRGlassGroupPillInside(holder, grouped, key, frame.size);
+}
+
+void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator) {
+    SGRGlassGroup *group = groupHolding(source);
+    UIView *holder = group.holder;
+    if (!group.pane || group.source || group.controls.count < 2 || source.window != holder.window) return;
+    group.source = source;
+    group.peerAlphas = [NSMapTable weakToStrongObjectsMapTable];
+    // The control the menu comes out of stays: the source itself, or the control a menu's anchor sits in.
+    for (UIView *control in group.controls) {
+        if (![source isDescendantOfView:control]) [group.peerAlphas setObject:@(control.alpha) forKey:control];
+    }
+    NSMapTable<UIView *, NSNumber *> *peers = group.peerAlphas;
+    // The material stays installed, hidden with its holder, so it samples its backdrop as soon as it is back.
+    holder.hidden = YES;
+    void (^fade)(void) = ^{
+        for (UIView *peer in peers) peer.alpha = 0;
+    };
+    if (animator) [animator addAnimations:fade];
+    else fade();
+}
+
+static void slideBack(CALayer *layer, NSString *keyPath, CGFloat from, CGFloat to, BOOL additive) {
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:keyPath];
+    animation.fromValue = @(from);
+    animation.toValue = @(to);
+    animation.additive = additive;
+    animation.duration = kGroupReturn;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [layer addAnimation:animation forKey:[@"SGRGlassGroup." stringByAppendingString:keyPath]];
+}
+
+// Restored through a UIView animation rather than the menu's animator: that sets the alphas at once, so they are back
+// even when the animator's animations never run (its completion did not come on the phone, ContextMenu.x).
+void SGRGlassGroupMenuClosed(UIView *source) {
+    SGRGlassGroup *group = groupHolding(source);
+    if (!group.source || group.source != source) return;
+    NSMapTable<UIView *, NSNumber *> *peers = group.peerAlphas;
+    group.source = nil;
+    group.peerAlphas = nil;
+    UIView *holder = group.holder, *pane = group.pane;
+    holder.hidden = NO;
+    BOOL slides = source.window && !SGRReduceMotion();
+    CGPoint middle = CGPointMake(CGRectGetMidX(source.bounds), CGRectGetMidY(source.bounds));
+    if (slides && pane) {
+        CGFloat scale = MIN(1, CGRectGetWidth(source.bounds) / MAX(1, CGRectGetWidth(pane.bounds)));
+        slideBack(pane.layer, @"transform.scale.x", scale, 1, NO);
+        slideBack(pane.layer, @"position.x", [source convertPoint:middle toView:holder].x - pane.center.x, 0, YES);
+    }
+    [UIView animateWithDuration:kGroupReturn delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        for (UIView *peer in peers) {
+            peer.alpha = [peers objectForKey:peer].doubleValue;
+            if (slides && peer.superview)
+                slideBack(peer.layer, @"position.x", [source convertPoint:middle toView:peer.superview].x - CGRectGetMidX(peer.frame), 0, YES);
+        }
+    } completion:nil];
+}
+
+void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha) {
+    SGRGlassGroup *group = objc_getAssociatedObject(control, &kGroupKey);
+    if (group.source && [group.peerAlphas objectForKey:control]) {
+        [group.peerAlphas setObject:@(alpha) forKey:control];
+        return;
+    }
+    if (control.alpha != alpha) control.alpha = alpha;
+}
+
+CGFloat SGRGlassGroupAlpha(UIView *control) {
+    SGRGlassGroup *group = objc_getAssociatedObject(control, &kGroupKey);
+    NSNumber *held = group.source ? [group.peerAlphas objectForKey:control] : nil;
+    return held ? held.doubleValue : control.alpha;
+}
+
 void SGRShowGlass(UIView *shape, BOOL shown) {
     if ([shape isKindOfClass:UIVisualEffectView.class]) {
         UIVisualEffectView *glass = (UIVisualEffectView *)shape;

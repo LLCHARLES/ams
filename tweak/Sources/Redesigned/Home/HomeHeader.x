@@ -36,10 +36,29 @@ static const CGFloat kPillHeight = 44, kPillButton = 44, kPillPad = 6;
 // The page's color behind the title (SGRHomeSetPageTint), fading to black over this height.
 static const CGFloat kTintHeight = 480;
 
+// The Filter button, whose menu takes the pill's glass and the avatar beside it away while it is up, as an iOS 26
+// bar's group goes as one of its buttons' menus comes out of it (SGRGlassGroupMenuOpened).
+@interface SGRHomeFilterButton : UIButton
+@end
+
+@implementation SGRHomeFilterButton
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willDisplayMenuForConfiguration:configuration animator:animator];
+    SGRGlassGroupMenuOpened(self, animator);
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    SGRGlassGroupMenuClosed(self);
+}
+@end
+
 // The pill's buttons sit above Spotify's stack, which would take every touch in the header otherwise; a touch
 // outside a button goes through to the avatar under them.
 @interface SGRHomePillButtons : UIView
-@property (nonatomic, strong) UIButton *filter;
+@property (nonatomic, strong) SGRHomeFilterButton *filter;
 @end
 @implementation SGRHomePillButtons
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
@@ -197,8 +216,8 @@ static UIControl *connectButton(UIView *window) {
     return button;
 }
 
-static UIButton *pillButton(NSString *symbol, NSString *label) {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+static SGRHomeFilterButton *pillButton(NSString *symbol, NSString *label) {
+    SGRHomeFilterButton *button = [SGRHomeFilterButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
     [button setImage:[UIImage systemImageNamed:symbol withConfiguration:config] forState:UIControlStateNormal];
     button.tintColor = SGRPrimary();
@@ -227,6 +246,10 @@ static SGRHomePillButtons *buttonsIn(UIView *header) {
 
 @interface SGRHomeGlassHolder : UIView
 @property BOOL resigning;
+// The feed's page its own Home shows, whose colors its Friday ring wears (pairFriday).
+@property (nonatomic, weak) UIView *page;
+// The Home's content while it shows no page, watched for coming back (watchUnshown).
+@property (nonatomic, weak) UIView *unshown;
 - (void)ringPolicyChanged:(NSNotification *)note;
 @end
 
@@ -265,26 +288,111 @@ static void place(UIView *view, CGRect frame) {
     if (!CGPointEqualToPoint(view.center, center)) view.center = center;
 }
 
-// New Music Friday: on a Friday the pill wears a thin ring of pinks and purples, turning slowly round it, as a nod to the
-// week's new releases. A layer of the pill's glass holder, cut to a capsule's outline. It goes and comes back with the
-// pill's material as the title row scrolls away (riseGlass); the next layout after midnight hides it, and Reduce Motion
-// stops its turn as soon as it goes on. A turn of 6 s needs no more than 30 frames a second.
-static char kFridayKey;
+// New Music Friday: on a Friday the pill wears a thin ring, turning slowly round it, as a nod to the week's new
+// releases, in the colors of that week's New Music Friday artwork on the page the pill's own Home shows (reconcileHome):
+// the picture Spotify labels "New Music Friday" in its full-bleed banner (FullBleedBannerElementView), else the cover of
+// the playlist's card under a shelf heading naming New Music Friday, else pinks and purples. The card alone is not taken: it
+// stands in ordinary shelves on other days too (a Wednesday's, "New Music Friday Korea. ..." on a Korean account,
+// design/home-shelves/reach-9.2.0-baseline-visible-appearance-only-tree.txt:1446). All three are matched on the brand
+// in Spotify's own text, which a Korean account keeps in Latin letters as that card shows; a heading that drops it
+// leaves the pinks and purples. HomeSections.x drops the banner's section (no kind it keeps), so on Home as it stands
+// the color is the card's. The ring fades with the title as the row scrolls away (followScroll); the next layout after
+// midnight hides it. A layer of the pill's glass holder, cut to a capsule's outline; Reduce Motion stops its turn as
+// soon as it goes on. A turn of 6 s needs no more than 30 frames a second.
+static char kFridayKey, kFridayPageKey, kFridayGoneKey, kHomeRootKey;
 static const CGFloat kFridayRing = 1.5;
 static const CFTimeInterval kFridayTurn = 6;
 static const float kFridayMinFPS = 10, kFridayMaxFPS = 30;
 static const NSInteger kFriday = 6;   // NSCalendarUnitWeekday counts Sunday as 1
+// Below this opacity (the title's, as it fades) the ring counts as gone and stops turning.
+static const float kFridaySeenOpacity = 0.01f;
+static NSString *const kFridayBrand = @"New Music Friday";
+static NSString *const kFridayBannerClass = @"_TtC19Discovery_BannerKit26FullBleedBannerElementView";
+static NSString *const kFeedControllerClass = @"_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController";
+static NSString *const kShelfHeadingID = @"Components.UI.SectionHeadingHome", *const kHomeCardID = @"Components.UI.HomeCard";
+// A card's picture holder (10.txt:2280-2286), whose image view is Spotify's cover even where Top picks has made the
+// holder transparent and draws a copy of its own.
+static NSString *const kCoverHolderID = @"Encore.ImageView";
+// FunkisViewController's one shown page, its content controller (Home_FunkisPageImpl's FunkisViewController.swift:
+// the setter takes the old one out, view and controller, before it puts the new one in, in 9.1.90, 9.2.0 and 9.2.2).
+static const char *const kHomeContentIvar = "contentViewController";
+// A card's cover, not one of its glyphs.
+static const CGFloat kFridayCoverMinSide = 72;
+// The ring's sweep from the artwork's color, one hue in light and shade: the color at full opacity, lifted to at least
+// this brightness, and, unless gray, this saturation; its light stop with this share of the saturation and this much
+// more brightness, its deep stop this much of the brightness, never below the floor.
+static const CGFloat kFridayMinBrightness = 0.66, kFridayMinSaturation = 0.42, kFridayGraySaturation = 0.08;
+static const CGFloat kFridayLightSaturationShare = 0.55, kFridayLightBrightnessLift = 1.16;
+static const CGFloat kFridayDeepBrightnessShare = 0.74, kFridayDeepMinBrightness = 0.42;
 
-// Whether the pill's glass material is shown (riseGlass), which the ring follows.
+// One place the ring's color can come from, the banner's picture or the card's cover: the view as last seen, the
+// picture in it the color is read off, and that picture's color (nil while it is read, or for a picture with none).
+@interface SGRHomeFridayPicture : NSObject
+@property (nonatomic, weak) UIImageView *view;
+@property (nonatomic, weak) UIImage *image;
+@property (nonatomic, strong) UIColor *color;
+@end
+@implementation SGRHomeFridayPicture
+@end
+
+// A page's New Music Friday artwork on the Friday it was read, and the card its cover is in.
+@interface SGRHomeFridayArt : NSObject
+@property (nonatomic, strong) NSDate *day;
+@property (nonatomic, strong) SGRHomeFridayPicture *banner, *cover;
+@property (nonatomic, weak) UIView *card;
+@end
+@implementation SGRHomeFridayArt
+@end
+
+// What a feed's page (the view of EvoLoadableResourceViewController, which holds the list) keeps for the ring: its
+// artwork, and the glass holder whose ring it colors (pairFriday). Kept with the page, so a page shown again needs no
+// new reading and a new one starts with none.
+@interface SGRHomeFridayPage : NSObject
+@property (nonatomic, weak) SGRHomeGlassHolder *holder;
+@property (nonatomic, strong) SGRHomeFridayArt *art;
+@end
+@implementation SGRHomeFridayPage
+@end
+
+// Whether the pill's glass material is shown (riseGlass).
 static BOOL sg_glassShown = YES;
 
 static BOOL isFriday(void) {
     return [NSCalendar.currentCalendar component:NSCalendarUnitWeekday fromDate:NSDate.date] == kFriday;
 }
 
-// The ring's turn, on only while it can be seen: on a Friday, laid out (not hidden) and with the pill's material shown,
-// so a ring faded out with the material keeps no endless animation going under a page scrolled down; never under
-// Reduce Motion.
+static SGRHomeFridayPage *fridayPage(UIView *page, BOOL make) {
+    SGRHomeFridayPage *record = page ? objc_getAssociatedObject(page, &kFridayPageKey) : nil;
+    if (!record && make && page) {
+        record = [SGRHomeFridayPage new];
+        objc_setAssociatedObject(page, &kFridayPageKey, record, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return record;
+}
+
+// The page's artwork of today, nil on another day; a reading of an earlier Friday is dropped.
+static SGRHomeFridayArt *fridayArt(UIView *page) {
+    if (!page || !isFriday()) return nil;
+    NSDate *day = [NSCalendar.currentCalendar startOfDayForDate:NSDate.date];
+    SGRHomeFridayPage *record = fridayPage(page, YES);
+    if (![record.art.day isEqualToDate:day]) {
+        SGRHomeFridayArt *art = [SGRHomeFridayArt new];
+        art.day = day;
+        art.banner = [SGRHomeFridayPicture new];
+        art.cover = [SGRHomeFridayPicture new];
+        record.art = art;
+    }
+    return record.art;
+}
+
+// The page's color: its banner's picture's, else its card's cover's; nil for pinks and purples.
+static UIColor *fridayAccent(UIView *page) {
+    SGRHomeFridayArt *art = fridayPage(page, NO) ? fridayArt(page) : nil;
+    return art.banner.color ?: art.cover.color;
+}
+
+// The ring's turn, on only while it can be seen: on a Friday, laid out (not hidden) and not faded out with the title,
+// so a ring gone with the row keeps no endless animation going under a page scrolled down; never under Reduce Motion.
 static void turnRing(CALayer *ring) {
     CALayer *colors = ring.sublayers.firstObject;
     if (!colors) return;
@@ -292,7 +400,7 @@ static void turnRing(CALayer *ring) {
     UIWindow *window = holder.window;
     if (!window || holder.resigning || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         CGRectContainsRect(SGRSettledPlayerRect(window), [holder convertRect:holder.bounds toView:window]) ||
-        ring.hidden || !sg_glassShown || !isFriday() || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
+        ring.hidden || ring.opacity < kFridaySeenOpacity || !isFriday() || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
         [colors removeAnimationForKey:@"turn"];
         return;
     }
@@ -324,11 +432,45 @@ static void turnRing(CALayer *ring) {
 }
 @end
 
+// The ring's colors: a sweep of the artwork's hue, or, with no artwork read, pinks and purples.
+static NSArray *fridayColors(UIColor *accent) {
+    if (!accent) {
+        UIColor *pink = [UIColor colorWithRed:1 green:0.36 blue:0.72 alpha:1], *violet = [UIColor colorWithRed:0.62 green:0.36 blue:1 alpha:1];
+        UIColor *magenta = [UIColor colorWithRed:0.92 green:0.3 blue:1 alpha:1], *rose = [UIColor colorWithRed:1 green:0.55 blue:0.8 alpha:1];
+        return @[(id)pink.CGColor, (id)violet.CGColor, (id)magenta.CGColor, (id)rose.CGColor, (id)pink.CGColor];
+    }
+    CGFloat hue = 0, saturation = 0, brightness = 0, alpha = 0;
+    [accent getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha];
+    CGFloat bright = MAX(kFridayMinBrightness, brightness);
+    CGFloat vivid = saturation > kFridayGraySaturation ? MAX(kFridayMinSaturation, saturation) : 0;
+    UIColor *primary = [UIColor colorWithHue:hue saturation:vivid brightness:bright alpha:1];
+    UIColor *light = [UIColor colorWithHue:hue saturation:vivid * kFridayLightSaturationShare
+                                brightness:MIN(1, bright * kFridayLightBrightnessLift) alpha:1];
+    UIColor *deep = [UIColor colorWithHue:hue saturation:vivid
+                               brightness:MAX(kFridayDeepMinBrightness, bright * kFridayDeepBrightnessShare) alpha:1];
+    return @[(id)primary.CGColor, (id)light.CGColor, (id)primary.CGColor, (id)deep.CGColor, (id)primary.CGColor];
+}
+
+// The ring's colors, its page's (nil for none): a ring already shown crosses over to them; one appearing comes in with them.
+static void paintRing(CALayer *ring, UIView *page) {
+    CAGradientLayer *colors = (CAGradientLayer *)ring.sublayers.firstObject;
+    NSArray *sweep = fridayColors(fridayAccent(page));
+    if ([colors.colors isEqualToArray:sweep]) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:ring.hidden];
+    colors.colors = sweep;
+    [CATransaction commit];
+}
+
 static void layoutFriday(UIView *holder, CGSize size) {
     CALayer *ring = objc_getAssociatedObject(holder, &kFridayKey);
     if (!isFriday() || size.width <= 1) {
+        if (!ring) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         ring.hidden = YES;
-        if (ring) turnRing(ring);
+        [CATransaction commit];
+        turnRing(ring);
         return;
     }
     CAGradientLayer *colors;
@@ -338,9 +480,6 @@ static void layoutFriday(UIView *holder, CGSize size) {
         colors.type = kCAGradientLayerConic;
         colors.startPoint = CGPointMake(0.5, 0.5);
         colors.endPoint = CGPointMake(0.5, 0);
-        UIColor *pink = [UIColor colorWithRed:1 green:0.36 blue:0.72 alpha:1], *violet = [UIColor colorWithRed:0.62 green:0.36 blue:1 alpha:1];
-        UIColor *magenta = [UIColor colorWithRed:0.92 green:0.3 blue:1 alpha:1], *rose = [UIColor colorWithRed:1 green:0.55 blue:0.8 alpha:1];
-        colors.colors = @[(id)pink.CGColor, (id)violet.CGColor, (id)magenta.CGColor, (id)rose.CGColor, (id)pink.CGColor];
         [ring addSublayer:colors];
         CAShapeLayer *outline = [CAShapeLayer layer];
         outline.fillColor = nil;
@@ -349,7 +488,8 @@ static void layoutFriday(UIView *holder, CGSize size) {
         ring.mask = outline;
         // Over the glass's material, which the holder's shape draws.
         ring.zPosition = 101;
-        ring.opacity = sg_glassShown ? 1 : 0;
+        // Shown below, at the title's opacity of the moment.
+        ring.hidden = YES;
         objc_setAssociatedObject(holder, &kFridayKey, ring, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification,
                  NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
@@ -359,7 +499,16 @@ static void layoutFriday(UIView *holder, CGSize size) {
     }
     colors = (CAGradientLayer *)ring.sublayers.firstObject;
     if (ring.superlayer != holder.layer) [holder.layer addSublayer:ring];
-    ring.hidden = NO;
+    BOOL appearing = ring.hidden;
+    paintRing(ring, ((SGRHomeGlassHolder *)holder).page);
+    if (appearing) {
+        UILabel *title = objc_getAssociatedObject(holder.superview, &kTitleKey);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        ring.opacity = title ? title.alpha : 1;
+        ring.hidden = NO;
+        [CATransaction commit];
+    }
     CGRect bounds = (CGRect){CGPointZero, size};
     if (!CGRectEqualToRect(ring.frame, bounds)) {
         [CATransaction begin];
@@ -378,6 +527,272 @@ static void layoutFriday(UIView *holder, CGSize size) {
     turnRing(ring);
 }
 
+static void repaintHolder(SGRHomeGlassHolder *holder) {
+    CALayer *ring = objc_getAssociatedObject(holder, &kFridayKey);
+    if (ring) paintRing(ring, holder.page);
+}
+
+// The Home a view is in: the FunkisViewController's view layoutHeader found the header in, which it marks with it.
+static UIView *homeRoot(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if (objc_getAssociatedObject(v, &kHomeRootKey)) return v;
+    }
+    return nil;
+}
+
+static SGRHomeGlassHolder *holderIn(UIView *root) {
+    UIView *header = root ? objc_getAssociatedObject(root, &kHomeRootKey) : nil;
+    SGRHomeGlassHolder *holder = header ? objc_getAssociatedObject(header, &kGlassKey) : nil;
+    return holder.superview == header && [header isDescendantOfView:root] ? holder : nil;
+}
+
+// The list a feed's page holds.
+static UICollectionView *feedListIn(UIView *page) {
+    for (UIView *sub in page.subviews) {
+        if ([sub isKindOfClass:UICollectionView.class]) return (UICollectionView *)sub;
+    }
+    return nil;
+}
+
+static BOOL isFeedPage(UIView *view) {
+    static Class feedController;
+    if (!feedController) feedController = NSClassFromString(kFeedControllerClass);
+    return feedController && [view.nextResponder isKindOfClass:feedController];
+}
+
+// The feed's page in front within `view`, shown in a window: later subviews and their own are drawn over earlier ones,
+// and a branch hidden or fully transparent shows nothing.
+static UIView *frontPageIn(UIView *view) {
+    if (view.hidden || view.alpha <= 0) return nil;
+    if (isFeedPage(view)) return view.window ? view : nil;
+    for (UIView *sub in view.subviews.reverseObjectEnumerator) {
+        UIView *page = frontPageIn(sub);
+        if (page) return page;
+    }
+    return nil;
+}
+
+// Whether `view` and every view up to `root` show: none hidden or fully transparent, `root` within it.
+static BOOL showsUpTo(UIView *view, UIView *root) {
+    for (UIView *v = view; v; v = v.superview) {
+        if (v.hidden || v.alpha <= 0) return NO;
+        if (v == root) return YES;
+    }
+    return NO;
+}
+
+// The page the Home shows: in the content its controller holds now, which a filter replaces whole (kHomeContentIvar),
+// else, with no such content, none set, or none shown in the Home's view, in front within the Home's view. The content's
+// view, while it is set and shows no page, is handed back in `unshown`.
+static UIView *shownPage(UIView *root, UIView **unshown) {
+    UIViewController *home = (UIViewController *)root.nextResponder;
+    Ivar content = [home isKindOfClass:UIViewController.class] ? class_getInstanceVariable(object_getClass(home), kHomeContentIvar) : NULL;
+    UIView *view = content ? ((UIViewController *)object_getIvar(home, content)).viewIfLoaded : nil;
+    UIView *page = showsUpTo(view, root) ? frontPageIn(view) : nil;
+    *unshown = page ? nil : view;
+    return page ?: frontPageIn(root);
+}
+
+static void reconcileHome(UIView *root);
+
+// The Home's content while it shows no page: it and its ancestors coming back (shown, opaque again, put in) ask the
+// holder's Home again which page it shows, with no pass of any view. Watched under the holder's own key until the
+// content shows a page again or another content is the Home's.
+static void watchUnshown(SGRHomeGlassHolder *holder, UIView *content) {
+    if (holder.unshown == content) return;
+    const void *key = (__bridge const void *)holder;
+    SGRObserveVisibilityForKey(holder.unshown, key, nil);
+    holder.unshown = content;
+    if (!content) return;
+    __weak SGRHomeGlassHolder *weakHolder = holder;
+    SGRObserveVisibilityForKey(content, key, ^{ reconcileHome(homeRoot(weakHolder)); });
+}
+
+// Pairs the holder with a feed's page, unpairing each from the one it was paired with, and gives both rings their pages'
+// colors at once. The paired page leaving or moving asks its holder's Home again which page it shows.
+static void pairFriday(SGRHomeGlassHolder *holder, UIView *page) {
+    SGRHomeFridayPage *record = fridayPage(page, page != nil);
+    if (holder.page == page && (!page || record.holder == holder)) return;
+    SGRHomeFridayPage *was = fridayPage(holder.page, NO);
+    if (was.holder == holder) {
+        was.holder = nil;
+        SGRObserveVisibilityForKey(holder.page, &kFridayGoneKey, nil);
+    }
+    SGRHomeGlassHolder *other = record.holder;
+    if (other && other != holder && other.page == page) {
+        other.page = nil;
+        repaintHolder(other);
+    }
+    holder.page = page;
+    record.holder = holder;
+    if (page) {
+        __weak SGRHomeGlassHolder *weakHolder = holder;
+        SGRObserveVisibilityForKey(page, &kFridayGoneKey, ^{ reconcileHome(homeRoot(weakHolder)); });
+    }
+    repaintHolder(holder);
+}
+
+// A page's color changed: the ring it is paired with takes it.
+static void publishFriday(UIView *page) {
+    SGRHomeGlassHolder *holder = fridayPage(page, NO).holder;
+    if (holder.page == page) repaintHolder(holder);
+}
+
+// The picture now in one of the page's places, read for its color unless it is the one read there already: a new
+// picture puts the place's old color aside at once, and its own takes over as it comes, or, with no color in it, the
+// other place's or the pinks. A place with no picture (still loading, or a cell taken for other content) keeps its color.
+// A color comes in only while its picture is still the place's: a place is one page's on one day (fridayArt), and the
+// color is the picture's whichever view shows it.
+static void takeFridayPicture(UIView *page, SGRHomeFridayPicture *place, UIImage *image) {
+    if (!image || image == place.image) return;
+    place.image = image;
+    place.color = nil;
+    publishFriday(page);
+    __weak UIView *weakPage = page;
+    __weak SGRHomeFridayPicture *weakPlace = place;
+    // The Home look's strong tint keeps the cover's hue (Kit/SGRPalette.h); the ring lifts it to its own brightness.
+    SGRHomeTintForCover(image, YES, ^(UIColor *color) {
+        SGRHomeFridayPicture *strongPlace = weakPlace;
+        if (!strongPlace || strongPlace.image != image) return;
+        strongPlace.color = color;
+        publishFriday(weakPage);
+    });
+}
+
+// The banner's picture and the card's cover, while the views last seen holding them still show the Friday artwork.
+static UIImage *bannerPicture(SGRHomeFridayArt *art) {
+    UIImageView *banner = art.banner.view;
+    return [banner.accessibilityLabel hasPrefix:kFridayBrand] ? banner.image : nil;
+}
+
+static BOOL fridayCardStands(UICollectionView *list, UIView *card);
+
+// The card's cover while the card still stands under the Friday heading in the page's list: a card Spotify reuses for an
+// ordinary shelf keeps the playlist's name and takes other pictures.
+static UIImage *coverPicture(UIView *page, SGRHomeFridayArt *art) {
+    UIImageView *cover = art.cover.view;
+    UIView *card = art.card;
+    return [cover isDescendantOfView:card] && fridayCardStands(feedListIn(page), card) ? cover.image : nil;
+}
+
+static void takeFridayArtwork(UIView *page, SGRHomeFridayArt *art) {
+    takeFridayPicture(page, art.banner, bannerPicture(art));
+    takeFridayPicture(page, art.cover, coverPicture(page, art));
+}
+
+// The place's view becomes `view`, whose pictures are read as they land, after its cell's last pass, under the place's
+// own key beside any other watcher of the view (SGRObserveImageForKey), another page's place included: Spotify moves an
+// image view between pages. The view it had is no longer watched for this place.
+static void watchFridayPicture(UIView *page, SGRHomeFridayPicture *place, UIImageView *view) {
+    if (view == place.view) return;
+    const void *key = (__bridge const void *)place;
+    SGRObserveImageForKey(place.view, key, nil);
+    place.view = view;
+    __weak UIView *weakPage = page;
+    SGRObserveImageForKey(view, key, ^(UIImageView *changed) {
+        UIView *strongPage = weakPage;
+        SGRHomeFridayArt *art = fridayArt(strongPage);
+        if (art) takeFridayArtwork(strongPage, art);
+    });
+}
+
+// Whether the cell has a shelf heading (`any`), and one whose text names New Music Friday.
+static BOOL fridayHeadingIn(UIView *content, BOOL *any) {
+    __block BOOL found = NO;
+    *any = NO;
+    SGForEachView(content, ^(UIView *part) {
+        if (found || part.hidden || ![part.accessibilityIdentifier isEqualToString:kShelfHeadingID]) return;
+        *any = YES;
+        SGForEachView(part, ^(UIView *node) {
+            if ([node.accessibilityLabel containsString:kFridayBrand] ||
+                ([node isKindOfClass:UILabel.class] && [((UILabel *)node).text containsString:kFridayBrand])) found = YES;
+        });
+    });
+    return found;
+}
+
+// The New Music Friday playlist's card in the cell, and its cover: Spotify's image view in the card's picture holder,
+// transparent or not, never a copy drawn over it (Top picks').
+static UIView *fridayCardIn(UIView *content, UIImageView **cover) {
+    __block UIView *card = nil;
+    SGForEachView(content, ^(UIView *part) {
+        if (!card && !part.hidden && [part.accessibilityIdentifier isEqualToString:kHomeCardID] &&
+            [part.accessibilityLabel hasPrefix:kFridayBrand]) card = part;
+    });
+    __block UIImageView *source = nil;
+    if (card) SGForEachView(card, ^(UIView *part) {
+        if (source || ![part isKindOfClass:UIImageView.class] || ![part.superview.accessibilityIdentifier isEqualToString:kCoverHolderID]) return;
+        if (part.superview.bounds.size.width >= kFridayCoverMinSide) source = (UIImageView *)part;
+    });
+    *cover = source;
+    return card;
+}
+
+// The Friday banner's picture in the cell.
+static UIImageView *fridayBannerIn(UIView *content) {
+    static Class banner;
+    if (!banner) banner = NSClassFromString(kFridayBannerClass);
+    __block UIImageView *picture = nil;
+    if (banner) SGForEachView(content, ^(UIView *part) {
+        if (picture || ![part isKindOfClass:banner]) return;
+        SGForEachView(part, ^(UIView *node) {
+            if (!picture && [node isKindOfClass:UIImageView.class] && [node.accessibilityLabel hasPrefix:kFridayBrand]) picture = (UIImageView *)node;
+        });
+    });
+    return picture;
+}
+
+// Whether a shown cell of the list holds a shelf under a heading naming New Music Friday: a heading's shelf is its own
+// cell or, in a cell with no heading of its own, the next one.
+static BOOL underFridayHeading(UICollectionView *list, UICollectionViewCell *cell) {
+    NSIndexPath *path = cell ? [list indexPathForCell:cell] : nil;
+    if (!path || cell.hidden || cell.contentView.hidden) return NO;
+    BOOL anyHeading = NO;
+    if (fridayHeadingIn(cell.contentView, &anyHeading)) return YES;
+    if (anyHeading || path.item == 0) return NO;
+    UICollectionViewCell *before = [list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:path.item - 1 inSection:path.section]];
+    return before && !before.hidden && !before.contentView.hidden && fridayHeadingIn(before.contentView, &anyHeading);
+}
+
+// Whether the card still names New Music Friday under the Friday heading, in a cell of the list shown now.
+static BOOL fridayCardStands(UICollectionView *list, UIView *card) {
+    if (!list || ![card.accessibilityLabel hasPrefix:kFridayBrand]) return NO;
+    UIView *cell = card;
+    while (cell && cell.superview != list) cell = cell.superview;
+    return [cell isKindOfClass:UICollectionViewCell.class] && underFridayHeading(list, (UICollectionViewCell *)cell);
+}
+
+// The page's Friday artwork, from the list's visible cells in order (none of a section HomeSections.x has collapsed).
+// Views found are kept, and watched for their picture. A card kept that a shown cell no longer holds under the Friday
+// heading is let go, its color kept; one merely scrolled away stays.
+static void probeFriday(UIView *page, UICollectionView *list) {
+    SGRHomeFridayArt *art = fridayArt(page);
+    if (!art) return;
+    NSArray<UICollectionViewCell *> *cells = [list.visibleCells sortedArrayUsingComparator:^NSComparisonResult(UICollectionViewCell *a, UICollectionViewCell *b) {
+        NSIndexPath *left = [list indexPathForCell:a], *right = [list indexPathForCell:b];
+        return left && right ? [left compare:right] : NSOrderedSame;
+    }];
+    UIImageView *banner = nil, *cover = nil;
+    UIView *card = nil;
+    for (UICollectionViewCell *cell in cells) {
+        if (![list indexPathForCell:cell] || cell.hidden || cell.contentView.hidden) continue;
+        if (!banner) banner = fridayBannerIn(cell.contentView);
+        if (!card && underFridayHeading(list, cell)) card = fridayCardIn(cell.contentView, &cover);
+    }
+    if (banner) watchFridayPicture(page, art.banner, banner);
+    UIView *kept = art.card;
+    if (card) {
+        art.card = card;
+        watchFridayPicture(page, art.cover, cover);
+    } else if ([list.visibleCells indexOfObjectPassingTest:^BOOL(UICollectionViewCell *cell, NSUInteger index, BOOL *stop) {
+                   return [kept isDescendantOfView:cell];
+               }] != NSNotFound && !fridayCardStands(list, kept)) {
+        art.card = nil;
+        watchFridayPicture(page, art.cover, nil);
+    }
+    takeFridayArtwork(page, art);
+}
+
 static CGFloat layoutPill(UIView *header, UIStackView *stack, UIView *face) {
     SGRHomePillButtons *buttons = buttonsIn(header);
     UIView *glass = glassIn(header);
@@ -390,8 +805,10 @@ static CGFloat layoutPill(UIView *header, UIStackView *stack, UIView *face) {
     place(buttons, pill);
     CGRect filter = CGRectMake(kPillPad, 0, kPillButton, kPillHeight);
     if (!CGRectEqualToRect(buttons.filter.frame, filter)) buttons.filter.frame = filter;
-    // The glass sits in its holder beside the buttons, so it is told the Filter button it backs (touch response).
-    SGRGlassBacks(SGRGlassCapsuleInside(glass, &kPillGlassKey, pill.size, NO), buttons.filter);
+    // The glass sits in its holder beside the buttons, so it is told the Filter button it backs (touch response). The
+    // button and the avatar are one group, which the Filter menu takes away while it is up.
+    UIView *shape = SGRGlassGroupPillInside(glass, face ? @[buttons.filter, face] : @[buttons.filter], &kPillGlassKey, pill.size);
+    SGRGlassBacks(shape, buttons.filter);
     layoutFriday(glass, pill.size);
     return CGRectGetMinX(pill);
 }
@@ -500,16 +917,17 @@ static void riseGlass(UIView *glass, CGAffineTransform transform, CGFloat alpha)
     sg_glassShown = shown;
     sg_glassFadeEnds = CACurrentMediaTime() + kGlassFade;
     [UIView animateWithDuration:kGlassFade animations:^{ SGRShowGlass(shape, shown); }];
-    // The Friday ring goes and comes back with the material, over the same time.
+}
+
+// The Friday ring fades with the title, frame by frame as the page scrolls, with no animation of its own to lag behind.
+static void fadeRing(UIView *glass, CGFloat alpha) {
     CALayer *ring = objc_getAssociatedObject(glass, &kFridayKey);
-    if (!ring) return;
-    if (shown) turnRing(ring);
+    if (!ring || ring.hidden || ring.opacity == (float)alpha) return;
     [CATransaction begin];
-    [CATransaction setAnimationDuration:kGlassFade];
-    // Faded out, it stops turning (turnRing), unless it has come back meanwhile.
-    if (!shown) [CATransaction setCompletionBlock:^{ if (!sg_glassShown) turnRing(ring); }];
-    ring.opacity = shown ? 1 : 0;
+    [CATransaction setDisableActions:YES];
+    ring.opacity = alpha;
     [CATransaction commit];
+    turnRing(ring);
 }
 
 static void followScroll(UIScrollView *scroll) {
@@ -522,26 +940,33 @@ static void followScroll(UIScrollView *scroll) {
     CGAffineTransform up = CGAffineTransformMakeTranslation(0, -MIN(scrolled, faded));
     BOOL glassFading = CACurrentMediaTime() < sg_glassFadeEnds || (alpha > 0.5) != sg_glassShown;
     rise(title, up, alpha);
-    riseGlass(objc_getAssociatedObject(sg_header, &kGlassKey), glassFading ? CGAffineTransformMakeTranslation(0, -scrolled) : up, alpha);
+    UIView *glass = objc_getAssociatedObject(sg_header, &kGlassKey);
+    riseGlass(glass, glassFading ? CGAffineTransformMakeTranslation(0, -scrolled) : up, alpha);
+    fadeRing(glass, alpha);
     rise(objc_getAssociatedObject(sg_header, &kButtonsKey), up, alpha);
-    if ([sg_face isDescendantOfView:sg_header]) rise(sg_face, up, alpha);
+    UIView *face = sg_face;
+    if ([face isDescendantOfView:sg_header]) {
+        if (!CGAffineTransformEqualToTransform(face.transform, up)) face.transform = up;
+        // While the Filter menu holds the avatar out, the alpha it comes back at.
+        SGRGlassGroupSetAlpha(face, alpha);
+    }
 }
 
 @interface SGRHomeTitleFollower : NSObject
 @property (nonatomic, weak) UIScrollView *scroll;
 @end
 
-@implementation SGRHomeTitleFollower
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    followScroll(self.scroll);
-}
-@end
-
-// The feed: the page's outermost scroll view taller than the pills, found once. Not the tallest: a shelf can grow taller
-// than the page, and a shelf's offset never moves the title. Followed by an observer that lives as long as it does.
 static char kFollowerKey, kEdgeKey;
 static __weak UIScrollView *sg_feed;
 static __weak UIView *sg_pageView;
+
+// A list followed before keeps its observer; only the list followed now moves the title.
+@implementation SGRHomeTitleFollower
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (self.scroll == sg_feed) followScroll(self.scroll);
+}
+@end
+
 // Kept in place (SGRKeyHomeKeepTitle), the row stays and no observer is added: the header instead shapes the feed's
 // top edge effect, hard rather than the redesign's soft one (too faint under a large title, as Apple's guidelines
 // say of text outside glass), which then darkens the page under the title and the pill as under a navigation bar.
@@ -568,6 +993,8 @@ static void shapeEdge(UIScrollView *feed) {
     }
 }
 
+// The feed: the list of the page the titled Home shows (reconcileHome), followed by an observer that lives as long as it
+// does.
 static void followFeed(UIScrollView *feed) {
     sg_feed = feed;
     if (keepTitle()) {
@@ -583,13 +1010,23 @@ static void followFeed(UIScrollView *feed) {
     followScroll(feed);
 }
 
-static void follow(UIView *view) {
-    __block UIScrollView *feed = sg_feed;
-    if (![feed isDescendantOfView:view]) feed = nil;
-    if (!feed) SGForEachView(view, ^(UIView *v) {
-        if (!feed && [v isKindOfClass:UIScrollView.class] && v.bounds.size.height > 300) feed = (UIScrollView *)v;
-    });
-    if (feed) followFeed(feed);
+// The one place a Home's page is chosen: the page the Home shows (shownPage) is its pill's to color, and its list the
+// title's to follow in the Home the title is in. Asked again by the header's pass, a page's controller's pass, and the
+// paired page leaving or moving; none of them names a page.
+static void reconcileHome(UIView *root) {
+    if (!root) return;
+    UIView *unshown = nil;
+    UIView *page = shownPage(root, &unshown);
+    UICollectionView *list = feedListIn(page);
+    // A page with no list yet leaves the title to no list: the one before it no longer moves it.
+    if (root == sg_pageView && list != sg_feed) {
+        if (list) followFeed(list);
+        else sg_feed = nil;
+    }
+    SGRHomeGlassHolder *holder = holderIn(root);
+    if (!holder) return;
+    watchUnshown(holder, unshown);
+    pairFriday(holder, page);
 }
 
 static void layoutHeader(UIViewController *page);
@@ -650,6 +1087,7 @@ static void layoutHeader(UIViewController *page) {
     if (!view || !findHeader(view)) return;
     sg_pageView = view;
     UIView *header = sg_header;
+    if (objc_getAssociatedObject(view, &kHomeRootKey) != header) objc_setAssociatedObject(view, &kHomeRootKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIStackView *stack = sg_stack;
     SGRVanish(sg_scrim);
     syncPodcastChips(stack);
@@ -682,7 +1120,7 @@ static void layoutHeader(UIViewController *page) {
     UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
     placeRow(header, stack, face, title);
-    follow(view);
+    reconcileHome(view);
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -707,22 +1145,51 @@ static void layoutHeader(UIViewController *page) {
 }
 %end
 
+static char kFridayProbeKey;
+
+// The page's cells are read on the next turn of the main queue: the list lays its cells out after its controller's
+// pass, in the same pass. One reading for any number of passes before it, of the list the page holds by then.
+static void scheduleFridayProbe(UIView *page) {
+    if (objc_getAssociatedObject(page, &kFridayProbeKey)) return;
+    objc_setAssociatedObject(page, &kFridayProbeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakPage = page;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *strongPage = weakPage;
+        if (!strongPage) return;
+        objc_setAssociatedObject(strongPage, &kFridayProbeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UICollectionView *list = feedListIn(strongPage);
+        if (list && strongPage.window) probeFriday(strongPage, list);
+    });
+}
+
+// The page holding a view of what it shows.
+static UIView *feedPageAround(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if (isFeedPage(v)) return v;
+    }
+    return nil;
+}
+
+void SGRHomeContentChanged(UIView *view) {
+    if (!SGRHomeLook() || !isFriday()) return;
+    UIView *page = feedPageAround(view);
+    if (page) scheduleFridayProbe(page);
+}
+
 // The feed can come after the header's last pass (its page loads while the header is laid out, a few seconds on
-// a slow account), and the page's view has no pass of its own after; a feed that replaces another (a filter) comes
-// while the old one is still in the window. The feed's own controller hands it the follower on each of its passes,
-// and lays the page's tint out in its view, the page view.
+// a slow account), and the page's view has no pass of its own after. The feed's own controller lays the page's tint out
+// in its view, the page view, for the Home the title is in, has its Home choose its page again (reconcileHome), and on a
+// Friday has the page read its artwork for the pill's ring once laid out; what its shelves show next comes with their
+// own passes (SGRHomeContentChanged).
 %hook _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *view = ((UIViewController *)self).viewIfLoaded;
-    if (!sg_pageView || !view.window || ![view isDescendantOfView:sg_pageView]) return;
-    if (SGRHomeLook() && [view.accessibilityIdentifier hasPrefix:@"HomePageView"]) layoutTint(view);
-    for (UIView *sub in view.subviews) {
-        if ([sub isKindOfClass:UICollectionView.class]) {
-            if (sub != sg_feed) followFeed((UIScrollView *)sub);
-            break;
-        }
-    }
+    UIView *root = homeRoot(view);
+    if (!view.window || !root) return;
+    if (sg_pageView && [view isDescendantOfView:sg_pageView] && SGRHomeLook() && [view.accessibilityIdentifier hasPrefix:@"HomePageView"]) layoutTint(view);
+    reconcileHome(root);
+    if (SGRHomeLook() && isFriday()) scheduleFridayProbe(view);
 }
 %end
 

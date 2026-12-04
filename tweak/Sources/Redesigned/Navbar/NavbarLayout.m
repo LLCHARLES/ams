@@ -142,6 +142,26 @@ NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void) {
     return sg_stockURIs ?: @{};
 }
 
+// Search's page is spotify:find on 9.1.90 and spotify:search on 9.2.0. 9.1.90 opens Create as the playlist creation
+// container; spotify:create-menu is the same page by the name the router also takes.
+NSDictionary<NSString *, NSString *> *SGRNavbarPageSymbols(void) {
+    return @{
+        @"spotify:home": @"house",
+        @"spotify:find": @"magnifyingglass",
+        @"spotify:search": @"magnifyingglass",
+        @"spotify:collection": @"books.vertical",
+        @"spotify:internal:playlist-creation-container": @"plus",
+        @"spotify:create-menu": @"plus",
+    };
+}
+
+BOOL SGRNavbarSamePage(NSString *uri, NSString *other) {
+    if (!uri || !other) return NO;
+    if ([uri isEqualToString:other]) return YES;
+    NSString *symbol = SGRNavbarPageSymbols()[uri];
+    return symbol && [symbol isEqualToString:SGRNavbarPageSymbols()[other]];
+}
+
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle) {
     NSDictionary<NSString *, NSString *> *uris = [urisByTitle copy] ?: @{};
     if (!NSThread.isMainThread) {

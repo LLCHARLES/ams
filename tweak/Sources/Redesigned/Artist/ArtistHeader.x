@@ -42,6 +42,8 @@
 
 // A picture shorter than this is one mid load.
 static const CGFloat kMinHero = 120;
+// How far at most the photo starts above the header's container, under the status bar.
+static const CGFloat kTopOverscanMax = 36;
 // The collapsed ImageHeaderView, Spotify's navigation bar; the text fades out over the last kFade before it.
 static const CGFloat kBar = 100, kFade = 150;
 
@@ -296,8 +298,12 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, UIColo
     if (hero.superview != container) [container insertSubview:hero atIndex:0];
     else if (container.subviews.firstObject != hero) [container sendSubviewToBack:hero];
 
-    CGFloat target = MAX(kMinHero, round(bottom));
+    // The photo also reaches under the status bar, up to kTopOverscanMax above the container; its bottom stays where
+    // it was, so nothing new covers the list.
+    CGFloat overhang = container.window ? MIN(kTopOverscanMax, MAX(0, container.window.safeAreaInsets.top)) : 0;
+    CGFloat target = MAX(kMinHero, round(bottom)) + overhang;
     if (hero.restHeight != target) hero.restHeight = target;
+    if (hero.topOverhang != overhang) hero.topOverhang = overhang;
     [hero sgr_place];
     hero.fieldColor = fieldColor;
     [hero followArtwork:SGRHeaderArtworkIn(artwork)];
@@ -479,31 +485,6 @@ static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info,
     }
 }
 
-// Scrolled, Spotify fades UIKit's navigation bar in over the artist page with an opaque black background
-// (SPNavigationBar's _UIBarBackground, 116pt), where the album's own bar lets the page's field show through
-// (issue #28). The page's item gets the same bar with no background, again whenever Spotify sets its own.
-static void clearNavigationBar(UIView *header) {
-    static char kClearKey;
-    UIResponder *responder = header;
-    while (responder && !([responder isKindOfClass:UIViewController.class]
-                          && [((UIViewController *)responder).parentViewController isKindOfClass:UINavigationController.class]))
-        responder = responder.nextResponder;
-    UIViewController *page = (UIViewController *)responder;
-    if (!page) return;
-    UINavigationItem *item = page.navigationItem;
-    UINavigationBarAppearance *clear = objc_getAssociatedObject(page, &kClearKey);
-    if (clear && item.standardAppearance == clear && item.scrollEdgeAppearance == clear) return;
-    if (!clear) {
-        clear = [page.navigationController.navigationBar.standardAppearance copy] ?: [UINavigationBarAppearance new];
-        [clear configureWithTransparentBackground];
-        objc_setAssociatedObject(page, &kClearKey, clear, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    item.standardAppearance = clear;
-    item.scrollEdgeAppearance = clear;
-    item.compactAppearance = clear;
-    item.compactScrollEdgeAppearance = clear;
-}
-
 %hook _TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView
 - (void)didMoveToSuperview {
     [(SGRArtistLogoBinding *)objc_getAssociatedObject(self, &kLogoBindingKey) detach];
@@ -518,7 +499,7 @@ static void clearNavigationBar(UIView *header) {
 - (void)layoutSubviews {
     %orig;
     applyHeader((UIView *)self, NO);
-    clearNavigationBar((UIView *)self);
+    SGRClearPageNavigationBar((UIView *)self);
 }
 %end
 

@@ -46,6 +46,28 @@ not `SGModPage`, matching the production destinations. It waits for navigation's
 the destination and closed search field; a missing push fails after a bounded deadline. Run in English
 (`-AppleLanguages '(en)' -spotifyglass.language 1`) and Korean (`(ko)` and `2`).
 
+`search-pull` checks where the search field starts on the root (`search-pull-check.m`, run in both looks and
+languages by `search-pull-check.sh <udid>` after `build.sh`). With `redesign`, the fresh root opens with the field
+above the unobscured viewport and the first row whole at its top, and stays there through a relayout and two look
+flips put off with Later. A drag down from the first row, made of real touches (`harness/tabbar/touch.m`) through the
+table's own pan, leaves the field in view and under a tap without opening the keyboard; the field keeps that place
+through a push and pop and a relayout, and a scrolled root keeps its offset. A tap opens it, typing finds All flags,
+narrowing the window while typing keeps the keyboard and the results under the field, clearing brings the recents
+back, and the result opens All flags. Fixtures cover a warning row flush with the viewport, an offset set before
+appearance, search already editing, and a reveal requested before or during appearance.
+
+The accessibility check is component-level, not a VoiceOver navigation test. It checks an exposed, localized
+Search field geometrically before the first row, calls UIKit's accessibility scroll-to-visible, and reports whether
+`accessibilityActivate` opens it. If UIKit declines activation, only the field's accessibility activation point
+is checked; there is no simulated double tap. Discovery from row 0, double-tap editing and actual spoken focus
+remain device acceptance checks. Separately, selecting an offscreen fixture setting appended to the real root
+must scroll its cell into view and post the layout-change notification for it after UIKit reports dismissal.
+Result selections wait until the index has read all pages.
+
+Without `redesign` the root shows the field at once and keeps it through the look
+flips and a push and pop. It logs `search pull PASS` or fails at the first check. It writes `search-hidden.png`,
+`search-pulled.png` and `search-editing.png` into the app's Documents.
+
 `needs` pushes the Lock screen page's artwork section as iOS 18 to 25 get it (the real
 `AnimatedArtworkSettings.m`'s `SGLockScreenArtworkNeedsRow`), and `tap=<section>.<row>` selects a row and logs the
 alert it brings up: "Full-screen artwork", "Needs iOS 26", and an alert naming the iOS version.

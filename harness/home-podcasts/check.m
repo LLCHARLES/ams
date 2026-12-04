@@ -182,20 +182,12 @@ static void switchReduceMotion(BOOL on) {
     [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
 }
 
-static void scrollPillAwayAndBack(UIView *glass) {
-    riseGlass(glass, CGAffineTransformMakeTranslation(0, -40), 0);
-    until(@"pill material faded", ^BOOL { return !glass.layer.animationKeys.count; });
-    riseGlass(glass, CGAffineTransformIdentity, 1);
-}
-
-// The pill's ring: only on a Friday, one turn in 6 s at no more than 30 frames a second, going and coming back with the
-// pill's material as the title row scrolls, still while gone, and stopped and resumed by Reduce Motion as it is switched.
+// The pill's ring: only on a Friday, one turn in 6 s at no more than 30 frames a second, at the title's opacity as the
+// title row scrolls, still while gone, and stopped and resumed by Reduce Motion as it is switched.
 static void checkFriday(void) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
     UIView *glass = [[SGRHomeGlassHolder alloc] initWithFrame:CGRectMake(200, 100, 100, 44)];
     [window addSubview:glass];
-    // riseGlass fades a material; SGRGlassCapsuleInside, a test double here, makes none.
-    objc_setAssociatedObject(glass, &kPillGlassKey, [UIView new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGSize size = glass.bounds.size;
 
     answerWeekday(5);
@@ -213,9 +205,9 @@ static void checkFriday(void) {
     CHECK(SGRReduceMotion() && !ringTurn(ring));
     switchReduceMotion(NO);
     CABasicAnimation *turn = (CABasicAnimation *)ringTurn(ring);
-    NSLog(@"[harness] Friday ring: host/app state %ld/%ld, host/fixture Reduce Motion %d/%d, window %d, resigning %d, glass %d, power %d, heat %ld, turn %@, duration %.1f max FPS %.0f",
+    NSLog(@"[harness] Friday ring: host/app state %ld/%ld, host/fixture Reduce Motion %d/%d, window %d, resigning %d, power %d, heat %ld, turn %@, duration %.1f max FPS %.0f",
           (long)UIApplication.sharedApplication.applicationState, (long)fixtureState, hostReducesMotion(), SGRReduceMotion(),
-          glass.window != nil, ((SGRHomeGlassHolder *)glass).resigning, sg_glassShown, lowPower, (long)heat,
+          glass.window != nil, ((SGRHomeGlassHolder *)glass).resigning, lowPower, (long)heat,
           turn ? @"on" : @"off", turn.duration, turn.preferredFrameRateRange.maximum);
     CHECK(turn.duration == 6 && turn.preferredFrameRateRange.maximum == 30);
 
@@ -252,13 +244,12 @@ static void checkFriday(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoThermalStateDidChangeNotification object:nil];
     CHECK(ringTurn(ring));
 
-    riseGlass(glass, CGAffineTransformMakeTranslation(0, -40), 0);
-    CHECK(ring.opacity == 0);
-    until(@"hidden Friday ring stopped", ^BOOL { return !ringTurn(ring); });
-    CHECK(ringTurn(ring) == nil);
-    riseGlass(glass, CGAffineTransformIdentity, 1);
-    CHECK(ring.opacity == 1);
-    CHECK(ringTurn(ring) != nil);
+    fadeRing(glass, 0.4);
+    CHECK(ring.opacity == 0.4f && ringTurn(ring) != nil);
+    fadeRing(glass, 0);
+    CHECK(ring.opacity == 0 && ringTurn(ring) == nil);
+    fadeRing(glass, 1);
+    CHECK(ring.opacity == 1 && ringTurn(ring) != nil);
 
     // Reduce Motion switched with no layout after it.
     switchReduceMotion(YES);
@@ -266,12 +257,13 @@ static void checkFriday(void) {
     switchReduceMotion(NO);
     CHECK(ringTurn(ring) != nil);
 
-    // Saturday's layout hides the ring, and the pill scrolled away and back leaves it still.
+    // Saturday's layout hides the ring, and the title faded away and back leaves it hidden and still.
     answerWeekday(7);
     layoutFriday(glass, size);
     CHECK(ring.hidden && ringTurn(ring) == nil);
-    scrollPillAwayAndBack(glass);
-    CHECK(ringTurn(ring) == nil);
+    fadeRing(glass, 0);
+    fadeRing(glass, 1);
+    CHECK(ring.hidden && ringTurn(ring) == nil);
     answerWeekday(0);
     [glass removeFromSuperview];
     harnessMotion = useHostMotion;

@@ -8,7 +8,7 @@
 //                        Spotify's outputs kept apart, one of them the music's (SGPlayerMusicOutput)
 //     SGTimePitch.m      Apple's time and pitch unit, pulling the mixer or working in place
 //
-// Speed and pitch last until Spotify quits unless opted into a song record (SpeedPitchSongs.h).
+// Slider choices can persist across launches. SpeedPitchSongs resolves them against per-song settings.
 // Threading: main thread only, except what SGTimePitch.h says runs on the render thread.
 #import <UIKit/UIKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -23,7 +23,7 @@ void SGPlayerMenuMarkPlayers(void);
 // items then stand in for the block, which stays out of it. Defined by the redesign; NO under the native look
 // and once the sheet itself is shown.
 BOOL SGPlayerMenuReplaced(UIViewController *menu);
-// The speed Spotify's sound plays at, 1 when normal.
+// The accepted speed control. Spotify's playbackSpeed reflects only the rate realized on the current route.
 double SGPlayerSpeed(void);
 // Whether speed can apply: Spotify's output was taken over when it wired it.
 BOOL SGPlayerSpeedAllowed(void);
@@ -33,11 +33,23 @@ FOUNDATION_EXPORT NSNotificationName const SGPlayerSpeedDidChangeNotification;
 // Semitones Spotify's output is moved by, 0 when it is not.
 float SGPlayerPitch(void);
 void SGSetPlayerPitch(float semitones);
+#define SGKeyRememberSpeedPitch @"spotifyglass.speed.remember"
+#define SGSpeedPitchOutputReady @"spotifyglass.speedPitch.outputReady"
+#define SGSpeedPitchDidRestore @"spotifyglass.speedPitch.didRestore"
+BOOL SGPlayerBeginSpeedHold(double speed);
+void SGPlayerEndSpeedHold(void);
+BOOL SGTrySetPlayerSpeed(double speed);
+BOOL SGTrySetPlayerPitch(float semitones);
+// A manual slider may also accept pitch before the first usable output; restores must wait for admission.
+BOOL SGAcceptManualPlayerPitch(float semitones);
+void SGPlayerEditSpeed(double speed);
+void SGPlayerEditPitch(float pitch);
+void SGPlayerRememberSpeedPitchChanged(BOOL on);
 // Speed and pitch move together, like a record, by resampling rather than the time stretch. On until
 // switched off, from the switch under the two sliders.
 #define SGKeyPitchFollowsSpeed @"spotifyglass.speed.pitchFollows"
 BOOL SGPlayerPitchFollowsSpeed(void);
-void SGSetPlayerPitchFollowsSpeed(BOOL follows);
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows);
 // Whether the output could be reached to change its pitch.
 BOOL SGPlayerPitchAvailable(void);
 // The mod's own volume on Spotify's sound, 0 to 1, 1 when normal: the sleep timer's fade (SleepTimer.h).
@@ -45,6 +57,9 @@ BOOL SGPlayerPitchAvailable(void);
 // unit plays, in the output's own format, so a Connect device is left as it was, and it
 // does nothing when Spotify's output was never reached (AudioOutputUnitStart not rebound). Not stored.
 void SGPlayerSetGain(float gain);
+// Main thread. The render callback applies this deadline to the selected output only.
+uint64_t SGPlayerArmDJMute(NSTimeInterval seconds);
+void SGPlayerEndDJMute(uint64_t token);
 // The audio effects' reverb as the menu sets it, 0 to 100, 0 while it is off. Any amount turns the effects and
 // the reverb on with it; 0 turns the reverb off and leaves the rest of the effects as they were.
 float SGPlayerReverb(void);

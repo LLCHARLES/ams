@@ -9,6 +9,8 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGSettingsSearch.h"
+#import "Shared/Player/PlayerSettings.h"
+#import "Shared/Player/DJQueue.h"
 
 static NSUInteger checks, failures;
 
@@ -116,6 +118,22 @@ static void checkEveryHitIsUnique(NSArray<SGSettingsHit *> *hits, NSString *labe
 }
 
 static void runChecks(void) {
+    for (NSNumber *on in @[@YES, @NO]) {
+        SGSetEnabled(SGKeyDJQueue,on.boolValue);
+        SGSettingsIndex *queueIndex = [SGSettingsIndex new];
+        [queueIndex startWithRoot:[[SGModPage alloc] initWithTitle:@"Player" intro:nil sections:@[SGDJSettingsSection()] footer:nil]];
+        check([titles([queueIndex hitsForQuery:@"Next DJ Set button"]) containsObject:@"Next DJ Set button"] == on.boolValue,
+              @"DJ button search follows the queue switch");
+        SGSetEnabled(SGKeyDJQueue,YES);
+        SGSetEnabled(SGKeyDJQueuePickButton, on.boolValue);
+        SGSettingsIndex *dj = [SGSettingsIndex new];
+        [dj startWithRoot:[[SGModPage alloc] initWithTitle:@"Player" intro:nil sections:@[SGDJSettingsSection()] footer:nil]];
+        check([[titles([dj hitsForQuery:@"Let DJ pick"]) filteredArrayUsingPredicate:
+               [NSPredicate predicateWithFormat:@"SELF == %@", @"Next DJ Set action"]] count] == on.unsignedIntegerValue,
+              @"searching for Let DJ pick finds the visible action setting");
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyDJQueuePickButton];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyDJQueue];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeySearchRecents];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kGate];
 

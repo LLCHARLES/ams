@@ -24,8 +24,11 @@ void SGSetPlayerSpeed(double speed) { testSpeed = speed; [menuSongOwner valuesCh
 float SGPlayerPitch(void) { return 0; }
 void SGSetPlayerPitch(float pitch) {}
 BOOL SGPlayerPitchAvailable(void) { return YES; }
+BOOL SGTrySetPlayerSpeed(double speed) { SGSetPlayerSpeed(speed); return YES; }
+BOOL SGTrySetPlayerPitch(float pitch) { SGSetPlayerPitch(pitch); return YES; }
+BOOL SGAcceptManualPlayerPitch(float pitch) { return SGTrySetPlayerPitch(pitch); }
 BOOL SGPlayerPitchFollowsSpeed(void) { return YES; }
-void SGSetPlayerPitchFollowsSpeed(BOOL follows) {}
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) { return YES; }
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return YES; }
 BOOL SGPlayerMenuAnimatedArtwork(void) { return NO; }
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) {}
@@ -100,6 +103,10 @@ static void songControlTests(void) {
     SGSpeedPitchView *block = [SGSpeedPitchView new];
     UISlider *slider = speedSlider(block);
     SGTestAssert(slider != nil, @"speed slider is accessible to gesture tests");
+    sliderEvent(slider, block, UIControlEventTouchDown);
+    SGSetPlayerSpeed(1.75);
+    sliderEvent(slider, block, UIControlEventTouchCancel);
+    SGTestAssert(SGPlayerSpeed() == 1.75 && slider.value == 1.75, @"a no-edit cancel reflects but never overwrites a newer rate");
     HarnessStartClock();
     sliderEvent(slider, block, UIControlEventTouchDown);
     slider.value = 1.5;

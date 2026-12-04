@@ -6,12 +6,16 @@ static void recordRestart(void) { restartCount++; }
 #define NSTemporaryDirectory() exportDirectory
 #define SGRestartSpotify recordRestart
 #import "App/About/Backup.m"
+#import "App/About/AboutSettings.m"
 #undef SGRestartSpotify
 #undef NSTemporaryDirectory
 #import "../harness-fail.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "flag-conversions.inc"
+#import "mod-state.inc"
 static id oldOverride;
+void SGAutoMixApply(BOOL on) {}
+void SGLosslessLowerQuality(BOOL lower) {}
 id SGForcedFlagValue(NSString *key) { return oldOverride; }
 const SGFlagDef SGFlagTable[] = {{"bad", SGFlagBool, 0, 0, 1}};
 const NSUInteger SGFlagCount = 1;
@@ -309,6 +313,19 @@ static void checkMovingCustomTab(NSDictionary *entry, NSString *main, NSString *
 
 static void runChecks(void) {
     @autoreleasepool {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *domain = NSBundle.mainBundle.bundleIdentifier;
+        NSDictionary *initialDomain = [defaults persistentDomainForName:domain];
+        [defaults setObject:@{@"currentUID":@"private"} forKey:SGKeyDJQueueSession];
+        [defaults setBool:YES forKey:SGKeyDJQueuePickButton];
+        NSMutableString *dump = [NSMutableString string];
+        appendModState(dump);
+        HARNESS_CHECK([dump containsString:SGKeyDJQueuePickButton] && ![dump containsString:SGKeyDJQueueSession]);
+        resetAll();
+        HARNESS_CHECK(![defaults objectForKey:SGKeyDJQueueSession]);
+        if (initialDomain) [defaults setPersistentDomain:initialDomain forName:domain];
+        else [defaults removePersistentDomainForName:domain];
+        restartCount = 0;
         NSArray *messages = @[@{@"composedMessage": @"[spotifyglass]"},
                               @{@"composedMessage": @"[spotifyglass] settings opened"},
                               @{@"composedMessage": @"[spotifyglass] screen dump 1"}];
@@ -339,6 +356,18 @@ static void runChecks(void) {
         [store setObject:@[search, search] forKey:apart];
         HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"Library"]) isEqual:@[@[home, own, @{@"id":@"Library", @"title":@"Library"}], @[search]]]));
         checkPresetBackups(store, suite);
+        NSDictionary *switches = @{@"spotifyglass.speed.remember":@NO, @"spotifyglass.redesign.player.litDevice":@NO,
+                                   SGKeyDJQueue:@YES, SGKeyDJQueuePickButton:@NO, SGKeyDJQueueSetMode:@1};
+        NSDictionary *sliders = @{@"spotifyglass.speed.savedRate":@1.75, @"spotifyglass.speed.savedPitch":@3,
+                                  SGKeyDJQueueSession:@{@"currentUID":@"local-only"}};
+        NSMutableDictionary *player = [switches mutableCopy];
+        [player addEntriesFromDictionary:sliders];
+        HARNESS_CHECK([exportSettings(player) isEqual:switches]);
+        [store setPersistentDomain:sliders forName:suite];
+        NSMutableDictionary *incoming = [switches mutableCopy];
+        incoming[SGKeyDJQueueSession] = @{@"currentUID":@"foreign"};
+        importSettings(incoming, store, sliders);
+        HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:player]);
         NSString *wg = @"spotifyglass.wireguard", *server = SGKeySponsorBlockServer;
         NSString *ordinary = SGKeySponsorBlock;
         NSDictionary *local = @{wg: @{@"host": @"local.example"}, server: @"https://local.example", ordinary: @NO};

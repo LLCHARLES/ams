@@ -597,6 +597,11 @@ static void pageStyleChecks(void) {
         [check start];
         return;
     }
+    if ([action isEqualToString:@"search-pull"]) {
+        extern void SGCheckSearchPull(UINavigationController *);
+        SGCheckSearchPull(self.nav);
+        return;
+    }
     if ([action isEqualToString:@"prompt-check"]) {
         extern void SGCheckTranslationPromptUI(UINavigationController *);
         SGCheckTranslationPromptUI(self.nav);

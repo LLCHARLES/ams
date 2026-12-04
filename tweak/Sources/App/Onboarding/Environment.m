@@ -1,8 +1,8 @@
 // What about the install itself can work against the mod, said once and kept at the top of Mod Settings
 // while it lasts: EeveeSpotify injected beside it, a Spotify other than the one it is made for, the redesign without
 // the app changes the IPA build makes, and a
-// redesign below iOS 26 that did not start (Core/SGUIMode.h), which turned itself off. Also what Chroma, installed
-// over the same Spotify before, left behind, offered once for deleting.
+// redesign below iOS 26 that did not start (Core/SGUIMode.h), which turned itself off. Also what another tweak,
+// installed over the same Spotify before, left behind, offered once for deleting.
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Core/SGCore.h"
@@ -99,10 +99,10 @@ static void tell(NSArray<SGProblem> *list) {
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
 
-// What Chroma, installed over the same Spotify before Retrine, left in the app's storage that Retrine never
-// reads: its Karaoke voice model (about 470 MB) and its saved lock screen videos. Its listening history and
-// audio effects are the person's own and stay (AudioEffectsFiles.m moves the effects over).
-static NSArray<NSURL *> *chromaLeftovers(void) {
+// What another tweak, installed over the same Spotify before Retrine, left in the app's storage that Retrine
+// never reads: its Karaoke voice model (about 470 MB) and its saved lock screen videos. Its listening history
+// and audio effects are the person's own and stay (AudioEffectsFiles.m moves the effects over).
+static NSArray<NSURL *> *previousTweakLeftovers(void) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *caches = [files URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
@@ -131,7 +131,7 @@ static NSUInteger sg_cleanupGeneration;
 static NSHashTable<SGModRow *> *sg_waitingCleanupRows; // weak; a settings visit may already have ended
 
 static NSString *cleanupSubtitle(NSString *size) {
-    return [NSString stringWithFormat:SGL(@"settings.environment.chroma.subtitle", @"%@ Retrine never uses. Tap to delete"), size];
+    return [NSString stringWithFormat:SGL(@"settings.environment.leftovers.subtitle", @"%@ Retrine never uses. Tap to delete"), size];
 }
 
 static void publishCleanupSize(NSString *size) {
@@ -141,8 +141,8 @@ static void publishCleanupSize(NSString *size) {
 }
 
 static void showCleanup(NSArray<NSURL *> *leftovers, NSString *size) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:SGL(@"settings.environment.chroma.alert.title", @"Chroma left %@ on this iPhone"), size]
-                                                                  message:SGL(@"settings.environment.chroma.alert.message", @"Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:SGL(@"settings.environment.leftovers.alert.title", @"A previous tweak left %@ on this iPhone"), size]
+                                                                  message:SGL(@"settings.environment.leftovers.alert.message", @"Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.delete", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         sg_leftoverSize = nil;
@@ -150,10 +150,10 @@ static void showCleanup(NSArray<NSURL *> *leftovers, NSString *size) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             for (NSURL *url in leftovers) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
             dispatch_async(dispatch_get_main_queue(), ^{ ++sg_cleanupGeneration; sg_leftoverSize = nil; });
-            SGLog(@"environment: deleted %@ Chroma left", size);
+            SGLog(@"environment: deleted %@ a previous tweak left", size);
         });
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.environment.chroma.action.keep", @"Keep") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.environment.leftovers.action.keep", @"Keep") style:UIAlertActionStyleCancel handler:nil]];
     SGPresentDark(alert);
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
@@ -164,7 +164,7 @@ static void offerCleanup(BOOL automatic) {
     __weak UIViewController *owner = automatic ? nil : SGTopController();
     NSUInteger generation = ++sg_cleanupGeneration;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray<NSURL *> *leftovers = chromaLeftovers();
+        NSArray<NSURL *> *leftovers = previousTweakLeftovers();
         if (!leftovers.count) return;
         NSString *size = sizeOf(leftovers);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -202,9 +202,9 @@ NSArray<SGModRow *> *SGEnvironmentWarningRows(void) {
                                      ^{ tell(@[version()]); })];
     if (withoutAppChanges())
         [rows addObject:SGWarningRow(SGL(@"settings.environment.without_app_changes.title", @"Installed without the app changes"), SGL(@"settings.environment.warning.subtitle", @"Tap for what that does"), ^{ tell(@[appChanges()]); })];
-    NSArray<NSURL *> *leftovers = chromaLeftovers();
+    NSArray<NSURL *> *leftovers = previousTweakLeftovers();
     if (leftovers.count) {
-        SGModRow *row = SGWarningRow(SGL(@"settings.environment.chroma.title", @"Chroma left files behind"), nil, ^{ offerCleanup(NO); });
+        SGModRow *row = SGWarningRow(SGL(@"settings.environment.leftovers.title", @"A previous tweak left files behind"), nil, ^{ offerCleanup(NO); });
         if (sg_leftoverSize) {
             row.subtitle = cleanupSubtitle(sg_leftoverSize);
         } else {
@@ -261,7 +261,7 @@ static void tellProblems(void) {
         [list addObjectsFromArray:installProblems()];
     }
     if (list.count) tell(list);
-    // Chroma's leftovers are offered once, after any problem; the row in Mod Settings stays while they do.
+    // The previous tweak's leftovers are offered once, after any problem; the row in Mod Settings stays while they do.
     if (![store boolForKey:kCleanupOffered]) offerCleanup(YES);
 }
 

@@ -517,16 +517,31 @@ void SGRTimeLabelLit(UILabel *label, BOOL lit) {
     objc_setAssociatedObject(label, &kTimeLitKey, lit ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// Only the views that asked: everything else of the class carrying the override goes straight back out.
+// Only the views that asked: everything else of the class carrying the override goes straight back out. Every key's
+// block, from a copy, so a block may replace or remove its own or another key's.
 static void reportImage(UIImageView *view) {
-    void (^block)(UIImageView *) = objc_getAssociatedObject(view, &kImageObserverKey);
-    if (block) block(view);
+    NSDictionary<NSValue *, void (^)(UIImageView *)> *blocks = [objc_getAssociatedObject(view, &kImageObserverKey) copy];
+    for (void (^block)(UIImageView *) in blocks.allValues) block(view);
 }
 
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) {
+    return SGRObserveImageForKey(view, &kImageObserverKey, changed);
+}
+
+BOOL SGRObserveImageForKey(UIImageView *view, const void *key, void (^changed)(UIImageView *view)) {
     if (![view isKindOfClass:UIImageView.class]) return NO;
-    BOOL first = objc_getAssociatedObject(view, &kImageObserverKey) == nil;
-    objc_setAssociatedObject(view, &kImageObserverKey, changed, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    NSMutableDictionary<NSValue *, void (^)(UIImageView *)> *blocks = objc_getAssociatedObject(view, &kImageObserverKey);
+    NSValue *slot = [NSValue valueWithPointer:key];
+    if (!changed) {
+        [blocks removeObjectForKey:slot];
+        return NO;
+    }
+    BOOL first = blocks == nil;
+    if (first) {
+        blocks = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(view, &kImageObserverKey, blocks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    blocks[slot] = [changed copy];
     BOOL kept = adopt(view, "SGRImageObserved_", ^(Class subclass, Class original) {
         addOverride(subclass, original, @selector(setImage:), ^(UIImageView *self, UIImage *image) {
             struct objc_super parent = {self, original};

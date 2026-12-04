@@ -17,6 +17,7 @@ void SGRSuppress(UIView *view) {}
 BOOL SGRHomeStyleLargeCard(UIView *card) { return NO; }
 void SGRHomeStyleTile(UIView *tile) {}
 void SGRHomeUnstyleTile(UIView *tile) {}
+void SGRHomeContentChanged(UIView *view) {}
 NSString *const SGPlayerTransitionNotification = @"transition";
 BOOL SGEnabled(NSString *key) { return YES; }
 BOOL SGRTabBarMinimized(void) { return minimized; }

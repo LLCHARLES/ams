@@ -330,14 +330,20 @@ BOOL SGFluidClipWrite(NSURL *file, CGImageRef cover, CGSize size) { return write
 
 // PlayerState.publish sends this callback on every accepted report, even when
 // its URI/context/playback key is unchanged and it suppresses DidChange.
-static void reportOnly(void) {
+__weak id<SGPlayerStateObserver> harnessFirstReportObserver;
+static void reportSnapshot(SPTPlayerState *snapshot) {
+    [harnessFirstReportObserver playerStateDidReport:snapshot];
     for (id<SGPlayerStateObserver> observer in observers.allObjects) {
-        if ([observer respondsToSelector:@selector(playerStateDidReport:)]) [observer playerStateDidReport:state];
+        if ([observer respondsToSelector:@selector(playerStateDidReport:)]) [observer playerStateDidReport:snapshot];
     }
 }
+static void reportOnly(void) { reportSnapshot(state); }
+void harnessAcceptState(SPTPlayerState *snapshot) {
+    state = snapshot;
+    reportSnapshot(snapshot);
+}
 void harnessReport(NSString *uri, NSString *title) {
-    state = harnessState(uri, title);
-    reportOnly();
+    harnessReportState(SGPlayerInstance(), harnessState(uri, title));
 }
 // Other lifecycle cases explicitly force a change (including simulated lyric seeks).
 static void report(void) {

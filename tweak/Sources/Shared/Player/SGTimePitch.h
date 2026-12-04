@@ -34,10 +34,11 @@ void SGTimePitchFree(SGTimePitch *unit);
 double SGTimePitchSampleRate(const SGTimePitch *unit);
 UInt32 SGTimePitchChannels(const SGTimePitch *unit);
 
-// Any thread, taking effect with the next buffer (a change of unit waits for SGTimePitchReset, below). Rate
-// 1 is normal speed (0.25...4); semitones up or down.
-void SGTimePitchSetRate(SGTimePitch *unit, float rate);
-void SGTimePitchSetSemitones(SGTimePitch *unit, float semitones);
+// Serialized control writer, excluding render. SGRateUncertain means even the compensating write
+// failed: retire rather than render the unit. Rate 1 is normal speed (0.25...4).
+typedef enum { SGRateApplied, SGRateRejected, SGRateUncertain } SGRateResult;
+SGRateResult SGTimePitchSetRate(SGTimePitch *unit, float rate);
+bool SGTimePitchSetSemitones(SGTimePitch *unit, float semitones);
 
 // Pull mode only: the speed done by resampling (Apple's Varispeed) instead of the time stretch, so a rate
 // over 1 also plays higher, like a record, without the stretch's smearing. Any thread. While following,
@@ -49,10 +50,12 @@ void SGTimePitchSetFollows(SGTimePitch *unit, bool follows);
 // to a unit still holding sound from the last time it ran. True when the rate, the semitones or following
 // set since then call for the other unit: the caller stops rendering, resets and starts again.
 bool SGTimePitchSwitchPending(const SGTimePitch *unit);
+bool SGTimePitchHasVarispeed(const SGTimePitch *unit);
+bool SGTimePitchUsesVarispeed(const SGTimePitch *unit);
 
 // Forgets the sound held, so the next buffer starts over from silence, and picks the unit to render. Only
 // while nothing renders.
-void SGTimePitchReset(SGTimePitch *unit);
+bool SGTimePitchReset(SGTimePitch *unit);
 
 // Pull mode: `frames` frames of output into `data`, float non-interleaved buffers of the unit's channels.
 OSStatus SGTimePitchRender(SGTimePitch *unit, UInt32 frames, AudioBufferList *data);

@@ -15,6 +15,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/AutoMix/AutoMixPreview.h"
@@ -74,8 +75,10 @@ static UIFont *tightFont(UIFontTextStyle style) {
 }
 
 static SGRPlayerQueueStyleKind sg_queueStyle;
+static BOOL sg_djQueue;
 __attribute__((constructor)) static void readQueueStyle(void) {
     if (!SGRedesignedUI()) return;
+    sg_djQueue = SGEnabled(SGKeyDJQueue);
     if (SGInt(SGRKeyPlayerQueueStyle, SGRPlayerQueueStyleSpotify) == SGRPlayerQueueStyleMusic) sg_queueStyle = SGRPlayerQueueStyleMusic;
 }
 
@@ -167,22 +170,21 @@ static SGRQueueGroup *groupOf(NSString *title, NSString *subtitle, NSArray<SPTPl
 // the reported queue's revision, which setQueue:options:loggingParams: sends on with the tracks (parseQueueRevision:),
 // so a move goes against the queue it was made on. Each track keeps its own uid and provider: setQueue: rebuilds them
 // from the SPTPlayerTrack objects themselves, which is why the objects Spotify reported are moved, never new ones.
-static BOOL queueEditable(id queue) {
+static BOOL queueEditable(id queue, id player) {
     static Class options;
     if (!options) options = NSClassFromString(@"SPTCommandOptions");
-    id player = SGPlayerInstance();
     return queue && options && [queue respondsToSelector:@selector(copyWithZone:)] && [queue respondsToSelector:NSSelectorFromString(@"setNextTracks:")]
         && [options instancesRespondToSelector:NSSelectorFromString(@"setOverrideRestrictions:")]
         && [player respondsToSelector:NSSelectorFromString(@"setQueue:options:")];
 }
 
 // Only a reorder sends a queue. Keep its revision; never use the submitted copy as an editable snapshot.
-static void sendMove(id queue, NSArray *next) {
+static void sendMove(id player, id queue, NSArray *next) {
     id copy = [queue copy];
     ((void (*)(id, SEL, NSArray *))objc_msgSend)(copy, NSSelectorFromString(@"setNextTracks:"), next);
     id options = [NSClassFromString(@"SPTCommandOptions") new];
     ((void (*)(id, SEL, BOOL))objc_msgSend)(options, NSSelectorFromString(@"setOverrideRestrictions:"), YES);
-    ((id (*)(id, SEL, id, id))objc_msgSend)(SGPlayerInstance(), NSSelectorFromString(@"setQueue:options:"), copy, options);
+    ((id (*)(id, SEL, id, id))objc_msgSend)(player, NSSelectorFromString(@"setQueue:options:"), copy, options);
 }
 
 static id queueValue(id object, NSString *name) {
@@ -621,9 +623,14 @@ static BOOL queueViewIsVisible(UIView *view) {
 - (void)tableVisibilityChanged;
 @end
 
+static BOOL djOwnsQueue(SPTPlayerState *state) {
+    return sg_djQueue && SGIsDJSession(state);
+}
+
 static NSArray *reportKey(SPTPlayerState *state) {
+    if (djOwnsQueue(state)) return nil;
     id revision = queueValue(state, @"queueRevision");
-    if (!revision || ![SGPlayerInstance() respondsToSelector:@selector(fetchQueue:on:)]) return nil;
+    if (!revision || ![SGPublishedPlayer() respondsToSelector:@selector(fetchQueue:on:)]) return nil;
     NSArray *queueKey = @[queueValue(state, @"playbackId") ?: NSNull.null, revision];
     return @[queueKey, trackIdentity(state.track) ?: SGURIString(state.track.URI) ?: @""];
 }
@@ -706,6 +713,8 @@ typedef NS_ENUM(NSUInteger, SGRQueueDragFinish) {
     NSString *_placedFor;
     // Only the Music page holds an editable snapshot, and only until the next state fallback or edit.
     id _snapshot;
+    id _reportPlayer, _dragPlayer;
+    BOOL _djOwned;
     // A finger is moving a row: the list is not reloaded under it, and the queue Spotify reported meanwhile is shown once
     // it lets go.
     BOOL _reordering;
@@ -1078,6 +1087,18 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
 }
 
 - (void)takeState:(SPTPlayerState *)state {
+    BOOL dj = djOwnsQueue(state);
+    if (state != SGPlayerState()) return;
+    id source = SGPublishedPlayer();
+    if (dj != _djOwned || _reportPlayer != source) {
+        _reportPlayer = source;
+        _djOwned = dj;
+        ++_fetchGeneration;
+        _fetching = _optimisticMove = NO;
+        _reportedKey = _completedKey = nil;
+        _snapshot = nil;
+        [self releaseSubmission];
+    }
     [self noteHistory:statePast(state) current:state.track];
     if (![self queueIsVisible]) {
         [self suspendQueue];
@@ -1302,7 +1323,7 @@ static char kCellBadgeKey;
 
 - (NSArray *)signature {
     return @[@(SGRExplicitBadgeStyleNow()), @(_showsHistory), _showsHistory ? signatureOf(_history) : @[], signatureOf(_current ? @[_current] : @[]),
-             signatureOf(_tracks), _musicStyle ? [self sourcesOf:_tracks] : @[], @(_musicStyle && (_optimisticMove || queueEditable(_snapshot)))];
+             signatureOf(_tracks), _musicStyle ? [self sourcesOf:_tracks] : @[], @(_musicStyle && (_optimisticMove || queueEditable(_snapshot, _reportPlayer)))];
 }
 
 // The sheet's three sections: History, Now Playing and Up Next, the last under its own heading.
@@ -1903,7 +1924,7 @@ static const CGFloat kSnapDistance = 200;
         [self suspendQueue];
         return;
     }
-    id<SGRQueuePlayer> player = SGPlayerInstance();
+    id<SGRQueuePlayer> player = _reportPlayer;
     if (![player respondsToSelector:@selector(fetchQueue:on:)]) {
         [self restorePlayerStateRetrying:NO];
         return;
@@ -1930,6 +1951,7 @@ static const CGFloat kSnapDistance = 200;
             SGLog(@"redesign queue: read %tu after %.0f ms: %@", generation, (CACurrentMediaTime() - asked) * 1000, disposition);
         };
         if (generation != self->_fetchGeneration || !self->_fetching) { logRead(@"stale generation"); return; }
+        if ((id)player != SGPublishedPlayer()) { [self takeState:SGPlayerState()]; return; }
         if (![self queueIsVisible]) { logRead(@"not visible"); [self suspendQueue]; return; }
         self->_fetching = NO;
         if (self->_reportedKey != reported) {
@@ -2342,7 +2364,7 @@ static const CGFloat kMusicHistoryGap = 25;
 
 - (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path {
     SGRQueueGroup *group = [self groupAt:path.section];
-    return _musicStyle && !_returning && group.upcoming && group.tracks.count > 1 && (_optimisticMove || queueEditable(_snapshot));
+    return _musicStyle && !_returning && group.upcoming && group.tracks.count > 1 && (_optimisticMove || queueEditable(_snapshot, _reportPlayer));
 }
 
 // Only rows that move take the table's editing mode: their grip, no indent and no delete button.
@@ -2380,6 +2402,7 @@ static const CGFloat kMusicHistoryGap = 25;
     _reordering = YES;
     _dragSource = path;
     _dragSnapshot = _snapshot;
+    _dragPlayer = _reportPlayer;
     [self lift:[table cellForRowAtIndexPath:path]];
 }
 
@@ -2449,6 +2472,7 @@ static const CGFloat kMusicHistoryGap = 25;
     _reordering = NO;
     _dragSource = _dragDestination = nil;
     _dragSnapshot = nil;
+    _dragPlayer = nil;
     _lifted.backgroundView = nil;
     _lifted = nil;
     // UIKit can have moved a row even though the snapshot changed and no command was sent.
@@ -2513,7 +2537,8 @@ static const CGFloat kMusicHistoryGap = 25;
     if (![_dragSource isEqual:from]) return;
     _dragDestination = to;
     if (!_dragSnapshot || _snapshot != _dragSnapshot || _heldShow ||
-        ![_reportedKey isEqual:reportKey(SGPlayerState())] || !queueEditable(_snapshot)) return;
+        _dragPlayer != SGPublishedPlayer() || _dragPlayer != _reportPlayer ||
+        ![_reportedKey isEqual:reportKey(SGPlayerState())] || !queueEditable(_snapshot, _dragPlayer)) return;
     if ([from isEqual:to] || from.section != to.section) return;
     SGRQueueGroup *group = [self groupAt:from.section];
     NSMutableArray<SPTPlayerTrack *> *tracks = [group.tracks mutableCopy];
@@ -2551,7 +2576,7 @@ static const CGFloat kMusicHistoryGap = 25;
     NSUInteger generation = _fetchGeneration;
     CFTimeInterval sendStart = CACurrentMediaTime();
     NSUInteger drag = _dragGeneration;
-    sendMove(snapshot, next);
+    sendMove(_dragPlayer, snapshot, next);
     SGLog(@"redesign queue: drag %tu sent %lu songs to come, setQueue took %.0f ms", drag, (unsigned long)next.count,
           (CACurrentMediaTime() - sendStart) * 1000);
     // A queue command can be rejected without changing the reported revision. Reconcile from a fresh

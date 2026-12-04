@@ -23,7 +23,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Home.h"
 
-static char kTitleKey, kShowAllKey, kHeldKey, kTriesKey, kAskedKey, kChevronKey, kTapKey;
+static char kTitleKey, kShowAllKey, kHeldKey, kTriesKey, kAskedKey, kChevronKey, kTapKey, kInfoKey, kInSongDNAKey;
 
 // How often a heading with no title yet is looked at again.
 static const NSUInteger kTries = 3;
@@ -104,9 +104,40 @@ static UILabel *titleLabelIn(UIView *button, UILabel *mine) {
     return title;
 }
 
+// SongDNA's section headings (Covers, Samples...) carry an info button (id=Encore.Button.Tertiary, "About SongDNA")
+// that Spotify lays out right after its own label. The title here is larger and wider than that label, so the
+// button sat on the end of it. It is moved by the difference, as a transform, which Spotify's layout never writes, so
+// it stays the title's right neighbour whatever the title says.
+static BOOL inSongDNA(UIView *heading) {
+    NSNumber *known = objc_getAssociatedObject(heading, &kInSongDNAKey);
+    if (known) return known.boolValue;
+    if (!heading.window) return NO;
+    BOOL found = NO;
+    for (UIResponder *r = heading; r && !found; r = r.nextResponder) {
+        found = [NSStringFromClass(r.class) containsString:@"SongDNA"];
+    }
+    objc_setAssociatedObject(heading, &kInSongDNAKey, @(found), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return found;
+}
+
+// The button goes past the end of `mine`, and of `chevron` while it shows; nil `theirs` puts it back where Spotify
+// lays it.
+static void keepInfoBesideTitle(UIView *heading, UILabel *theirs, UILabel *mine, UIView *chevron) {
+    if (!inSongDNA(heading)) return;
+    UIView *info = SGRFindByIdentifier(heading, @"Encore.Button.Tertiary", &kInfoKey);
+    if (!info) return;
+    CGFloat trailing = ceil([mine sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width);
+    if (chevron) trailing += kChevronGap + chevron.intrinsicContentSize.width;
+    CGFloat shift = theirs ? MAX(0, trailing - theirs.bounds.size.width) : 0;
+    CGAffineTransform move = CGAffineTransformMakeTranslation(shift, 0);
+    if (!CGAffineTransformEqualToTransform(info.transform, move)) info.transform = move;
+}
+
 static void restyle(UIView *button) {
     UIView *heading = headingAround(button);
     if (!heading) return;
+    // What the heading names may have changed over the shelf's cards, the cell kept where it is (HomeHeader.x).
+    SGRHomeContentChanged(heading);
     // The heading names the shelf (HomeShelves.m). The page's list may have sized the shelf before the heading
     // was in; one switched off, or the one Top picks is to draw, is then measured again now that it is known. The
     // large shelf's heading goes with the band above its cards, unless Show Top picks heading is on (HomeTopPicks.x).
@@ -129,6 +160,7 @@ static void restyle(UIView *button) {
         ((UIGestureRecognizer *)objc_getAssociatedObject(heading, &kTapKey)).enabled = NO;
         if (held.constraints) [NSLayoutConstraint deactivateConstraints:held.constraints];
         objc_setAssociatedObject(button, &kHeldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        keepInfoBesideTitle(heading, nil, nil, nil);
         return;
     }
     if (!mine) {
@@ -194,6 +226,7 @@ static void restyle(UIView *button) {
         static dispatch_once_t once;
         dispatch_once(&once, ^{ SGLog(@"redesign home: heading \"%@\" %.0fpt drawn at %.0fpt, held on Spotify's label", theirs.text, theirs.font.pointSize, font.pointSize); });
     }
+    keepInfoBesideTitle(heading, theirs, mine, offered ? chevron : nil);
 }
 
 // Looks again once the layout has settled, while the heading has no label with text to hold the title on.

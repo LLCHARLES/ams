@@ -1,7 +1,7 @@
 // Playlist redesign: the artwork field behind the whole page, and what the switch forces.
 //
 // Tree (trees/clean/playlist/02.txt:23 and :1096): FTPViewController's view holds the list
-// (ListUXPlatform_FreeTierPlaylistImpl.FTPTouchCancellingCollectionView, id=SPTFreeTierPlaylistTableView,
+// (FTPTouchCancellingCollectionView, called FTPPlaylistCollectionView on 9.2.4, id=SPTFreeTierPlaylistTableView,
 // the size of the window) and, after it and so over it, the header (id=PL.Header). Neither scrolls the
 // other: the list keeps its frame and the header's y runs from -134 at rest to -529 scrolled, so a field
 // put behind both stays still while the cover at the top of the header slides up over it -- which is what
@@ -85,7 +85,8 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 // bottom of some playlists (This Is ...): Spotify mounts it as a plain UICollectionViewCell straight into the
 // list, outside visibleCells, where nothing else clears it and it sat on a black strip. Only the plain class:
 // the track cells are subclasses, which PlaylistRows.x already clears.
-%hook _TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView
+%group PlaylistList
+%hook SGRPlaylistList
 - (void)layoutSubviews {
     %orig;
     UIScrollView *list = (UIScrollView *)self;
@@ -96,6 +97,7 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 }
 %end
 
+%end
 // That page's list is an SPTTableView painted the base surface from its own pass, like the one above. Every
 // list of the app is one, so it is told by its identifier first.
 %hook SPTTableView
@@ -125,10 +127,16 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
         @"ios-feature-freetierplaylist.pin_curation_actions": @NO,
     });
     if (!SGRedesignedUI()) return;
+    Class list = NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView")
+              ?: NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
+    if (list) {
+        %init(PlaylistList, SGRPlaylistList = list);
+    } else {
+        SGLog(@"redesign playlist: no compatible playlist collection view");
+    }
     %init;
     SGRequireClasses(@[
         @"_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController",
-        @"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView",
         @"_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController",
         @"SPTTableView",
     ]);

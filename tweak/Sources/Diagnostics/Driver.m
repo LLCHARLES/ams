@@ -886,7 +886,7 @@ static NSDictionary<NSString *, SGCommand> *commands(void) {
                 NSString *key = p[@"key"];
                 if (![key hasPrefix:@"spotifyglass."]) fail(@"pref takes --key spotifyglass.<name>");
                 // USB discovery is the only private read (serve rejects it on the tailnet).
-                if ((SGPrivatePreferenceKey(key) || [key isEqual:@"spotifyglass.wireguard"] ||
+                if ((SGPrivatePreferenceKey(key) || [key isEqual:@"spotifyglass.wireguard"] || [key isEqual:@"spotifyglass.djqueue.session"] ||
                      [key isEqual:SGKeyLyricsOpenAIBaseURL] || [key isEqual:SGKeySponsorBlockServer]) &&
                     !([key isEqual:SGKeyDriverToken] && !p[@"remove"] && !p[@"text"] && !p[@"value"]))
                     fail(@"private preference");

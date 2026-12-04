@@ -5,6 +5,7 @@
 
 // The value either look stores for a tab whose icon is an SF Symbol.
 extern NSString *const SGTabIconSetSymbols;
+UIImage *SGSymbolImage(NSString *name);
 
 // The icon drawn the way the bar draws Spotify's own: an Encore glyph by its SPTEncoreIcon class method,
 // or an SF Symbol at Encore's visual size (19 pt semibold) in `color`. A symbol name that does not

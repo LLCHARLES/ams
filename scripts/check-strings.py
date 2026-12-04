@@ -177,7 +177,7 @@ def source_files():
     for root in (SOURCES, PIXIE_SOURCES):
         for base, _, names in os.walk(root):
             for name in names:
-                if name.endswith(('.m', '.x', '.xm', '.mm')):
+                if name.endswith(('.m', '.x', '.xm', '.mm', '.inc')):
                     yield os.path.join(base, name)
 
 def scan_sources():

@@ -13,13 +13,15 @@
 // music modes are built from. So on a Free account the field came in behind Spotify's own header, controls
 // and footer.
 //
-// While the redesign runs, the Reinvented Free mode declines, and the track falls to NowPlayingMusicFreeMode:
+// The redesign makes the Reinvented Free mode decline, or, with only the service API, leaves that service
+// unloaded and consumes its matching unloads. Either way the track falls to NowPlayingMusicFreeMode:
 // still Spotify's player for a Free account, with its controls and its limits, laid out by the units the
 // redesign styles. Nothing about the account changes, and a Premium account never reaches either mode.
 // Read from the binary only (the selectors and identifiers above); no Free account's player has been
 // recorded in trees/clean/.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Shared/WireGuard/SGWGABI.h"
 
 %hook _TtC32ReinventFree_ReinventFreeNpvImpl26NowPlayingReinventFreeMode
 - (BOOL)isActiveFor:(id)playerState productState:(id)productState {
@@ -30,8 +32,40 @@
 }
 %end
 
+static char kSkippedLoad;
+%group FreeService
+%hook _TtC32ReinventFree_ReinventFreeNpvImpl22ReinventFreeNpvService
+- (void)load {
+    @synchronized (self) {
+        NSUInteger count = [objc_getAssociatedObject(self, &kSkippedLoad) unsignedIntegerValue];
+        objc_setAssociatedObject(self, &kSkippedLoad, @(count + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+- (void)unload {
+    @synchronized (self) {
+        NSUInteger count = [objc_getAssociatedObject(self, &kSkippedLoad) unsignedIntegerValue];
+        if (count) {
+            objc_setAssociatedObject(self, &kSkippedLoad, count == 1 ? nil : @(count - 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+    }
+    %orig;
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
-    %init;
-    SGRequireClasses(@[@"_TtC32ReinventFree_ReinventFreeNpvImpl26NowPlayingReinventFreeMode"]);
+    Class mode = NSClassFromString(@"_TtC32ReinventFree_ReinventFreeNpvImpl26NowPlayingReinventFreeMode");
+    if (SGWGMethodMatches(class_getInstanceMethod(mode, @selector(isActiveFor:productState:)), @encode(BOOL), @[@"@", @"@"])) {
+        %init;
+        return;
+    }
+    Class service = NSClassFromString(@"_TtC32ReinventFree_ReinventFreeNpvImpl22ReinventFreeNpvService");
+    if (SGWGMethodMatches(class_getInstanceMethod(service, @selector(load)), "v", @[]) &&
+        SGWGMethodMatches(class_getInstanceMethod(service, @selector(unload)), "v", @[])) {
+        %init(FreeService);
+    } else {
+        SGLog(@"redesign player: no compatible Reinvented Free mode or service");
+    }
 }

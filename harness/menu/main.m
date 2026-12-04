@@ -40,10 +40,12 @@ BOOL SGPlayerSpeedAllowed(void) { return sg_speedAllowed; }
 void SGSetPlayerSpeed(double speed) { sg_speed = speed; NSLog(@"[harness] speed %.2f", speed); }
 float SGPlayerPitch(void) { return sg_pitch; }
 void SGSetPlayerPitch(float semitones) { sg_pitch = semitones; NSLog(@"[harness] pitch %.0f", semitones); }
+void SGPlayerEditSpeed(double speed) { SGSetPlayerSpeed(speed); }
+void SGPlayerEditPitch(float pitch) { SGSetPlayerPitch(pitch); }
 BOOL SGPlayerPitchAvailable(void) { return YES; }
 static BOOL sg_follows = YES;
 BOOL SGPlayerPitchFollowsSpeed(void) { return sg_follows; }
-void SGSetPlayerPitchFollowsSpeed(BOOL follows) { sg_follows = follows; NSLog(@"[harness] pitch follows speed %d", follows); }
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) { sg_follows = follows; NSLog(@"[harness] pitch follows speed %d", follows); return YES; }
 static BOOL sg_animated;
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"animated"]; }
 BOOL SGPlayerMenuAnimatedArtwork(void) { return sg_animated; }

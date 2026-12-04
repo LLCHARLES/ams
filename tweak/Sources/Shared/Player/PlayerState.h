@@ -48,6 +48,15 @@ id SGPlayerInstance(void);
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer);
 // The last state reported, nil before the player has reported one.
 SPTPlayerState *SGPlayerState(void);
+void SGSetPlayerStateLens(SPTPlayerState *(*lens)(id source, SPTPlayerState *));
+uint64_t SGPlayerPublicationSerial(void);
+uint64_t SGPlayerPublishedSourceEpoch(void);
+void SGPlayerProjectionChanged(void);
+void SGRetellPlayerState(void);
+// Main thread. The source of that publication, nil for an unidentified player.
+id<SPTPlayer> SGPublishedPlayer(void);
+// Main thread. A superseded callback cannot claim the latest player, even for a reused snapshot.
+BOOL SGCurrentPlayerPublication(SPTPlayerState *snapshot, id<SPTPlayer> *source);
 // Main thread. NO also before Connect has reported its playback location.
 BOOL SGPlayerPlaybackIsLocal(void);
 // NO until Connect has reported a manager; an unknown location is not a remote session.

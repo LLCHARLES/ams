@@ -1,12 +1,25 @@
 #import "SpeedPitchSongs.h"
 #import "SpeedPitch.h"
 #import "SpeedPitchEvents.h"
+#import "Core/SGPrefs.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <math.h>
 
 NSNotificationName const SGSpeedPitchSongDidChange = @"spotifyglass.speedPitch.songDidChange";
 static const NSUInteger kMaximumSongs = 200;
 static const NSTimeInterval kWriteDelaySeconds = 0.5;
+static NSString *const kRateKey = @"spotifyglass.speed.savedRate", *const kPitchKey = @"spotifyglass.speed.savedPitch";
+
+static void clearSavedSliders(NSUserDefaults *defaults) {
+    for (NSString *key in @[kRateKey, kPitchKey])
+        if ([defaults objectForKey:key]) [defaults removeObjectForKey:key];
+}
+
+static BOOL sliderValue(NSString *control, id value) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
+    double n = [value doubleValue];
+    return isfinite(n) && ([control isEqual:@"speed"] ? (n >= 0.5 && n <= 2) : fabs(n) <= 12);
+}
 
 NSString *SGSpeedPitchSongIdentifier(NSString *uri) {
     if (![uri isKindOfClass:NSString.class] || !uri.length) return nil;
@@ -41,8 +54,8 @@ static BOOL validValues(id record, BOOL partial) {
         ++controls;
     }
     if (!controls || (partial && controls != [record count])) return NO;
-    return (!record[@"speed"] || ([record[@"speed"] doubleValue] >= 0.5 && [record[@"speed"] doubleValue] <= 2))
-        && (!record[@"pitch"] || fabs([record[@"pitch"] doubleValue]) <= 12)
+    return (!record[@"speed"] || sliderValue(@"speed", record[@"speed"]))
+        && (!record[@"pitch"] || sliderValue(@"pitch", record[@"pitch"]))
         && (!record[@"follows"] || [record[@"follows"] doubleValue] == 0 || [record[@"follows"] doubleValue] == 1)
         && (!record[@"reverb"] || ([record[@"reverb"] doubleValue] >= 0 && [record[@"reverb"] doubleValue] <= 100));
 }
@@ -57,7 +70,9 @@ static BOOL validRecord(id record) {
     NSMutableDictionary<NSString *, NSDictionary *> *_records;
     NSString *_song;
     NSDictionary *_before;
-    NSNumber *_pendingSpeed, *_pendingPitch;
+    NSNumber *_pendingSpeed, *_pendingPitch, *_pendingFollows, *_globalSpeed, *_globalPitch;
+    NSNumber *_holdBase;
+    BOOL _holding;
     NSUInteger _generation;
     BOOL _applying, _dirty, _reported, _restoring;
 }
@@ -76,22 +91,57 @@ static BOOL validRecord(id record) {
     [self trim];
     id baseline = [defaults objectForKey:SGKeySpeedPitchBaseline];
     if (validValues(baseline, YES)) _before = [baseline copy];
+    if ([self remembers]) {
+        id rate = [defaults objectForKey:kRateKey], pitch = [defaults objectForKey:kPitchKey];
+        if (sliderValue(@"speed", rate)) _globalSpeed = rate;
+        if (sliderValue(@"pitch", pitch)) _globalPitch = pitch;
+    } else [self rememberChanged:NO];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(outputReady:)
+        name:SGSpeedPitchOutputReady object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reverbChanged:)
         name:SGSpeedPitchReverbDidChange object:nil];
     return self;
 }
 
 - (void)reverbChanged:(NSNotification *)notification {
-    [self valuesChanged:@"reverb"];
+    if (NSThread.isMainThread) [self valuesChanged:@"reverb"];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self valuesChanged:@"reverb"]; });
+}
+
+- (void)outputReady:(NSNotification *)notification {
+    [self applyPending];
+}
+
+- (BOOL)remembers {
+    return [_defaults objectForKey:SGKeyRememberSpeedPitch] ? [_defaults boolForKey:SGKeyRememberSpeedPitch] : ![_defaults boolForKey:SGKeyStock];
+}
+
+- (void)rememberChanged:(BOOL)on {
+    if (on) return; // Only a slider or reset supplies a value, never the current output.
+    clearSavedSliders(_defaults);
+    _globalSpeed = _globalPitch = nil;
+}
+
+- (void)edit:(NSString *)control value:(NSNumber *)value {
+    if (!sliderValue(control, value)) return;
+    BOOL speed = [control isEqualToString:@"speed"];
+    if (!(speed ? SGTrySetPlayerSpeed(value.doubleValue) : SGAcceptManualPlayerPitch(value.floatValue))) return;
+    if (speed) _holdBase = _holding ? value : nil;
+    [self valuesChanged:control];
+    NSString *key = speed ? kRateKey : kPitchKey;
+    if (!self.kept && [self remembers]) {
+        id saved = [_defaults objectForKey:key];
+        if (!sliderValue(control, saved) || ![value isEqual:saved]) [_defaults setObject:value forKey:key];
+    }
 }
 
 - (BOOL)hasSong { return _song != nil; }
 - (BOOL)kept { return _song && _records[_song] != nil; }
 
 - (NSDictionary *)values {
-    return @{@"speed": _pendingSpeed ?: @(SGPlayerSpeed()),
-             @"pitch": _pendingPitch ?: @(SGPlayerPitch()),
-             @"follows": @(SGPlayerPitchFollowsSpeed()), @"reverb": @(SGPlayerReverb())};
+    return @{@"speed": _pendingSpeed ?: _globalSpeed ?: _holdBase ?: @(SGPlayerSpeed()),
+             @"pitch": _pendingPitch ?: _globalPitch ?: @(SGPlayerPitch()),
+             @"follows": _pendingFollows ?: @(SGPlayerPitchFollowsSpeed()), @"reverb": @(SGPlayerReverb())};
 }
 
 - (void)storeBaseline:(NSDictionary *)baseline {
@@ -112,9 +162,8 @@ static BOOL validRecord(id record) {
 - (void)finishRestoring {
     if (!_restoring) return;
     NSMutableDictionary *remaining = [_before mutableCopy];
-    // Reverb and pitch-follow restore synchronously. Keep only controls still waiting for admission.
     [remaining removeObjectForKey:@"reverb"];
-    [remaining removeObjectForKey:@"follows"];
+    if (!_pendingFollows) [remaining removeObjectForKey:@"follows"];
     if (!_pendingSpeed) [remaining removeObjectForKey:@"speed"];
     if (!_pendingPitch) [remaining removeObjectForKey:@"pitch"];
     [self storeBaseline:remaining];
@@ -123,16 +172,38 @@ static BOOL validRecord(id record) {
 
 - (void)applyPending {
     _applying = YES;
-    if (_pendingSpeed && SGPlayerSpeedAllowed()) {
-        SGSetPlayerSpeed(_pendingSpeed.doubleValue);
-        _pendingSpeed = nil;
+    if (_pendingSpeed) _globalSpeed = nil;
+    if (_pendingPitch) _globalPitch = nil;
+    NSNumber *speed = (_reported ? _pendingSpeed ?: _globalSpeed : nil) ?: _holdBase;
+    NSNumber *pitch = _reported ? _pendingPitch ?: _globalPitch : nil;
+    BOOL followsApplied = _pendingFollows && SGSetPlayerPitchFollowsSpeed(_pendingFollows.boolValue);
+    if (followsApplied) _pendingFollows = nil;
+    BOOL rateApplied = !_holding && speed && SGTrySetPlayerSpeed(speed.doubleValue);
+    BOOL pitchApplied = pitch && SGTrySetPlayerPitch(pitch.floatValue);
+    if (rateApplied) {
+        _holdBase = nil;
+        if (_reported) _pendingSpeed = _globalSpeed = nil;
     }
-    if (_pendingPitch && SGPlayerPitchAvailable()) {
-        SGSetPlayerPitch(_pendingPitch.floatValue);
-        _pendingPitch = nil;
-    }
+    if (pitchApplied) _pendingPitch = _globalPitch = nil;
     _applying = NO;
     [self finishRestoring];
+    if (rateApplied || pitchApplied || followsApplied)
+        [NSNotificationCenter.defaultCenter postNotificationName:SGSpeedPitchDidRestore object:self];
+}
+
+- (BOOL)beginHold:(double)speed {
+    if (_holding) return NO;
+    NSNumber *base = _holdBase ?: @(SGPlayerSpeed());
+    if (!SGTrySetPlayerSpeed(speed)) return NO;
+    _holding = YES;
+    _holdBase = base;
+    return YES;
+}
+
+- (void)endHold {
+    if (!_holding) return;
+    _holding = NO;
+    [self applyPending];
 }
 
 - (void)applyValues:(NSDictionary *)values {
@@ -140,7 +211,7 @@ static BOOL validRecord(id record) {
     _pendingSpeed = values[@"speed"];
     _pendingPitch = values[@"pitch"];
     // Keep admission and DSP topology in their existing owners. Only control-side setters run here.
-    if (values[@"follows"]) SGSetPlayerPitchFollowsSpeed([values[@"follows"] boolValue]);
+    _pendingFollows = values[@"follows"];
     if (values[@"reverb"]) SGPlayerSetReverb([values[@"reverb"] floatValue]);
     [self applyPending];
     _applying = NO;
@@ -162,8 +233,11 @@ static BOOL validRecord(id record) {
         } else if (_before) {
             _restoring = YES;
             [self applyValues:_before];
+        } else {
+            [self applyPending];
         }
         [NSNotificationCenter.defaultCenter postNotificationName:SGSpeedPitchSongDidChange object:self];
+        return;
     }
     // A track may be reported before Spotify admits an output. Retry only the unavailable controls
     // on subsequent main-thread reports; never rewrite the saved record with the unapplied values.
@@ -216,8 +290,9 @@ static BOOL validRecord(id record) {
 - (void)valuesChanged:(NSString *)control {
     if (_applying) return;
     // A successful user setter supersedes a value waiting for an output.
-    if ([control isEqualToString:@"speed"]) _pendingSpeed = nil;
-    if ([control isEqualToString:@"pitch"]) _pendingPitch = nil;
+    if ([control isEqualToString:@"speed"]) _pendingSpeed = _globalSpeed = nil;
+    if ([control isEqualToString:@"pitch"]) _pendingPitch = _globalPitch = nil;
+    if ([control isEqualToString:@"follows"]) _pendingFollows = nil;
     if (!self.kept && control && _before[control]) {
         NSMutableDictionary *remaining = [_before mutableCopy];
         [remaining removeObjectForKey:control];
@@ -226,9 +301,12 @@ static BOOL validRecord(id record) {
     [self finishRestoring];
     if (!self.kept) return;
     NSMutableDictionary *saved = [_records[_song] mutableCopy];
-    [saved removeObjectForKey:@"timestamp"];
-    if ([saved isEqual:[self values]]) return;
-    [self recordValues];
+    NSNumber *value = [self values][control];
+    if ([saved[control] isEqual:value]) return;
+    saved[control] = value;
+    saved[@"timestamp"] = @(NSDate.date.timeIntervalSince1970);
+    _records[_song] = saved;
+    _dirty = YES;
     NSUInteger generation = ++_generation;
     __weak SGSpeedPitchSongs *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kWriteDelaySeconds * NSEC_PER_SEC)),
@@ -254,3 +332,11 @@ BOOL SGPlayerSongCanKeep(void) { return sg_songs.hasSong; }
 BOOL SGPlayerSongKept(void) { return sg_songs.kept; }
 void SGPlayerSongSetKept(BOOL kept) { [sg_songs setKept:kept]; }
 void SGSpeedPitchSongValuesChanged(NSString *control) { [sg_songs valuesChanged:control]; }
+void SGPlayerEditSpeed(double speed) { [sg_songs edit:@"speed" value:@(speed)]; }
+void SGPlayerEditPitch(float pitch) { [sg_songs edit:@"pitch" value:@(pitch)]; }
+BOOL SGPlayerBeginSpeedHold(double speed) { return [sg_songs beginHold:speed]; }
+void SGPlayerEndSpeedHold(void) { [sg_songs endHold]; }
+void SGPlayerRememberSpeedPitchChanged(BOOL on) {
+    if (sg_songs) [sg_songs rememberChanged:on];
+    else if (!on) clearSavedSliders(NSUserDefaults.standardUserDefaults);
+}

@@ -84,6 +84,8 @@ UIImageView *SGRHeaderArtworkIn(UIView *root) { return nil; }
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) { return NO; }
 void SGRBlankView(UIView *view) {}
 SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *more) { return nil; }
+// Album/AlbumField.x: the page is in no navigation controller here.
+void SGRClearPageNavigationBar(UIView *view) {}
 
 // Artist/ArtistFollow.x and ArtistSections.x.
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void)) { return NO; }

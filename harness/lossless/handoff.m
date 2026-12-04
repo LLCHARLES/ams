@@ -18,6 +18,18 @@ static float expectedFirst;
 static BOOL replacedBlock;
 static AudioUnit output, mixer, converter;
 static uint64_t stallEpoch, stallSelected;
+static atomic_bool sawMutedReplacement, heardAfterMute;
+static uint64_t djToken;
+static void monitorDJ(AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data) {
+    if (!replacedBlock) return;
+    BOOL silent = YES;
+    for (UInt32 b = 0; b < data->mNumberBuffers; ++b) {
+        const unsigned char *bytes = data->mBuffers[b].mData;
+        for (UInt32 i = 0; i < data->mBuffers[b].mDataByteSize; ++i) if (bytes[i]) { silent = NO; break; }
+    }
+    if (silent && (*flags & kAudioUnitRenderAction_OutputIsSilence)) atomic_store(&sawMutedReplacement,true);
+    if (!silent && atomic_load(&sawMutedReplacement)) atomic_store(&heardAfterMute,true);
+}
 
 static void expect(BOOL ok, const char *name) {
     printf("%s %s\n", ok ? "PASS" : "FAIL", name); fflush(stdout);
@@ -206,14 +218,20 @@ static void realTests(void) {
     later(1.2,^{
         expect(atomic_load(&selected)>0,"replacement runs with no Sing stage registered");
         SGPlayerSetStage(stage);
+        SGPlayerSetOutputProcessing(NULL,monitorDJ);
+        djToken = SGPlayerArmDJMute(2);
     });
     later(2.0,^{
         expect(atomic_load(&stageFrames)>0,"existing stage receives replacement PCM");
+        expect(atomic_load(&sawMutedReplacement),"final output silent while replacement and stage advance");
+        SGPlayerEndDJMute(djToken);
         expect(atomic_load(&badSamples)==0,"source waveform and native advancement agree");
         SGSetPlayerSpeed(1.5);
     });
     later(2.8,^{
         expect(atomic_load(&badSamples)==0,"speed processing pulls the same source before the stage");
+        expect(atomic_load(&heardAfterMute),"replacement audible after transition release");
+        SGPlayerSetOutputProcessing(NULL,NULL);
         SGSetPlayerSpeed(1);
         SGPCMReplacementCancel();
         later(0.1,^{

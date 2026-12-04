@@ -41,7 +41,7 @@ static char kSearchKey;
     NSArray<SGSettingsHit *> *_recents;   // the recent places the rows read so far hold
     UILabel *_none;
     id _defaultsObserver;
-    UIViewController *_destination;
+    SGSettingsHit *_selection;
 }
 
 - (instancetype)init {
@@ -220,29 +220,30 @@ static char kSearchKey;
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     SGSettingsHit *hit = (path.section == 0 ? _recents : _hits)[(NSUInteger)path.row];
-    SGModPage *owner = self.owner;
     // A row whose place says nothing (its page or the row has no name) opens all the same, it is just not remembered.
     [_index rememberPlace:hit.place];
-    UIViewController *page = hit.open ? hit.open() : nil;
-    if (!page) {
-        // A row of the searched page itself: the results go, and the row is shown where it is.
-        UISearchController *search = objc_getAssociatedObject(owner, &kSearchKey);
-        search.active = NO;
-        [owner revealRowTitled:hit.title];
-        return;
-    }
-    if (!hit.opens && [page isKindOfClass:SGModPage.class]) [(SGModPage *)page revealRowTitled:hit.title];
-    // Deactivation starts a dismissal even without animation. Pushing during it is rejected by the navigation
-    // controller, so every destination waits for UIKit to finish taking the search off the stack.
-    _destination = page;
+    _selection = hit;
     UISearchController *search = self.search;
     [UIView performWithoutAnimation:^{ search.active = NO; }];
 }
 
+- (void)willPresentSearchController:(UISearchController *)search {
+    _selection = nil;
+}
+
 - (void)didDismissSearchController:(UISearchController *)search {
-    UIViewController *page = _destination;
-    _destination = nil;
-    if (page) SGShowPage(self.owner,page);
+    SGSettingsHit *hit = _selection;
+    _selection = nil;
+    SGModPage *owner = self.owner;
+    UINavigationController *nav = owner.navigationController;
+    if (!hit || search.active || (nav ? nav.topViewController != owner : !owner.viewIfLoaded.window)) return;
+    UIViewController *page = hit.open ? hit.open() : nil;
+    if (!page) {
+        [owner revealRowTitled:hit.title];
+        return;
+    }
+    if (!hit.opens && [page isKindOfClass:SGModPage.class]) [(SGModPage *)page revealRowTitled:hit.title];
+    SGShowPage(owner, page);
 }
 
 @end

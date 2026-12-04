@@ -39,6 +39,9 @@ float SGPlayerReverb(void) { return reverb; }
 BOOL SGPlayerPitchFollowsSpeed(void) { return follows; }
 BOOL SGPlayerSpeedAllowed(void) { return admitted; }
 BOOL SGPlayerPitchAvailable(void) { return admitted; }
+BOOL SGTrySetPlayerSpeed(double value) { if (admitted) speed = value; return admitted; }
+BOOL SGTrySetPlayerPitch(float value) { if (admitted) pitch = value; return admitted; }
+BOOL SGAcceptManualPlayerPitch(float value) { return SGTrySetPlayerPitch(value); }
 void SGSetPlayerSpeed(double value) {
     if (!admitted) return;
     speed = value;
@@ -49,9 +52,10 @@ void SGSetPlayerPitch(float value) {
     pitch = value;
     [owner valuesChanged:@"pitch"];
 }
-void SGSetPlayerPitchFollowsSpeed(BOOL value) {
+BOOL SGSetPlayerPitchFollowsSpeed(BOOL value) {
     follows = value;
     [owner valuesChanged:@"follows"];
+    return YES;
 }
 void SGPlayerSetReverb(float value) {
     reverb = value;

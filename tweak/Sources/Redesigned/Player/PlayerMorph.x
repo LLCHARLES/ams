@@ -318,6 +318,8 @@ static CGFloat screenRadius(void) {
 // transition is no longer interactive and the player has no animation left and holds still a few frames.
 static const CFTimeInterval kGiveUp = 0.9;   // ticking with no move this long; UIKit's whole presentation runs about 0.5 s
 static const float kCloseSpeed = 1.5;         // how much faster than Spotify's a close it runs on its own plays
+static const CGFloat kDepartedProgress = 0.05; // the player has left the bar once this far up
+static const CGFloat kAtRestPt = 1.5;          // the player is back at the bar within this of its rest
 
 @interface SGRMorphFollower : NSObject <SGRMorphEnding>
 @property (nonatomic, strong) SGRPlayerMorph *morph;
@@ -329,6 +331,7 @@ static const float kCloseSpeed = 1.5;         // how much faster than Spotify's 
 @property (nonatomic) CFTimeInterval settledSince;   // when it last moved or was driven by a finger, or began
 @property (nonatomic) CFTimeInterval lastTick;
 @property (nonatomic) BOOL sped;                     // the container's layer runs at kCloseSpeed until let go
+@property (nonatomic) BOOL departed;                 // the player has been seen away from the bar
 @end
 
 // The container's clock runs at `speed` from now on, continuing from where its animations are.
@@ -351,10 +354,15 @@ static void runAtSpeed(CALayer *layer, float speed) {
     CGFloat rest = self.morph.restY > 0 ? self.morph.restY : container.bounds.size.height;
     // An open's first frame has no presentation layer yet and its model already holds the end; Spotify starts it at the bar.
     CGFloat y = drawn ? drawn.frame.origin.y : rest;
-    [self.morph apply:rest > 0 ? MIN(1, MAX(0, 1 - y / rest)) : 1];
+    CGFloat t = rest > 0 ? MIN(1, MAX(0, 1 - y / rest)) : 1;
+    [self.morph apply:t];
     BOOL interactive = self.context.isInteractive;
     BOOL moved = fabs(y - self.lastY) > 0.5;
-    BOOL moving = overlay.layer.animationKeys.count > 0 || moved || interactive;
+    // A cancelled interactive open can leave a completed UIKit animation key on the player after it is back at the bar,
+    // which is not motion. Only once the player has left the bar: an open's first frames sit there too, easing out.
+    if (t > kDepartedProgress) self.departed = YES;
+    BOOL atRest = self.departed && !interactive && fabs(y - rest) < kAtRestPt;
+    BOOL moving = moved || interactive || (!atRest && overlay.layer.animationKeys.count > 0);
     self.lastY = y;
     self.still = moving ? 0 : self.still + 1;
     // Let go once still, or kGiveUp after it last moved whatever the layer holds: a mask and a transform left on the player

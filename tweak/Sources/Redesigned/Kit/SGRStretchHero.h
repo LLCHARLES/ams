@@ -11,6 +11,8 @@ UIScrollView *SGRStretchHeroScrollAbove(UIView *view);
 @property (nonatomic, readonly) UIView *content;
 @property (nonatomic, readonly) CAGradientLayer *scrim;
 @property (nonatomic) CGFloat restHeight;
+// How far above its host's top the hero starts at rest; part of restHeight, not of the dissolve.
+@property (nonatomic) CGFloat topOverhang;
 @property (nonatomic, readonly) CGRect restBounds;
 @property (nonatomic, readonly) CGFloat pull;
 @property (nonatomic, readonly) CGFloat stretch;

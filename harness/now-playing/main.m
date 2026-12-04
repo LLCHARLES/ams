@@ -9,6 +9,7 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Headers/SPTPlayer.h"
+#import "Shared/Player/PlayerState.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "artwork.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
@@ -45,7 +46,10 @@ void SGPrefsChanged(void) {}
 void SGMigrateKey(NSString *from, NSString *to) {}
 
 BOOL harnessActivityOn;
+static BOOL artistBlockOn, featured;
 BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGKeyArtistBlock]) return artistBlockOn;
+    if ([key isEqual:SGKeyArtistBlockFeatured]) return featured;
     if ([key isEqual:SGKeyLiveActivity]) return harnessActivityOn;
     if ([key isEqual:SGKeyLockScreenKeepWidgetCover] || [key isEqual:SGKeyLockScreenTranslation]
         || [key isEqual:SGKeyLiveActivityTranslation] || [key isEqual:SGKeyLiveActivityExplicitBadge])
@@ -58,10 +62,13 @@ BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 @public
     NSString *_title;
     NSString *_uri;
+    NSString *_uid;
     NSDictionary *_metadata;
 }
 - (NSString *)trackTitle { return _title; }
 - (id)URI { return _uri; }
+- (id)artistURI { return _metadata[@"artist_uri"]; }
+- (id)UID { return _uid; }
 - (NSDictionary *)metadata { return _metadata ?: @{}; }
 - (NSString *)artistName { return @"Artist"; }
 @end
@@ -72,7 +79,9 @@ double harnessDuration;
 @implementation SPTPlayerState {
 @public
     SPTPlayerTrack *_track;
+    NSString *_playback;
 }
+- (id)playbackId { return _playback; }
 - (SPTPlayerTrack *)track { return _track; }
 - (BOOL)isPaused { return !harnessPlaying; }
 - (BOOL)isPlaying { return harnessPlaying; }
@@ -84,22 +93,46 @@ double harnessDuration;
 - (double)duration { return harnessDuration; }
 @end
 
-static NSUInteger skipRequests;
-@interface SPTEsperantoPlayer : NSObject
+@interface CommandPlayer : NSObject
 @property (nonatomic) SPTPlayerState *state;
+@property NSUInteger reads;
 @end
-@implementation SPTEsperantoPlayer
-- (void)skipToNextTrack { skipRequests++; }
+@implementation CommandPlayer
+@synthesize state = _state;
+- (SPTPlayerState *)state { self.reads++; return _state; }
 @end
 
+static NSMutableArray *commands;
+static dispatch_block_t duringCommand;
+static void recordCommand(id receiver, NSString *route, CommandPlayer *player) {
+    SPTPlayerState *live = player.state;
+    [commands addObject:@[receiver, route, live.track.URI ?: @"", (live ? live->_playback : nil) ?: @"",
+                           (live.track ? live.track->_uid : nil) ?: @""]];
+    if (duringCommand) duringCommand();
+}
+@interface SPTEsperantoPlayer : CommandPlayer @end
+@implementation SPTEsperantoPlayer
+- (void)skipToNextTrack { recordCommand(self, @"legacy", self); }
+@end
 static SPTEsperantoPlayer *sg_player;
-static NSMutableDictionary *blockedSongs;
-NSString *const SGArtistURI = @"uri", *const SGArtistName = @"name";
-NSString *const SGBlockedSongsDidChangeNotification = @"harness.blockedSongsChanged";
-NSDictionary *SGBlockedSongs(void) { return blockedSongs; }
-BOOL SGSongBlocked(NSString *uri) { return blockedSongs[uri] != nil; }
-BOOL SGArtistBlocked(NSString *uri) { return NO; }
-NSArray *SGArtistsOfTrack(id track) { return @[]; }
+static NSUInteger discoveryReads;
+id SGPlayerInstance(void) { discoveryReads++; return sg_player; }
+@interface ModernPlayer : SPTEsperantoPlayer @end
+@implementation ModernPlayer
+- (id)skipToNextTrackWithOptions:(id)options { recordCommand(self, @"options", self); return nil; }
+@end
+@interface SPTNowPlayingPlaybackControllerImplementation : NSObject
+@property BOOL canSkipNext;
+@property (weak) CommandPlayer *player;
+@end
+@implementation SPTNowPlayingPlaybackControllerImplementation
+- (instancetype)initWithPlayer:(id)p testManager:(id)m inStreamClient:(id)c {
+    if ((self = [super init])) _player = p;
+    return self;
+}
+- (void)skipToNextWhileDragging:(BOOL)dragging { recordCommand(self, @"controller", self.player); }
+@end
+NSTimeInterval harnessSkipUptime;
 static NSArray<SGKaraokeLine *> *sg_lines;
 static void (^sg_afterTickSnapshot)(void);
 static NSUInteger sg_lyricReads;
@@ -215,12 +248,16 @@ void runFor(NSTimeInterval seconds) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
-SPTPlayerState *harnessState(NSString *uri, NSString *title) {
+static SPTPlayerState *makeState(NSString *uri, NSString *title) {
     SPTPlayerTrack *track = [SPTPlayerTrack new];
     track->_uri = uri;
     track->_title = title;
     SPTPlayerState *state = [SPTPlayerState new];
     state->_track = track;
+    return state;
+}
+SPTPlayerState *harnessState(NSString *uri, NSString *title) {
+    SPTPlayerState *state = makeState(uri, title);
     sg_player.state = state;
     return state;
 }
@@ -238,33 +275,232 @@ static double systemElapsed(void) {
     return [sg_system[MPNowPlayingInfoPropertyElapsedPlaybackTime] doubleValue];
 }
 
+static SPTPlayerState *occurrence(NSString *uri, NSString *playback, NSString *uid) {
+    SPTPlayerState *state = makeState(uri, @"Same title");
+    state->_playback = playback;
+    state.track->_uid = uid;
+    return state;
+}
+
+static void publishLive(CommandPlayer *player, SPTPlayerState *state) {
+    player.state = state;
+    harnessReportState(player, state);
+}
+
+static void expectCommands(NSArray *expected, NSString *label) {
+    drainMain();
+    check([commands isEqual:expected], label);
+    [commands removeAllObjects];
+}
+
+@interface InlineReport : NSObject <SGPlayerStateObserver>
+@property (copy) dispatch_block_t next;
+@end
+@implementation InlineReport
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    dispatch_block_t next = self.next;
+    self.next = nil;
+    if (next) next();
+}
+- (void)playerStateDidChange:(SPTPlayerState *)state {}
+@end
+
 static void songBlockOccurrence(void) {
-    SPTPlayerState *saved = sg_player.state;
-    blockedSongs = [@{@"other": @YES} mutableCopy];
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    [center postNotificationName:SGBlockedSongsDidChangeNotification object:@"other"];
-    harnessState(@"newly-blocked", @"Song");
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
-    drainMain();
-    // The queued now-playing check sees the new block before its list-change handler.
-    blockedSongs[@"newly-blocked"] = @YES;
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
-    [center postNotificationName:SGBlockedSongsDidChangeNotification object:@"newly-blocked"];
-    drainMain();
-    check(skipRequests == 1, @"a newly blocked examined occurrence requests one skip");
-    harnessState(@"already-blocked", @"Song");
-    blockedSongs[@"already-blocked"] = @YES;
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
-    [center postNotificationName:SGBlockedSongsDidChangeNotification object:@"already-blocked"];
-    drainMain();
-    check(skipRequests == 2, @"a queued skip and its block notification cannot skip twice for one occurrence");
-    harnessState(@"allowed", @"Song");
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
-    drainMain();
-    check(skipRequests == 2, @"the next allowed song is left playing");
-    [blockedSongs removeAllObjects];
-    [center postNotificationName:SGBlockedSongsDidChangeNotification object:nil];
-    sg_player.state = saved;
+    NSString *a = @"spotify:track:A", *b = @"spotify:track:B";
+    ModernPlayer *p = [ModernPlayer new];
+    commands = [NSMutableArray new];
+    SGSetSongBlocked(b, nil, nil, YES);
+    publishLive(p, occurrence(a, nil, nil));
+    expectCommands(@[], @"allowed A");
+    p.state = occurrence(b, nil, nil);
+    NSUInteger reads = p.reads, discovery = discoveryReads;
+    dispatch_semaphore_t posted = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
+        center.nowPlayingInfo = spotifyInfo(@"Same title", 0, 0);
+        center.nowPlayingInfo = @{MPNowPlayingInfoPropertyExternalContentIdentifier: a};
+        center.nowPlayingInfo = nil;
+        dispatch_semaphore_signal(posted);
+    });
+    check(dispatch_semaphore_wait(posted, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"off-main MediaPlayer setters completed");
+    expectCommands(@[], @"lock-screen reports cannot authorize B");
+    check(p.reads == reads && discoveryReads == discovery, @"lock-screen setters never discover or read the command player");
+    harnessReportState(p, p.state);
+    expectCommands(@[@[p, @"options", b, @"", @""]], @"B's own accepted report commands B");
+
+    harnessSkipUptime = 20;
+    SGSetSongBlocked(a, nil, nil, YES);
+    publishLive(p, occurrence(a, nil, nil));
+    p.state = occurrence(b, @"1", nil);
+    expectCommands(@[], @"queued A cannot command a live B");
+    harnessReportState(p, p.state);
+    expectCommands(@[@[p, @"options", b, @"1", @""]], @"replacement B is independently evaluated");
+    publishLive(p, occurrence(b, @"2", nil));
+    p.state = occurrence(b, @"3", nil);
+    expectCommands(@[], @"same URI cannot authorize a different live playback ID");
+    harnessReportState(p, p.state);
+    expectCommands(@[@[p, @"options", b, @"3", @""]], @"new ID is evaluated on its own report");
+    SPTPlayerState *candidate = occurrence(a, nil, @"pending");
+    harnessReportState(p, candidate);
+    expectCommands(@[], @"unconfirmed candidate stays unsent");
+    publishLive(p, candidate);
+    expectCommands(@[@[p, @"options", a, @"", @"pending"]], @"a confirming report can command the same candidate");
+
+    harnessSkipUptime = 40;
+    publishLive(p, occurrence(a, nil, @"x"));
+    expectCommands(@[@[p, @"options", a, @"", @"x"]], @"first A(x)");
+    publishLive(p, occurrence(b, nil, nil));
+    publishLive(p, occurrence(a, nil, @"x"));
+    publishLive(p, occurrence(a, nil, @"x"));
+    expectCommands(@[@[p, @"options", a, @"", @"x"]], @"A(x), B, A(x) supersedes B and commands the later A once");
+
+    for (NSNumber *useUID in @[@NO, @YES]) {
+        harnessSkipUptime += 10;
+        publishLive(p, [SPTPlayerState new]);
+        for (NSString *identifier in @[@"1", @"2"]) {
+            NSString *play = useUID.boolValue ? nil : identifier, *uid = useUID.boolValue ? identifier : nil;
+            publishLive(p, occurrence(a, play, uid));
+            expectCommands(@[@[p, @"options", a, play ?: @"", uid ?: @""]], @"new occurrence with known ID");
+            harnessPlaying = !harnessPlaying;
+            harnessPosition(9999);
+            publishLive(p, occurrence(a, nil, nil));
+            publishLive(p, occurrence(a, play, uid));
+            publishLive(p, occurrence(a, nil, nil));
+            expectCommands(@[], @"positions, pause/resume and ID gaps do not rearm a sent occurrence");
+        }
+    }
+
+    harnessSkipUptime = 70;
+    SGSetSongBlocked(a, nil, nil, NO);
+    publishLive(p, [SPTPlayerState new]);
+    publishLive(p, occurrence(a, @"edit", nil));
+    expectCommands(@[], @"initially allowed song");
+    SGSetSongBlocked(a, nil, nil, YES);
+    expectCommands(@[@[p, @"options", a, @"edit", @""]], @"block after report works without artist blocking or a new report");
+    publishLive(p, occurrence(a, @"cancel", nil));
+    SGSetSongBlocked(a, nil, nil, NO);
+    expectCommands(@[], @"removing a song block before the send cancels it");
+    publishLive(p, [SPTPlayerState new]);
+    SGSetSongBlocked(a, nil, nil, YES);
+    publishLive(p, occurrence(a, nil, nil));
+    publishLive(p, occurrence(a, nil, nil));
+    expectCommands(@[@[p, @"options", a, @"", @""]], @"block before report and duplicate report send once");
+    SGSetSongBlocked(a, nil, nil, NO);
+    SGSetSongBlocked(b, nil, nil, NO);
+    publishLive(p, occurrence(b, nil, nil));
+    publishLive(p, occurrence(a, nil, nil));
+    SGSetSongBlocked(a, nil, nil, YES);
+    expectCommands(@[@[p, @"options", a, @"", @""]], @"transitions while both lists are empty still distinguish the next A");
+    SGSetSongBlocked(b, nil, nil, YES);
+
+    artistBlockOn = YES;
+    NSDictionary *primary = @{SGArtistURI: @"spotify:artist:first", SGArtistName: @"First"};
+    NSDictionary *guest = @{SGArtistURI: @"spotify:artist:guest", SGArtistName: @"Guest"};
+    NSDictionary *other = @{SGArtistURI: @"spotify:artist:other", SGArtistName: @"Other"};
+    SGBlockArtist(primary);
+    NSString *duet = @"spotify:track:duet";
+    SPTNowPlayingPlaybackControllerImplementation *controller =
+        [[SPTNowPlayingPlaybackControllerImplementation alloc] initWithPlayer:p testManager:nil inStreamClient:nil];
+    for (NSNumber *setting in @[@NO, @YES]) {
+        featured = setting.boolValue;
+        NSString *identifier = featured ? @"featured" : @"primary";
+        controller.canSkipNext = NO;
+        SPTPlayerState *s = occurrence(duet, identifier, nil);
+        s.track->_metadata = @{@"artist_uri": primary[SGArtistURI], @"artist_uri:1": guest[SGArtistURI]};
+        publishLive(p, s);
+        expectCommands(@[], @"matching controller refusal never falls through");
+        controller.canSkipNext = YES;
+        harnessReportState(p, s);
+        SGBlockArtist(other);
+        expectCommands(@[], @"duplicate report and unrelated artist edit do not retry a refusal");
+        SGBlockArtist(guest);
+        expectCommands(featured ? @[@[controller, @"controller", duet, identifier, @""]] : @[],
+                       @"editing a second blocked credit retries only when featured credits qualify");
+        SGUnblockArtist(guest[SGArtistURI]);
+        SGBlockArtist(guest);
+        SGUnblockArtist(guest[SGArtistURI]);
+        SGUnblockArtist(other[SGArtistURI]);
+        expectCommands(@[], @"removal or re-block does not resend");
+    }
+
+    harnessSkipUptime = 100;
+    controller.canSkipNext = NO;
+    publishLive(p, occurrence(a, @"refused", nil));
+    expectCommands(@[], @"refusal consumes no slot");
+    controller.canSkipNext = YES;
+    publishLive(p, occurrence(a, @"1", nil));
+    expectCommands(@[@[controller, @"controller", a, @"1", @""]], @"budget: first controller skip");
+    publishLive(p, occurrence(a, @"2", nil));
+    expectCommands(@[@[controller, @"controller", a, @"2", @""]], @"budget: second controller skip");
+    CommandPlayer *noRoute = [CommandPlayer new];
+    publishLive(noRoute, occurrence(a, nil, nil));
+    expectCommands(@[], @"missing command route consumes no slot");
+    SPTEsperantoPlayer *legacy = [SPTEsperantoPlayer new];
+    publishLive(legacy, occurrence(b, nil, nil));
+    expectCommands(@[@[legacy, @"legacy", b, @"", @""]], @"budget: legacy route when options absent");
+    ModernPlayer *replacement = [ModernPlayer new];
+    for (NSString *identifier in @[@"3", @"4"]) {
+        publishLive(replacement, occurrence(a, identifier, nil));
+        expectCommands(@[@[replacement, @"options", a, identifier, @""]], @"budget: prefer options over legacy");
+    }
+    harnessSkipUptime = 109;
+    publishLive(p, occurrence(a, @"sixth", nil));
+    expectCommands(@[], @"sixth skip across routes suppressed at nine seconds");
+    harnessSkipUptime = 110;
+    publishLive(p, occurrence(b, @"boundary", nil));
+    expectCommands(@[@[controller, @"controller", b, @"boundary", @""]], @"slots expire at ten seconds");
+    SPTPlayerState *final = occurrence(b, @"boundary", nil);
+    __block BOOL reentryDrained = NO;
+    duringCommand = ^{
+        harnessReportState(replacement, final);
+        dispatch_async(dispatch_get_main_queue(), ^{ reentryDrained = YES; });
+    };
+    publishLive(replacement, final);
+    HARNESS_AWAIT(reentryDrained);
+    expectCommands(@[@[replacement, @"options", b, @"boundary", @""]], @"source switch with old controller alive and synchronous reentry sends once to new source");
+    duringCommand = nil;
+
+    harnessSkipUptime = 130;
+    SPTPlayerState *p1 = occurrence(a, @"P1", nil);
+    replacement.state = occurrence(a, @"P2", nil);
+    harnessReportState(replacement, p1);
+    expectCommands(@[], @"contradictory live P2 cannot confirm accepted P1");
+    replacement.state = occurrence(a, nil, nil);
+    SGSetSongBlocked(a, nil, nil, NO);
+    SGSetSongBlocked(a, nil, nil, YES);
+    expectCommands(@[], @"a missing live playback ID on a list edit cannot retract the P2 contradiction");
+    harnessReportState(replacement, p1);
+    expectCommands(@[@[replacement, @"options", a, @"", @""]], @"a fresh publication confirming P1 can reauthorize the occurrence");
+
+    __attribute__((objc_precise_lifetime)) InlineReport *first = [InlineReport new];
+    first.next = ^{ publishLive(replacement, occurrence(b, @"inline-B", nil)); };
+    harnessFirstReportObserver = first;
+    publishLive(p, occurrence(a, @"outer-A", nil));
+    expectCommands(@[@[replacement, @"options", b, @"inline-B", @""]], @"resumed outer A fan-out cannot displace inline publication B");
+    harnessFirstReportObserver = nil;
+
+    harnessSkipUptime = 150;
+    ModernPlayer *backgroundPlayer = [ModernPlayer new];
+    publishLive(backgroundPlayer, occurrence(a, @"off-main", nil));
+    __block SPTNowPlayingPlaybackControllerImplementation *captured;
+    dispatch_semaphore_t bound = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        captured = [[SPTNowPlayingPlaybackControllerImplementation alloc] initWithPlayer:backgroundPlayer testManager:nil inStreamClient:nil];
+        dispatch_semaphore_signal(bound);
+    });
+    check(dispatch_semaphore_wait(bound, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0 && captured,
+          @"off-main controller initializer returns while main holds queued skip");
+    expectCommands(@[], @"queued skip sees the already returned refusing controller");
+    captured.canSkipNext = YES;
+    publishLive(backgroundPlayer, occurrence(duet, @"late", nil));
+    expectCommands(@[], @"missing credits leave the duet playing");
+    SPTPlayerState *credited = occurrence(duet, @"late", nil);
+    credited.track->_metadata = @{@"artist_uri": primary[SGArtistURI]};
+    publishLive(backgroundPlayer, credited);
+    expectCommands(@[@[captured, @"controller", duet, @"late", @""]], @"blocked artist arriving on an unsent occurrence gets one skip");
+    harnessReportState(backgroundPlayer, credited);
+    expectCommands(@[], @"unchanged credits on a position report cannot resend");
 }
 
 // Lock screen lyrics: once the line is let go, the artist comes back with the clock moved on, and the
@@ -478,7 +714,7 @@ int main(void) {
         sg_lines = @[lineOf(@"Hello", 0, 100), lineOf(@"Later", 60000, 61000)];
         BOOL lyrics = getenv("LSL") != NULL;
         printf("lock screen lyrics %s\n", lyrics ? "on" : "off");
-        songBlockOccurrence();
+        if (getenv("ARTIST_SKIP")) { songBlockOccurrence(); return failures != 0; }
         if (lyrics) progressBar();
         if (lyrics) translation();
         if (lyrics) rowDeadlines();
@@ -489,6 +725,7 @@ int main(void) {
         artworkChecks();
         activityChecks();
         publicationChecks();
+        platformChecks();
         printf(failures ? "%d failed\n" : "all passed\n", failures);
         return failures ? 1 : 0;
     }

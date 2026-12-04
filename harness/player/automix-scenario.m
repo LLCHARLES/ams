@@ -155,7 +155,9 @@ static UIImage *solid(UIColor *color) {
 @interface SGRHarnessMixTrack : SPTPlayerTrack
 @property(nonatomic, copy) NSString *UID;
 @end
-@implementation SGRHarnessMixTrack @end
+@implementation SGRHarnessMixTrack
+@synthesize UID = _mixUID;
+@end
 
 @interface SGRHarnessFactsObserver : NSObject <SGPlayerStateObserver>
 @property(nonatomic, copy) void (^refresh)(SPTPlayerState *);
@@ -365,7 +367,8 @@ static void sharedReports(SPTPlayerTrack *a, SPTPlayerTrack *b, SPTPlayerTrack *
         SPTPlayerState *mainA = SGPlayerState();
         backgroundCommand(^{ SGRHarnessSourceReport(source, a3700, YES); });
         source.snapshot = bRead;
-        source.onRead = ^{ backgroundCommand(^{ SGRHarnessSourceReport(source, a101, YES); }); };
+        __weak SGRHarnessReportSource *weakSource = source;
+        source.onRead = ^{ backgroundCommand(^{ SGRHarnessSourceReport(weakSource, a101, YES); }); };
         drain(0);
         source.onRead = nil;
         expect(@"conflict publishes the snapshot not the winning callback", @[mainA,bRead], bRead);

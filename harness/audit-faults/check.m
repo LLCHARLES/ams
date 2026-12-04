@@ -33,10 +33,12 @@ static NSArray *SGCommonTabSymbols(void) { return @[@"heart"]; }
 static NSObject *top;
 static NSObject *SGTopController(void) { HARNESS_CHECK(NSThread.isMainThread); return top; }
 static NSString *sg_leftoverSize;
+static NSUInteger sg_cleanupGeneration;
+static void publishCleanupSize(NSString *size) { sg_leftoverSize = size; }
 static NSString *const kCleanupOffered = @"harness.offered";
 enum { kTries = 1 };
 static BOOL rechecked, presented;
-static NSArray *chromaLeftovers(void) {
+static NSArray *previousTweakLeftovers(void) {
     HARNESS_CHECK(!NSThread.isMainThread);
     return @[[NSURL fileURLWithPath:@"/fixture"]];
 }

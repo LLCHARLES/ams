@@ -8,6 +8,7 @@
 
 extern NSString *const SGArtistURI;    // NSString, spotify:artist:…
 extern NSString *const SGArtistName;   // NSString
+extern NSString *const SGBlockedArtistsDidChangeNotification;
 
 NSArray<NSDictionary *> *SGBlockedArtists(void);
 void SGBlockArtist(NSDictionary *artist);

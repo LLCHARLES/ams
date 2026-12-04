@@ -1,138 +1,184 @@
-// Skips a blocked song or a track by a blocked artist as the player moves onto it, whatever started it: the
-// queue, autoplay, a radio or a tap. The track is read off SPTEsperantoPlayer, the app's player,
-// which the now playing bar asks for its state from launch on; the full screen player's playback
-// controller only exists while that player does, so it is the skip's first choice, not the source. A
-// track change is heard from the lock screen's now playing info, which Spotify sets on every track.
-// A track is looked at once, so an update within it does not skip twice.
-#import <MediaPlayer/MediaPlayer.h>
-#import <stdatomic.h>
+// Accepted reports establish occurrences on main. A queued skip still needs a matching live
+// occurrence on the publishing player; a list edit can reconsider it, but never resend a command.
 #import "Core/SGCore.h"
 #import "ArtistBlock.h"
-#import "Headers/SPTPlayer.h"
+#import "Shared/Player/PlayerState.h"
 #import "Headers/SPTNowPlayingPlaybackController.h"
+#import "Shared/WireGuard/SGWGABI.h"
+#import <os/lock.h>
 
-static __weak id sg_player;
-static __weak SPTNowPlayingPlaybackControllerImplementation *sg_controller;
-static NSString *sg_seenTrack;
-static BOOL sg_skipRequested;
-// Now-playing updates can arrive off main; only list changes refresh this gate.
-static atomic_bool sg_hasBlockedSongs;
-static NSMutableArray<NSNumber *> *sg_skipTimes;
+static NSMapTable<id, SPTNowPlayingPlaybackControllerImplementation *> *controllers;
+static os_unfair_lock controllerLock = OS_UNFAIR_LOCK_INIT;
 static const NSUInteger kMaxSkips = 5;
 static const NSTimeInterval kSkipWindowSeconds = 10;
 
-static SPTPlayerTrack *playingTrack(BOOL explain) {
-    id player = sg_player;
-    SPTPlayerState *state = [player respondsToSelector:@selector(state)] ? [(id<SPTPlayer>)player state] : nil;
-    SPTPlayerTrack *track = [state respondsToSelector:@selector(track)] ? state.track : nil;
-    if (!track && explain) {
-        SGLog(@"artist block: no track, player %@ state %@",
-              player ? NSStringFromClass([player class]) : @"nil", state ? NSStringFromClass(state.class) : @"nil");
-    }
-    return track;
-}
-
 NSArray<NSDictionary *> *SGPlayingArtists(void) {
-    SPTPlayerTrack *track = playingTrack(YES);
-    NSArray<NSDictionary *> *artists = SGArtistsOfTrack(track);
-    if (track && !artists.count) {
-        SGLog(@"artist block: no artists in %@, artistURI %@ (%@)", NSStringFromClass(track.class),
-              [track respondsToSelector:@selector(artistURI)] ? track.artistURI : @"-",
-              [track respondsToSelector:@selector(artistURI)] ? NSStringFromClass([track.artistURI class]) : @"-");
+    return SGArtistsOfTrack(SGPlayerState().track);
+}
+
+static NSSet<NSString *> *eligibleCredits(SPTPlayerTrack *track) {
+    if (!SGFlag(SGKeyArtistBlock, NO)) return [NSSet set];
+    NSMutableSet *credits = [NSMutableSet set];
+    BOOL featured = SGFlag(SGKeyArtistBlockFeatured, NO);
+    for (NSDictionary *artist in SGArtistsOfTrack(track)) {
+        [credits addObject:artist[SGArtistURI]];
+        if (!featured) break;
     }
-    return artists;
+    return credits;
 }
 
-static NSString *trackKey(SPTPlayerTrack *track) {
-    id uri = [track respondsToSelector:@selector(URI)] ? track.URI : nil;
-    return [uri isKindOfClass:NSURL.class] ? ((NSURL *)uri).absoluteString : [uri description];
-}
-
-static NSDictionary *blockedArtistOf(SPTPlayerTrack *track) {
-    NSArray<NSDictionary *> *artists = SGArtistsOfTrack(track);
-    if (!SGFlag(SGKeyArtistBlockFeatured, NO) && artists.count > 1) artists = @[artists.firstObject];
-    for (NSDictionary *artist in artists) {
-        if (SGArtistBlocked(artist[SGArtistURI])) return artist;
+static BOOL blocked(SPTPlayerTrack *track, NSString *songEdit, NSString *artistEdit) {
+    NSString *uri = SGURIString(track.URI);
+    if (!uri.length) return NO;
+    if (songEdit) return [songEdit isEqual:uri] && SGSongBlocked(uri);
+    if (!artistEdit && SGSongBlocked(uri)) return YES;
+    for (NSString *credit in eligibleCredits(track)) {
+        if ((!artistEdit || [artistEdit isEqual:credit]) && SGArtistBlocked(credit)) return YES;
     }
-    return nil;
+    return NO;
 }
 
-static void skip(SPTPlayerTrack *track, NSDictionary *artist) {
-    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (!sg_skipTimes) sg_skipTimes = [NSMutableArray array];
-    while (sg_skipTimes.count && now - sg_skipTimes.firstObject.doubleValue >= kSkipWindowSeconds)
-        [sg_skipTimes removeObjectAtIndex:0];
-    if (sg_skipTimes.count >= kMaxSkips) {
-        SGLog(@"artist/song block: %@ left to play after five skips in ten seconds", track.trackTitle);
-        return;
+static NSString *instanceID(id object, NSString *name) {
+    if (!SGWGMethodMatches(class_getInstanceMethod(object_getClass(object), NSSelectorFromString(name)), "@", @[])) return nil;
+    id value = [object valueForKey:name];
+    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
+}
+
+static BOOL differs(NSString *a, NSString *b) { return a && b && ![a isEqual:b]; }
+
+enum { confirmURI = 1, confirmPlayback = 2, confirmUID = 4 };
+
+@interface SGSkipObserver : NSObject <SGPlayerStateObserver>
+@end
+
+@implementation SGSkipObserver {
+    __weak id<SPTPlayer> _source;
+    NSString *_uri, *_playback, *_uid;
+    uint64_t _serial;
+    BOOL _sent;
+    unsigned _needsConfirmation;
+    NSSet<NSString *> *_credits;
+    NSMutableArray<NSNumber *> *_times;
+}
+
+- (void)considerSong:(NSString *)song artist:(NSString *)artist {
+    if (_sent || !_uri || !blocked(SGPlayerState().track, song, artist)) return;
+    uint64_t serial = _serial;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<SPTPlayer> player = self->_source;
+        if (serial != self->_serial || self->_sent || !player || player != SGPublishedPlayer()
+            || !blocked(SGPlayerState().track, song, artist)) return;
+        os_unfair_lock_lock(&controllerLock);
+        SPTNowPlayingPlaybackControllerImplementation *controller = [controllers objectForKey:player];
+        os_unfair_lock_unlock(&controllerLock);
+        Class cls = object_getClass(player);
+        dispatch_block_t command = nil;
+        if (controller) {
+            if (controller.canSkipNext) command = ^{ [controller skipToNextWhileDragging:NO]; };
+        } else if (SGWGMethodMatches(class_getInstanceMethod(cls, @selector(skipToNextTrackWithOptions:)), "@", @[@"@"])) {
+            command = ^{ [player skipToNextTrackWithOptions:nil]; };
+        } else if (SGWGMethodMatches(class_getInstanceMethod(cls, @selector(skipToNextTrack)), "v", @[])) {
+            command = ^{ [player skipToNextTrack]; };
+        }
+        if (![player respondsToSelector:@selector(state)]) return;
+        SPTPlayerState *live = player.state;
+        if (serial != self->_serial) return;
+        if (![self->_uri isEqual:SGURIString(live.track.URI)]) {
+            self->_needsConfirmation |= confirmURI;
+            return;
+        }
+        self->_needsConfirmation &= ~confirmURI;
+        NSString *playback = instanceID(live, @"playbackId"), *uid = instanceID(live.track, @"UID");
+        if (differs(playback, self->_playback)) self->_needsConfirmation |= confirmPlayback;
+        else if ([playback isEqual:self->_playback]) self->_needsConfirmation &= ~confirmPlayback;
+        if (differs(uid, self->_uid)) self->_needsConfirmation |= confirmUID;
+        else if ([uid isEqual:self->_uid]) self->_needsConfirmation &= ~confirmUID;
+        if (self->_needsConfirmation) return;
+        if (!command || !blocked(live.track, song, artist)) return;
+        if (serial != self->_serial || self->_sent) return;
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (!self->_times) self->_times = [NSMutableArray array];
+        while (self->_times.count && now - self->_times.firstObject.doubleValue >= kSkipWindowSeconds)
+            [self->_times removeObjectAtIndex:0];
+        if (self->_times.count >= kMaxSkips) return;
+        self->_sent = YES;
+        [self->_times addObject:@(now)];
+        command();
+    });
+}
+
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    id<SPTPlayer> source;
+    if (!SGCurrentPlayerPublication(state, &source)) return;
+    SPTPlayerTrack *track = state.track;
+    NSString *uri = SGURIString(track.URI);
+    NSString *playback = instanceID(state, @"playbackId"), *uid = instanceID(track, @"UID");
+    BOOL boundary = source != _source || !(uri == _uri || [uri isEqual:_uri]) || differs(playback, _playback) || differs(uid, _uid);
+    if (boundary) {
+        ++_serial;
+        _source = source;
+        _uri = [uri copy];
+        _uid = _playback = nil;
+        _sent = _needsConfirmation = NO;
     }
-    SPTNowPlayingPlaybackControllerImplementation *controller = sg_controller;
-    id player = sg_player;
-    if (controller.canSkipNext) {
-        [sg_skipTimes addObject:@(now)];
-        sg_skipRequested = YES;
-        [controller skipToNextWhileDragging:NO];
-    } else if ([player respondsToSelector:@selector(skipToNextTrack)]) {
-        [sg_skipTimes addObject:@(now)];
-        sg_skipRequested = YES;
-        [(id<SPTPlayer>)player skipToNextTrack];
-    } else {
-        SGLog(@"artist block: %@ by %@ cannot be skipped", track.trackTitle, artist[SGArtistName]);
-        return;
+    if (!_uri.length) return;
+    if (playback) _playback = [playback copy];
+    if (uid) _uid = [uid copy];
+    if (_sent) return;
+    NSSet *credits = eligibleCredits(track);
+    BOOL changed = ![credits isEqual:_credits];
+    _credits = credits;
+    if (boundary || changed || _needsConfirmation) {
+        _needsConfirmation &= ~confirmURI;
+        if (playback) _needsConfirmation &= ~confirmPlayback;
+        if (uid) _needsConfirmation &= ~confirmUID;
+        [self considerSong:nil artist:nil];
     }
-    SGLog(@"artist block: skipped %@ by %@", track.trackTitle, artist[SGArtistName]);
 }
 
-static void trackMayHaveChanged(BOOL reconsider) {
-    SPTPlayerTrack *track = playingTrack(NO);
-    NSString *key = trackKey(track);
-    if (![key isEqualToString:sg_seenTrack]) {
-        sg_seenTrack = key;
-        sg_skipRequested = NO;
-    } else if (!reconsider || sg_skipRequested) return;
-    if (!key) return;
+- (void)playerStateDidChange:(SPTPlayerState *)state {}
+@end
 
-    NSDictionary *artist = SGFlag(SGKeyArtistBlock, NO) ? blockedArtistOf(track) : nil;
-    if (artist || SGSongBlocked(key)) skip(track, artist);
+static void onMain(dispatch_block_t work) {
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
 }
 
-%hook SPTEsperantoPlayer
-- (id)state {
-    if (!sg_player) {
-        sg_player = self;
-        SGLog(@"artist block: player found");
-    }
-    return %orig;
-}
-%end
-
+%group SkipController
 %hook SPTNowPlayingPlaybackControllerImplementation
 - (id)initWithPlayer:(id)player testManager:(id)manager inStreamClient:(id)client {
     id controller = %orig;
-    sg_controller = controller;
+    if (player && controller) {
+        os_unfair_lock_lock(&controllerLock);
+        if (!controllers) controllers = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                                              valueOptions:NSPointerFunctionsWeakMemory];
+        [controllers setObject:controller forKey:player];
+        os_unfair_lock_unlock(&controllerLock);
+    }
     return controller;
 }
 %end
-
-%hook MPNowPlayingInfoCenter
-- (void)setNowPlayingInfo:(NSDictionary *)info {
-    %orig;
-    if (!atomic_load(&sg_hasBlockedSongs) && !SGFlag(SGKeyArtistBlock, NO)) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ trackMayHaveChanged(NO); });
-}
 %end
 
 %ctor {
-    atomic_store(&sg_hasBlockedSongs, SGBlockedSongs().count > 0);
-    %init;
-    [NSNotificationCenter.defaultCenter addObserverForName:SGBlockedSongsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        atomic_store(&sg_hasBlockedSongs, SGBlockedSongs().count > 0);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            // Reconsider a newly blocked current song through the same skip budget.
-            if ([note.object isEqual:trackKey(playingTrack(NO))] && SGSongBlocked(note.object)) {
-                trackMayHaveChanged(YES);
-            }
-        });
-    }];
-    SGRequireClasses(@[@"SPTEsperantoPlayer", @"SPTNowPlayingPlaybackControllerImplementation", @"MPNowPlayingInfoCenter"]);
+    Class cls = NSClassFromString(@"SPTNowPlayingPlaybackControllerImplementation");
+    if (SGWGMethodMatches(class_getInstanceMethod(cls, @selector(initWithPlayer:testManager:inStreamClient:)), "@", @[@"@", @"@", @"@"])
+        && SGWGMethodMatches(class_getInstanceMethod(cls, @selector(canSkipNext)), @encode(BOOL), @[])
+        && SGWGMethodMatches(class_getInstanceMethod(cls, @selector(skipToNextWhileDragging:)), "v", @[@(@encode(BOOL))])) {
+        %init(SkipController);
+    }
+    onMain(^{
+        static SGSkipObserver *observer;
+        observer = [SGSkipObserver new];
+        SGAddPlayerStateObserver(observer);
+        if (SGPlayerState()) [observer playerStateDidReport:SGPlayerState()];
+        for (NSString *name in @[SGBlockedSongsDidChangeNotification, SGBlockedArtistsDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                NSString *edit = [note.object copy];
+                if (!edit.length) return;
+                BOOL song = [name isEqual:SGBlockedSongsDidChangeNotification];
+                onMain(^{ [observer considerSong:song ? edit : nil artist:song ? nil : edit]; });
+            }];
+        }
+    });
 }

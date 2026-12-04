@@ -11,12 +11,16 @@
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/AnimatedArtwork/SGArtistLogos.h"
+BOOL SGArtistLogosUsage(NSUInteger *count, uint64_t *bytes, NSError **error) { *count = 0; *bytes = 0; return YES; }
+SGArtistLogoClearResult SGArtistLogosRemoveAll(NSError **error) { return SGArtistLogoClearComplete; }
 void SGAlbumCoverUsage(void (^done)(NSUInteger, uint64_t, NSError *)) { done(2, 4000, nil); }
 BOOL SGAlbumCoverRemoveAll(NSError **error) { return YES; }
 
 // The page previews' cards read the player and the artwork the redesign publishes; with no player here, they are
 // never told anything, and the preview draws its placeholder instead.
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+void SGPlayerRememberSpeedPitchChanged(BOOL on) {}
 SPTPlayerState *SGPlayerState(void) { return nil; }
 NSString *SGURIString(id uri) { return nil; }
 UIImage *SGPlaceholderArtwork(UIColor *tint) { return nil; }
@@ -108,6 +112,7 @@ NSArray<SGModRow *> *SGOnDeviceTranslatorRows(void) {
     return rows;
 }
 SGModSection *SGPlaybackRulesSection(SGModRow *artists, SGModRow *songs) { return SGSection(nil, @[artists, songs]); }
+SGModSection *SGDJSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGRPlayerButtonsSection(void) { return SGSection(nil, @[]); }
 void SGMotionCacheBytes(void (^done)(uint64_t bytes)) { done(0); }

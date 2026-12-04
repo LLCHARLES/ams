@@ -339,7 +339,7 @@ void SGRAlbumTestRowMatcher(NSString *albumArtist, NSString *album, NSString *ur
 }
 @end
 
-static UICollectionViewCell *mountTrack(Page p, MotionRows *rows) {
+static UICollectionViewCell *mountTrack(Page p, id<UICollectionViewDataSource> rows) {
     UIView *wrapper = [[_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView alloc] initWithFrame:p.page.bounds];
     [p.page addSubview:wrapper];
     UICollectionView *list = [[_TtC32CreativeWorkPlatform_TemplateKitP33_5F894CA2C02A3F3767683E90D6AA015014CollectionView alloc]
@@ -354,6 +354,106 @@ static UICollectionViewCell *mountTrack(Page p, MotionRows *rows) {
 }
 
 #if !SGR_COVER_BASELINE
+#import "Redesigned/Album/Album.h"
+
+// A navigation item that counts what is written to its four appearances.
+@interface CountingItem : UINavigationItem
+@property (nonatomic) NSUInteger writes;
+@end
+@implementation CountingItem
+- (void)setStandardAppearance:(UINavigationBarAppearance *)appearance { self.writes++; [super setStandardAppearance:appearance]; }
+- (void)setScrollEdgeAppearance:(UINavigationBarAppearance *)appearance { self.writes++; [super setScrollEdgeAppearance:appearance]; }
+- (void)setCompactAppearance:(UINavigationBarAppearance *)appearance { self.writes++; [super setCompactAppearance:appearance]; }
+- (void)setCompactScrollEdgeAppearance:(UINavigationBarAppearance *)appearance { self.writes++; [super setCompactScrollEdgeAppearance:appearance]; }
+@end
+@interface CountingPage : UIViewController
+@end
+@implementation CountingPage {
+    CountingItem *_item;
+}
+- (UINavigationItem *)navigationItem { return _item ?: (_item = [[CountingItem alloc] initWithTitle:@"Album"]); }
+@end
+
+static BOOL paintsBar(UINavigationBarAppearance *appearance) {
+    return appearance.backgroundEffect || (appearance.backgroundColor && CGColorGetAlpha(appearance.backgroundColor.CGColor) > 0);
+}
+
+// The page's bar is cleared once, left alone on the passes after, and cleared once again after Spotify sets its own.
+static void checkNavigationAppearance(void) {
+    CountingPage *page = [CountingPage new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    CountingItem *item = (CountingItem *)page.navigationItem;
+    SGRClearPageNavigationBar(page.view);
+    HARNESS_CHECK(item.writes > 0 && !paintsBar(item.standardAppearance) && !paintsBar(item.scrollEdgeAppearance));
+    item.writes = 0;
+    SGRClearPageNavigationBar(page.view);
+    if (item.writes) HARNESS_FAIL(@"an untouched bar's appearances were written %lu times on the next pass", (unsigned long)item.writes);
+    // Spotify's opaque black bar.
+    UINavigationBarAppearance *spotify = [UINavigationBarAppearance new];
+    [spotify configureWithOpaqueBackground];
+    spotify.backgroundColor = UIColor.blackColor;
+    item.standardAppearance = spotify;
+    HARNESS_CHECK(paintsBar(item.standardAppearance));
+    item.writes = 0;
+    SGRClearPageNavigationBar(page.view);
+    if (!item.writes || paintsBar(item.standardAppearance)) HARNESS_FAIL(@"Spotify's own appearance was left on the bar");
+    item.writes = 0;
+    SGRClearPageNavigationBar(page.view);
+    if (item.writes) HARNESS_FAIL(@"the bar cleared again was written %lu times on the next pass", (unsigned long)item.writes);
+    HARNESS_CHECK(nav.topViewController == page);
+    NSLog(@"[harness] PASS page bar cleared once, again only after Spotify replaced an appearance");
+}
+
+// A row that only reaches its settled height once the content around it lays out: 150pt as the cell's pass begins,
+// 60pt after, as an album's first row on the phone. Held by constraints, as Spotify's content is.
+static const CGFloat kUnsettledRow = 150, kSettledRow = 60;
+@interface SettlingRetrievalListStructuredData : UIView @end
+@implementation SettlingRetrievalListStructuredData @end
+// Encore's row, a plain UIView subclass on the phone: nothing of its own beyond what UIView has.
+@interface _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow : UIView @end
+@implementation _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow @end
+@interface SettlingRows : NSObject <UICollectionViewDataSource> @end
+@implementation SettlingRows
+- (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section { return 1; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewCell *cell = [list dequeueReusableCellWithReuseIdentifier:@"track" forIndexPath:path];
+    UIView *content = [SettlingRetrievalListStructuredData new];
+    UIView *row = [[_TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow alloc] initWithFrame:CGRectMake(0, 0, kWidth, kUnsettledRow)];
+    row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
+    [cell.contentView addSubview:content];
+    [content addSubview:row];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [content.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+        [content.widthAnchor constraintEqualToConstant:kWidth],
+        [row.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [row.heightAnchor constraintEqualToConstant:kSettledRow],
+    ]];
+    return cell;
+}
+@end
+
+// The separator is drawn on the row's settled bottom edge, not where the row was before its content laid out, once the
+// list has laid out again as the run loop's next pass would.
+static void checkRowSettle(void) {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGRKeyAlbumHideTrackArtists];
+    SettlingRows *rows = [SettlingRows new];
+    UICollectionViewCell *cell = mountTrack(makePage(colourfulCover()), rows);
+    [cell.superview layoutIfNeeded];
+    UIView *row = cell.contentView.subviews.firstObject.subviews.firstObject;
+    HARNESS_CHECK(row.bounds.size.height == kSettledRow);
+    CALayer *line = nil;
+    for (CALayer *layer in row.layer.sublayers) if (layer.frame.size.height == 0.5) line = layer;
+    if (!line) HARNESS_FAIL(@"the row has no separator");
+    if (CGRectGetMaxY(line.frame) != kSettledRow) HARNESS_FAIL(@"separator ends at %.1f in a row %.0f tall", CGRectGetMaxY(line.frame), kSettledRow);
+    NSLog(@"[harness] PASS separator on the settled row's bottom");
+}
+
 static void checkVerifiedEdition(void) {
     NSURL *folder = [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"Motion"];
     HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -927,6 +1027,8 @@ int main(int argc, char *argv[]) {
         if ([mode isEqualToString:@"motion-row"]) { checkMotionRow(); return 0; }
 #if !SGR_COVER_BASELINE
         if ([mode isEqual:@"motion-verified"]) { checkVerifiedEdition(); return 0; }
+        if ([mode isEqual:@"nav-appearance"]) { checkNavigationAppearance(); return 0; }
+        if ([mode isEqual:@"row-settle"]) { checkRowSettle(); return 0; }
         if ([mode isEqual:@"motion-identifiers"]) {
             checkMotionIdentifiers(SGMotionIdentifierMiss, NO);
             checkMotionIdentifiers(SGMotionIdentifierMiss, YES);

@@ -148,19 +148,20 @@ static dispatch_semaphore_t releaseReader;
 static void *retainedReader(void *context) {
     AudioUnit output = context;
     if (!SGPlayerBeginProcessing(output)) return NULL;
-    SGTimePitch *unit = atomic_load(&sg_inPlace);
+    HARNESS_CHECK(SGRenderGateEnter(&sg_dspGate));
+    SGTimePitch *unit = sg_dspUnit;
     atomic_store(&readerLoaded, true);
     HARNESS_CHECK(!dispatch_semaphore_wait(releaseReader, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC)));
     float left[1024] = {0}, right[1024] = {0};
     float *lanes[] = {left, right};
     atomic_store(&renderSucceeded, SGTimePitchProcess(unit, lanes, 1024));
+    SGRenderGateLeave(&sg_dspGate);
     SGPlayerEndProcessing();
     return NULL;
 }
 static void *replaceUnit(void *context) {
     harnessRetiring = YES;
-    SGTimePitch *unit = unitForFormat();
-    atomic_store(&replacementFinished, unit && SGTimePitchSampleRate(unit) == 44100);
+    atomic_store(&replacementFinished, SGTrySetPlayerPitch(3));
     return NULL;
 }
 
@@ -362,10 +363,10 @@ static void runTests(void) {
     headroomAndBypass(output);
     outputBalance(output);
 
-    SGTimePitch *initial = unitForFormat();
-    expect(initial != NULL, "initial pitch unit created");
+    output->notified = YES;
+    BOOL initial = SGTrySetPlayerPitch(2);
+    expect(initial, "initial pitch unit created");
     if (initial) {
-        atomic_store(&sg_engaged, true);
         pthread_t reader, writer;
         HarnessStartHandoff();
         releaseReader = dispatch_semaphore_create(0);
@@ -381,8 +382,9 @@ static void runTests(void) {
         pthread_join(writer, NULL);
         expect(atomic_load(&renderSucceeded) && atomic_load(&replacementFinished),
                "old unit renders safely before replacement completes");
-        disengage();
-        SGTimePitchFree(atomic_exchange(&sg_inPlace, NULL));
+        pthread_mutex_lock(&sg_outputsLock);
+        invalidateDSPLocked();
+        pthread_mutex_unlock(&sg_outputsLock);
     }
     atomic_store(&sg_music, NULL);
     atomic_store(&output->unit, NULL);
