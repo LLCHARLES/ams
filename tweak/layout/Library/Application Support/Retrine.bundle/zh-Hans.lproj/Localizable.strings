@@ -22,6 +22,18 @@
 
 "common.save" = "存储";
 
+"dj.change_failed" = "无法更换 DJ 歌单";
+"dj.changing" = "正在更换…";
+"dj.load_failed" = "DJ 未能加载下一段。请重试。";
+"dj.local_wait" = "本地播放尚未准备好过渡。";
+"dj.mixed_edit" = "分别编辑队列歌曲和 DJ 曲目";
+"dj.next_set" = "下一组 DJ 歌单";
+"dj.not_ready" = "DJ 目前无法接受请求。";
+"dj.queued_first" = "先播放你队列中的曲目，再更换 DJ 歌单。";
+"dj.request_hint" = "用中性建议向 DJ 请求一组新歌单";
+"dj.send_failed" = "DJ 未能发送请求。请重试。";
+"dj.skip_hint" = "跳到下一段 DJ";
+"dj.unavailable" = "下一组 DJ 歌单不可用";
 "player.audio_quality.about_kbps" = "约 %ld kbps";
 "player.audio_quality.accessibility" = "音质，%@";
 "player.audio_quality.badge.high" = "高品质";
@@ -647,6 +659,19 @@
 "settings.cover_viewer.close" = "关闭";
 "settings.cover_viewer.share" = "分享";
 
+"settings.dj.action" = "「下一组 DJ 歌单」的操作";
+"settings.dj.action_detail" = "选择队列按钮的功能";
+"settings.dj.button" = "「下一组 DJ 歌单」按钮";
+"settings.dj.button_detail" = "在 DJ 队列中将「下一组 DJ 歌单」显示在「编辑」旁";
+"settings.dj.footer" = "在 Spotify 的 DJ 队列页面重排或移除曲目。更改 DJ 队列后需重启。按钮及其操作立即生效。";
+"settings.dj.keywords" = "AI DJ 重排 移除 接下来的曲目";
+"settings.dj.queue" = "DJ 队列";
+"settings.dj.queue_detail" = "在队列中显示 DJ 接下来的曲目";
+"settings.dj.request" = "让 DJ 挑选（请求）";
+"settings.dj.request_note" = "根据你的喜好向 DJ 请求一组新混音。请求以英文发送。";
+"settings.dj.section" = "DJ";
+"settings.dj.skip" = "跳到下一段 DJ";
+"settings.dj.skip_note" = "不发送请求，直接开始下一段。";
 "settings.edit_info.cover.change" = "更换";
 "settings.edit_info.cover.change_a11y" = "更换封面";
 "settings.edit_info.cover.choose_files" = "从「文件」选取";
@@ -693,6 +718,11 @@
 "settings.environment.eevee.title" = "同时注入了 EeveeSpotify";
 "settings.environment.fallback.message" = "Spotify 在 iOS %@ 上无法正常启用新版界面，因此已回退到原生界面，新版界面已关闭。可在 Mod 设置中重新开启。";
 "settings.environment.fallback.title" = "新设计未能启动";
+"settings.environment.leftovers.action.keep" = "保留";
+"settings.environment.leftovers.alert.message" = "它的卡拉 OK 语音模型和已保存的锁屏视频仍在 Spotify 的存储中，Retrine 两者都不使用。你的收听历史和音频效果会保留。";
+"settings.environment.leftovers.alert.title" = "之前的插件在这台 iPhone 上留下了 %@";
+"settings.environment.leftovers.subtitle" = "%@，Retrine 从不使用。点按删除";
+"settings.environment.leftovers.title" = "之前的插件留下了文件";
 "settings.environment.missing.live_activity" = "缺少实时活动";
 "settings.environment.missing.music_haptics" = "iOS 未在“音乐触感”中列出 Spotify，这会停止后台振动";
 "settings.environment.missing.tabbar" = "标签栏保持 Spotify 原样，不带玻璃质感";
@@ -2824,6 +2854,9 @@
 "settings.player.landscape.title" = "横屏播放器";
 "settings.player.like_dislike.subtitle" = "当「用星标切换」开启时关闭并锁定：星标取代它们";
 "settings.player.like_dislike.title" = "喜欢和不喜欢按钮";
+"settings.player.lit_device.keywords" = "AirPlay Connect 输出 扬声器 路由 着色";
+"settings.player.lit_device.subtitle" = "在音乐 App 风格的图标中，用强调色标记当前设备。";
+"settings.player.lit_device.title" = "为设备按钮着色";
 "settings.player.lockscreen.title" = "锁屏";
 "settings.player.lyric_line.hint" = "打开歌词。";
 "settings.player.lyric_line.size" = "大小";
@@ -2897,6 +2930,9 @@
 "settings.player.queue_style.subtitle" = "选择重启后队列的打开方式。iPad 的双栏播放器始终在侧栏中显示队列。";
 "settings.player.queue_style.title" = "队列";
 "settings.player.redesigned_header.title" = "重新设计的页头";
+"settings.player.remember_speed.keywords" = "播放 速率 节奏 半音 保持 滑块";
+"settings.player.remember_speed.subtitle" = "Spotify 再次打开时恢复上次的滑块值。";
+"settings.player.remember_speed.title" = "记住速度与音高";
 "settings.player.rolling_digits.subtitle" = "进度条下方变化的数字会滚动切换。";
 "settings.player.rolling_digits.title" = "滚动时间数字";
 "settings.player.sheet_style.title" = "面板样式播放器";
@@ -3094,6 +3130,7 @@
 "settings.search_tab.cards.header" = "分类卡片";
 "settings.search_tab.glass_cards.subtitle" = "每张卡片都以 Liquid Glass 效果呈现，颜色各异。关闭后，卡片为 Spotify 原生样式。";
 "settings.search_tab.glass_cards.title" = "有色玻璃";
+"settings.search_tab.header.header" = "标头";
 "settings.search_tab.hide.header" = "在搜索中隐藏";
 "settings.search_tab.hide.note" = "分类卡片始终保留。";
 "settings.search_tab.hide.other.subtitle" = "促销内容以及 Spotify 发送的其他板块";
@@ -3101,6 +3138,8 @@
 "settings.search_tab.hide.watch_feeds.subtitle" = "可观看的播放列表，以及为你推荐的探索单集";
 "settings.search_tab.hide.watch_feeds.title" = "视频轮播";
 "settings.search_tab.preview.a11y" = "搜索预览";
+"settings.search_tab.spotify_codes.subtitle" = "头像旁的 Spotify 相机，用于扫描 Spotify Code";
+"settings.search_tab.spotify_codes.title" = "Spotify Codes";
 "settings.search_tab.title" = "搜索";
 
 "settings.signing.action.copy_bundle_id" = "复制 Bundle ID";
