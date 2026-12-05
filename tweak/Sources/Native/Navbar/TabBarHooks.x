@@ -32,11 +32,21 @@ static UIView *tabBarOf(UIView *item) {
     return nil;
 }
 
+static void SGRequestTabBarLayout(UIView *bar) {
+    static char pendingKey;
+    if (objc_getAssociatedObject(bar, &pendingKey)) return;
+    objc_setAssociatedObject(bar, &pendingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        objc_setAssociatedObject(bar, &pendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGComposeTabBar(bar);
+        holdHome(bar);
+    });
+}
+
 %hook _TtC23NavigationUI_TabBarImpl10TabBarView
 - (void)layoutSubviews {
     %orig;
-    SGComposeTabBar((UIView *)self);
-    holdHome((UIView *)self);
+    SGRequestTabBarLayout((UIView *)self);
 }
 %end
 
@@ -44,8 +54,7 @@ static UIView *tabBarOf(UIView *item) {
 static void itemDidLayOut(UIView *item) {
     UIView *bar = tabBarOf(item);
     if (!bar) return;
-    SGComposeTabBar(bar);
-    holdHome(bar);
+    SGRequestTabBarLayout(bar);
 }
 
 %hook _TtC23NavigationUI_TabBarImpl21TabBarItemElementView

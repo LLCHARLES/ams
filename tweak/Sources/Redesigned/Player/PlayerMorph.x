@@ -14,6 +14,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Player.h"
+#import "PlayerCoverCD.h"
 
 static const CGFloat kScreenRadiusFallback = 55;
 // Exported here so the settings row and the transition use the same preference.
@@ -70,6 +71,7 @@ static CGFloat screenRadius(void) {
     __weak UIView *_container, *_overlay;
     UIView *_sheet;
     UIImageView *_cover;
+    SGRPlayerCoverCDView *_disc;
     CALayer *_mask, *_previousMask;
     CATransform3D _previousContents, _placedContents;
     BOOL _placed, _retired;
@@ -78,7 +80,7 @@ static CGFloat screenRadius(void) {
     id _overlayColor; // ARC owns the layer's original CGColor even if the transition is abandoned
     BOOL _coverHidden;
     UIView *_musicMask, *_dim;
-    CGRect _musicOpenFrame, _musicCoverFrame;
+    CGRect _musicOpenFrame, _musicCoverFrame, _musicDiscFrame;
     CGAffineTransform _musicOpenTransform;
     CGFloat _musicOpenAlpha;
 }
@@ -141,7 +143,41 @@ static CGFloat screenRadius(void) {
     return self;
 }
 
-- (void)refreshFlyingCover { _cover.image = SGRNowPlayingArtwork(NULL, NULL); }
+- (void)refreshFlyingCover {
+    _cover.image = SGRNowPlayingArtwork(NULL, NULL);
+    _disc.artwork = _cover.image;
+}
+
+- (void)prepareDisc:(CGRect)frame phase:(CFTimeInterval)phase {
+    if (CGRectIsNull(frame) || CGRectIsEmpty(frame) || SGRPlayerCoverHidden()) {
+        [_disc removeFromSuperview];
+        _disc = nil;
+        return;
+    }
+    if (!_disc) {
+        _disc = [SGRPlayerCoverCDView new];
+        _disc.playbackVisible = NO;
+        _disc.artwork = _cover.image;
+        _disc.rotationPhase = phase;
+        [_container insertSubview:_disc belowSubview:_cover];
+    }
+    if (!CGSizeEqualToSize(_disc.bounds.size, frame.size)) {
+        [UIView performWithoutAnimation:^{
+            self->_disc.bounds = (CGRect){CGPointZero, frame.size};
+            [self->_disc layoutIfNeeded];
+        }];
+    }
+}
+
+- (void)placeDiscFromBar:(CGRect)bar to:(CGRect)target progress:(CGFloat)t alpha:(CGFloat)alpha {
+    if (!_disc) return;
+    CGFloat diameter = MIN(bar.size.width, bar.size.height) * 0.90;
+    CGFloat scale = lerp(diameter, target.size.width, t) / _disc.bounds.size.width;
+    _disc.transform = CGAffineTransformMakeScale(scale, scale);
+    _disc.center = CGPointMake(lerp(CGRectGetMidX(bar), CGRectGetMidX(target), t),
+                               lerp(CGRectGetMidY(bar), CGRectGetMidY(target), t));
+    _disc.alpha = SGRPlayerCoverHidden() ? 0 : alpha;
+}
 
 - (void)apply:(CGFloat)t {
     UIView *container = _container, *overlay = _overlay;
@@ -165,6 +201,8 @@ static CGFloat screenRadius(void) {
     [CATransaction setDisableActions:YES];
     [UIView performWithoutAnimation:^{
         overlay.layer.sublayerTransform = CATransform3DIdentity;
+        CFTimeInterval discPhase = 0;
+        CGRect disc = SGRPlayerCoverCDFrameIn(overlay, &discPhase);
         CGRect coverInPlayer = SGRPlayerCoverFrameIn(overlay);
 
         self->_placedContents = CATransform3DScale(CATransform3DMakeTranslation(shift.x, shift.y, 0), scale, scale, 1);
@@ -182,6 +220,12 @@ static CGFloat screenRadius(void) {
             // Worked out relative to the sheet, so the cover stays on it the whole way rather than
             // heading for where the player's cover is while that is still below the screen.
             CGRect from = CGRectOffset(self->_barArtwork, -self->_card.origin.x, -self->_card.origin.y);
+            [self prepareDisc:CGRectIsNull(coverInPlayer) ? CGRectNull : disc phase:discPhase];
+            if (self->_disc) {
+                CGRect to = CGRectApplyAffineTransform(disc, CGAffineTransformMakeScale(scale, scale));
+                [self placeDiscFromBar:CGRectOffset(from, sheet.origin.x, sheet.origin.y)
+                                    to:CGRectOffset(to, sheet.origin.x, sheet.origin.y) progress:t alpha:ramp(0.05, 0.35, t)];
+            }
             // The player's cover is held hidden from the first frame, laid out or not: the first open lays it out
             // between two frames of the morph, and it is hidden in that layout pass (PlayerArtwork.x).
             if (!self->_coverHidden) {
@@ -227,6 +271,9 @@ static CGFloat screenRadius(void) {
     _dim.userInteractionEnabled = NO;
     [_container insertSubview:_dim belowSubview:_sheet];
     if (_cover && !CGRectIsNull(_musicCoverFrame)) {
+        CFTimeInterval discPhase = 0;
+        _musicDiscFrame = SGRPlayerCoverCDFrameIn(_container, &discPhase);
+        [self prepareDisc:_musicDiscFrame phase:discPhase];
         SGRPlayerSetCoverHidden(YES);
         _coverHidden = YES;
     } else {
@@ -256,6 +303,7 @@ static CGFloat screenRadius(void) {
     _overlay.alpha = 1 - ramp(0.80, 1, p);
     _dim.alpha = 0.30 * (1 - p);
     _cover.frame = lerpRect(_musicCoverFrame, _barArtwork, p);
+    [self placeDiscFromBar:_barArtwork to:_musicDiscFrame progress:1-p alpha:1-ramp(0.65, 0.95, p)];
     _cover.layer.cornerRadius = lerp(SGRRadiusArtwork * SGRPlayerCoverScale(), _barArtworkRadius, p);
     _cover.alpha = SGRPlayerCoverHidden() ? ramp(0, 0.4, p) : 1;
 }
@@ -297,6 +345,8 @@ static CGFloat screenRadius(void) {
     if (!overlay.layer.backgroundColor) overlay.layer.backgroundColor = (__bridge CGColorRef)_overlayColor;
     _overlayColor = nil;
     [_sheet removeFromSuperview];
+    [_disc removeFromSuperview];
+    _disc = nil;
     [_cover removeFromSuperview];
     _sheet = nil;
     _mask = _previousMask = nil;

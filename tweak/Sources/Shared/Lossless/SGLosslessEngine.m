@@ -5,6 +5,7 @@
 // and is made exact on a short window read at full rate. Playback reads from a ring that a worker fills ahead of
 // where Spotify plays; a block the ring does not hold yet keeps Spotify's sound.
 #import "SGLossless.h"
+#import "SGLosslessFileGeneration.h"
 #import "Core/SGCore.h"
 #import "Shared/Player/SpeedPitch.h"
 #import <Accelerate/Accelerate.h>
@@ -17,6 +18,7 @@ enum { kRing = 1 << 19 };                   // frames the ring holds, about 12 s
 enum { kChunk = 8192 };                     // frames per read
 static const double kAnchorSeconds = 4, kCheckSeconds = 1, kHintWindow = 8;
 static const float kMinMatch = 0.8f;        // normalized correlation below this is another recording or master
+_Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2, "render atomics must be lock-free");
 
 #pragma mark - capture (render thread writes while armed)
 
@@ -73,9 +75,10 @@ static bool ringRead(uint64_t at, UInt32 frames, float *l, float *r) {
 
 #pragma mark - what plays (set off render only while no reader is admitted)
 
-static atomic_bool sg_live;
+static _Atomic uint64_t sg_anchorEpoch;
+static atomic_bool sg_eof;
 static atomic_uint sg_readers;
-static uint64_t sg_playEpoch, sg_playSource, sg_playAsset;
+static uint64_t sg_playSource, sg_playAsset;
 static AudioUnit sg_playUnit;
 static double sg_playRate;
 static _Atomic uint32_t sg_gainBits;
@@ -88,7 +91,7 @@ static void selector(AudioUnit output, uint64_t epoch, double sourceFrame, doubl
     capture(output, epoch, sourceFrame, rate, frames, data);
     atomic_fetch_sub(&sg_capturing, 1);
     atomic_fetch_add(&sg_readers, 1);
-    if (atomic_load(&sg_live) && epoch == sg_playEpoch && epoch == SGPlayerSourceEpoch() && output == sg_playUnit
+    if (epoch && atomic_load(&sg_anchorEpoch) == epoch && epoch == SGPlayerSourceEpoch() && output == sg_playUnit
         && rate == sg_playRate && sourceFrame >= sg_playSource) {
         uint64_t at = sg_playAsset + ((uint64_t)sourceFrame - sg_playSource);
         float *l = data->mBuffers[0].mData, *r = data->mBuffers[1].mData;
@@ -96,8 +99,7 @@ static void selector(AudioUnit output, uint64_t epoch, double sourceFrame, doubl
             uint32_t bits = atomic_load(&sg_gainBits);
             float gain;
             memcpy(&gain, &bits, sizeof gain);
-            vDSP_vsmul(l, 1, &gain, l, 1, frames);
-            vDSP_vsmul(r, 1, &gain, r, 1, frames);
+            for (UInt32 i = 0; i < frames; ++i) { l[i] *= gain; r[i] *= gain; }
             atomic_fetch_add_explicit(&sg_replaced, frames, memory_order_relaxed);
         }
     }
@@ -106,7 +108,6 @@ static void selector(AudioUnit output, uint64_t epoch, double sourceFrame, doubl
 
 // Off render: no reader is inside the play fields after this returns.
 static void quiesce(void) {
-    atomic_store(&sg_live, false);
     while (atomic_load(&sg_readers)) usleep(100);
 }
 
@@ -147,13 +148,14 @@ static BOOL openReader(Reader *reader, NSString *path, double rate, NSString **e
     return YES;
 }
 
-// Up to `count` frames from file frame `at` into l and r; the frames read (0 at the end).
-static UInt32 readAt(Reader *reader, uint64_t at, UInt32 count, float *l, float *r, BOOL seek) {
-    if (seek && ExtAudioFileSeek(reader->file, (SInt64)llround(at * reader->fileRate / reader->rate))) return 0;
+// Only a successful read with zero frames means EOF.
+static OSStatus readAt(Reader *reader, uint64_t at, UInt32 count, float *l, float *r, BOOL seek, UInt32 *frames) {
+    *frames = 0;
+    OSStatus status = seek ? ExtAudioFileSeek(reader->file, (SInt64)llround(at * reader->fileRate / reader->rate)) : noErr;
+    if (status) return status;
     struct { AudioBufferList list; AudioBuffer second; } buffers = {{2, {{1, count * 4, l}}}, {1, count * 4, r}};
-    UInt32 frames = count;
-    if (ExtAudioFileRead(reader->file, &frames, &buffers.list)) return 0;
-    return frames;
+    *frames = count;
+    return ExtAudioFileRead(reader->file, frames, &buffers.list);
 }
 
 // Mono of file frames [from, from + count), silence outside the file. The caller frees it.
@@ -164,7 +166,8 @@ static float *readMono(Reader *reader, int64_t from, uint32_t count) {
     BOOL seek = YES;
     while (at < from + count && (uint64_t)at < reader->frames) {
         UInt32 want = (UInt32)MIN((int64_t)kChunk, from + count - at);
-        UInt32 got = readAt(reader, at, want, l, r, seek);
+        UInt32 got;
+        if (readAt(reader, at, want, l, r, seek, &got)) { free(mono); mono = NULL; break; }
         if (!got) break;
         seek = NO;
         for (UInt32 i = 0; i < got; i++) mono[at - from + i] = 0.5f * (l[i] + r[i]);
@@ -178,12 +181,28 @@ static float *readMono(Reader *reader, int64_t from, uint32_t count) {
 
 static dispatch_queue_t sg_queue;
 static NSString *sg_path;
+static NSArray *sg_fileGeneration;
 static Reader sg_reader;                    // for searches and checks
 static float *sg_coarse;                    // the file's mono at 1/kCoarse of the rate
 static uint64_t sg_coarseCount;
-static _Atomic uint64_t sg_anchorEpoch;
-static _Atomic uint64_t sg_generation;      // the writer stops when this changes
-static atomic_uint sg_writers;              // writers still running
+static _Atomic uint64_t sg_generation;
+static uint64_t sg_reservedEpoch;
+static dispatch_semaphore_t sg_wake;
+static dispatch_group_t sg_writer;
+NSNotificationName const SGLosslessWriterFailed = @"spotifyglass.lossless.writerFailed";
+NSNotificationName const SGLosslessSourceDidChange = @"spotifyglass.lossless.sourceChanged";
+
+static dispatch_queue_t queue(void);
+static dispatch_queue_t control(void) {
+    static dispatch_queue_t owner;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ owner = dispatch_queue_create("spotifyglass.lossless.control", DISPATCH_QUEUE_SERIAL); });
+    return owner;
+}
+
+BOOL SGLosslessCurrent(uint64_t token, uint64_t epoch) {
+    return token && token == atomic_load(&sg_generation) && epoch == SGPlayerSourceEpoch();
+}
 
 static void drop(void) {
     closeReader(&sg_reader);
@@ -191,13 +210,17 @@ static void drop(void) {
     sg_coarse = NULL;
     sg_coarseCount = 0;
     sg_path = nil;
+    sg_fileGeneration = nil;
 }
 
 static BOOL load(NSString *path, double rate, NSString **error) {
-    if (sg_coarse && [sg_path isEqualToString:path] && sg_reader.rate == rate) return YES;
+    NSArray *generation = SGLosslessFileGeneration(path);
+    if (sg_coarse && [sg_path isEqualToString:path] && sg_reader.rate == rate && [generation isEqual:sg_fileGeneration]) return YES;
     drop();
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    if (!generation) { *error = @"could not identify the file"; return NO; }
     if (!openReader(&sg_reader, path, rate, error)) return NO;
+    if (![generation isEqual:SGLosslessFileGeneration(path)]) { *error = @"the file changed during open"; drop(); return NO; }
     sg_coarseCount = sg_reader.frames / kCoarse;
     sg_coarse = calloc(sg_coarseCount + 1, sizeof(float));
     float *l = malloc(kChunk * sizeof(float)), *r = malloc(kChunk * sizeof(float));
@@ -205,7 +228,8 @@ static BOOL load(NSString *path, double rate, NSString **error) {
     float sum = 0;
     uint64_t at = 0;
     BOOL seek = YES;
-    for (UInt32 got; (got = readAt(&sg_reader, at, kChunk, l, r, seek)); at += got) {
+    OSStatus status;
+    for (UInt32 got; !(status = readAt(&sg_reader, at, kChunk, l, r, seek, &got)) && got; at += got) {
         seek = NO;
         for (UInt32 i = 0; i < got; i++) {
             uint64_t f = at + i;
@@ -217,7 +241,9 @@ static BOOL load(NSString *path, double rate, NSString **error) {
         }
     }
     free(l); free(r);
+    if (status) { *error = @"could not decode the search copy"; drop(); return NO; }
     sg_path = path;
+    sg_fileGeneration = generation;
     SGLog(@"lossless: read %@, %llu frames at %.0f Hz in %.2f s", path.lastPathComponent, at, rate, CFAbsoluteTimeGetCurrent() - start);
     if (at + kChunk < sg_reader.frames) { *error = @"the file ended early"; drop(); return NO; }
     return YES;
@@ -283,7 +309,7 @@ static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain) {
 }
 
 // Records `seconds` of Spotify's sound in one unbroken run; NO after the timeout.
-static BOOL record(double seconds, NSString **error) {
+static BOOL record(double seconds, uint64_t token, uint64_t epoch, NSString **error) {
     atomic_store(&sg_capState, kIdle);
     // A render call that saw the last recording armed (one that timed out) would carry its fill into this one.
     while (atomic_load(&sg_capturing)) usleep(100);
@@ -292,7 +318,7 @@ static BOOL record(double seconds, NSString **error) {
     if (!sg_cap) { *error = @"not enough memory to record"; return NO; }
     atomic_store(&sg_capFill, 0);
     atomic_store(&sg_capState, kArmed);
-    for (int i = 0; i < (int)(seconds * 20) + 60 && atomic_load(&sg_capState) != kFull; i++) usleep(50000);
+    for (int i = 0; i < (int)(seconds * 20) + 60 && atomic_load(&sg_capState) != kFull && SGLosslessCurrent(token, epoch); i++) usleep(50000);
     if (atomic_load(&sg_capState) == kFull) return YES;
     atomic_store(&sg_capState, kIdle);
     *error = @"Spotify's sound did not run unbroken long enough";
@@ -301,65 +327,101 @@ static BOOL record(double seconds, NSString **error) {
 
 #pragma mark - the writer
 
-// Fills the ring until this anchor is replaced, its source epoch ends, or EOF. `l` and `r`
-// are kChunk frames each, made by anchor() before it called the anchor good, and freed here.
-static void fill(NSString *path, double rate, uint64_t from, uint64_t generation, uint64_t epoch, float *l, float *r) {
-    Reader reader = {0};
-    NSString *error;
-    if (!openReader(&reader, path, rate, &error)) {
-        SGLog(@"lossless: the writer could not open the file: %@", error);
-        free(l); free(r);
-        atomic_fetch_sub(&sg_writers, 1);
-        return;
-    }
-    uint64_t end = from;
-    BOOL seek = YES;
-    while (atomic_load(&sg_generation) == generation && SGPlayerSourceEpoch() == epoch) {
+static OSStatus append(Reader *reader, uint64_t *end, BOOL seek, float *l, float *r, UInt32 *got) {
+    OSStatus status = readAt(reader, *end, kChunk, l, r, seek, got);
+    if (status || !*got) return status;
+    uint64_t i = *end % kRing;
+    UInt32 first = (UInt32)MIN((uint64_t)*got, kRing - i);
+    memcpy(sg_ring[0] + i, l, first * sizeof(float));
+    memcpy(sg_ring[1] + i, r, first * sizeof(float));
+    memcpy(sg_ring[0], l + first, (*got - first) * sizeof(float));
+    memcpy(sg_ring[1], r + first, (*got - first) * sizeof(float));
+    *end += *got;
+    if (*end > kRing && sg_ringStart < *end - kRing) atomic_store(&sg_ringStart, *end - kRing);
+    atomic_store(&sg_ringEnd, *end);
+    return noErr;
+}
+
+static void retire(BOOL release);
+
+static void fill(Reader reader, uint64_t end, uint64_t token, uint64_t epoch, dispatch_semaphore_t wake, float *l, float *r) {
+    BOOL seek = NO, parked = NO;
+    OSStatus status = noErr;
+    double rate = reader.rate;
+    while (SGLosslessCurrent(token, epoch)) {
         uint64_t reading = MAX(atomic_load_explicit(&sg_readAt, memory_order_relaxed), atomic_load(&sg_ringStart));
         if (reading > end + (uint64_t)rate) {
             // Spotify plays ahead of what the ring holds: start again where it plays.
-            end = reading + (uint64_t)(rate / 4);
+            uint64_t next = reading + (uint64_t)(rate / 4);
+            if (next >= reader.frames) { atomic_store(&sg_eof, true); break; }
+            end = next;
             atomic_store(&sg_ringStart, end);
             atomic_store(&sg_ringEnd, end);
             seek = YES;
         }
-        if (end + kChunk > reading + kRing - kChunk) { usleep(20000); continue; }
-        UInt32 got = readAt(&reader, end, kChunk, l, r, seek);
-        if (!got) break;
+        if (end + kChunk > reading + kRing - kChunk) parked = YES;
+        uint64_t buffered = end > reading ? end - reading : 0;
+        // Half a ring remains for burst pulls, scheduling and decode. Bare epoch changes cannot signal us.
+        const uint64_t lowWater = kRing / 2;
+        const double maxParkSeconds = 0.5;
+        if (parked && buffered > lowWater) {
+            double seconds = MIN(maxParkSeconds, (buffered - lowWater) / rate);
+            dispatch_semaphore_wait(wake, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)));
+            continue;
+        }
+        parked = NO;
+        UInt32 got;
+        status = append(&reader, &end, seek, l, r, &got);
+        if (status) break;
+        if (!got) { atomic_store(&sg_eof, true); break; }
         seek = NO;
-        uint64_t i = end % kRing;
-        UInt32 first = (UInt32)MIN((uint64_t)got, kRing - i);
-        memcpy(sg_ring[0] + i, l, first * sizeof(float));
-        memcpy(sg_ring[1] + i, r, first * sizeof(float));
-        memcpy(sg_ring[0], l + first, (got - first) * sizeof(float));
-        memcpy(sg_ring[1], r + first, (got - first) * sizeof(float));
-        end += got;
-        // Frames the writer passed out of the ring's reach are gone.
-        if (end > kRing && atomic_load(&sg_ringStart) < end - kRing) atomic_store(&sg_ringStart, end - kRing);
-        atomic_store(&sg_ringEnd, end);
     }
     free(l); free(r);
     closeReader(&reader);
-    atomic_fetch_sub(&sg_writers, 1);
+    if (status) dispatch_async(control(), ^{
+        if (!SGLosslessCurrent(token, epoch)) return;
+        retire(YES);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:SGLosslessWriterFailed object:@(token)];
+        });
+    });
 }
 
 #pragma mark - anchor, check, stop
 
 static void stopPlaying(void) {
-    atomic_fetch_add(&sg_generation, 1);
     quiesce();
-    // A writer of the last anchor still inside its loop would write into the ring the next one resets.
-    while (atomic_load(&sg_writers)) usleep(1000);
+    if (sg_writer) dispatch_group_wait(sg_writer, DISPATCH_TIME_FOREVER);
+    sg_writer = nil;
     free(sg_ring);
     sg_ring = NULL;
-    atomic_store(&sg_anchorEpoch, 0);
 }
 
-static NSDictionary *anchor(NSString *path, double hint, NSString **error) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGPlayerSetSourceSelector(selector); });
-    stopPlaying();
-    if (!record(kAnchorSeconds, error)) return nil;
+// Control orders invalidation and commit; reclamation is serialized behind any unfinished search.
+static void retire(BOOL release) {
+    atomic_store(&sg_anchorEpoch, 0);
+    atomic_fetch_add(&sg_generation, 1);
+    sg_reservedEpoch = 0;
+    if (sg_wake) dispatch_semaphore_signal(sg_wake);
+    sg_wake = nil;
+    dispatch_async(queue(), ^{ stopPlaying(); if (release) drop(); });
+}
+
+uint64_t SGLosslessReserve(uint64_t *epoch) {
+    __block uint64_t token = 0;
+    dispatch_sync(control(), ^{
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ SGPlayerSetSourceSelector(selector); });
+        retire(NO);
+        token = sg_generation;
+        *epoch = sg_reservedEpoch = SGPlayerSourceEpoch();
+    });
+    return token;
+}
+
+static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, double hint, NSString **error) {
+    if (!SGLosslessCurrent(token, epoch)) { *error = @"attempt replaced"; return nil; }
+    if (!record(kAnchorSeconds, token, epoch, error)) return nil;
     double rate = sg_capRate;
     if (!load(path, rate, error)) return nil;
     if (sg_reader.frames <= sg_capLength) { *error = @"the file is shorter than the capture"; return nil; }
@@ -376,7 +438,7 @@ static NSDictionary *anchor(NSString *path, double hint, NSString **error) {
     double took = CFAbsoluteTimeGetCurrent() - start;
     SGLog(@"lossless: match %.4f at file %.3f s (hint %.1f s), gain %.3f, search %.2f s", score, lag / rate, hint, gain, took);
     if (score < kMinMatch) { *error = [NSString stringWithFormat:@"no match (%.3f)", score]; return nil; }
-    if (sg_capEpoch != SGPlayerSourceEpoch()) { *error = @"the source changed while matching"; return nil; }
+    if (sg_capEpoch != epoch || !SGLosslessCurrent(token, epoch)) { *error = @"the source changed while matching"; return nil; }
     // The writer's buffers, before the anchor is called good: a writer that could not start would leave it live
     // and empty, Spotify's sound playing and no new anchor asked for until the source changes.
     float *l = malloc(kChunk * sizeof(float)), *r = malloc(kChunk * sizeof(float));
@@ -384,29 +446,46 @@ static NSDictionary *anchor(NSString *path, double hint, NSString **error) {
     sg_ring = calloc(2, sizeof *sg_ring);
     if (!sg_ring) { free(l); free(r); *error = @"not enough memory for the ring"; return nil; }
 
+    Reader reader = {0};
+    uint64_t now = lag + (sg_capNext - sg_capStart), end = now;
+    UInt32 got;
+    atomic_store(&sg_ringStart, now);
+    atomic_store(&sg_readAt, now);
+    atomic_store(&sg_eof, false);
+    BOOL opened = openReader(&reader, path, rate, error);
+    if (opened && ![sg_fileGeneration isEqual:SGLosslessFileGeneration(path)]) { *error = @"the matched file was replaced"; opened = NO; }
+    if (!opened || append(&reader, &end, YES, l, r, &got) || !got) {
+        if (opened) *error = @"could not decode the first span";
+        closeReader(&reader); free(l); free(r); free(sg_ring); sg_ring = NULL;
+        return nil;
+    }
     uint32_t bits;
     memcpy(&bits, &gain, sizeof bits);
     atomic_store(&sg_gainBits, bits);
-    sg_playEpoch = sg_capEpoch;
     sg_playSource = sg_capStart;
     sg_playAsset = lag;
     sg_playUnit = sg_capUnit;
     sg_playRate = rate;
-    // The writer starts where Spotify plays by now, so the ring is not filled with frames already gone.
-    uint64_t now = lag + (sg_capNext - sg_capStart);
-    atomic_store(&sg_ringStart, now);
-    atomic_store(&sg_ringEnd, now);
-    atomic_store(&sg_readAt, now);
-    uint64_t generation = atomic_load(&sg_generation);
-    uint64_t epoch = sg_playEpoch;
-    atomic_fetch_add(&sg_writers, 1);
-    // Its own thread: it runs for the rest of the song, which would hold a shared queue's thread that long.
-    NSThread *writer = [[NSThread alloc] initWithBlock:^{ fill(path, rate, now, generation, epoch, l, r); }];
-    writer.qualityOfService = NSQualityOfServiceUserInitiated;
-    writer.name = @"spotifyglass.lossless.writer";
-    [writer start];
-    atomic_store(&sg_anchorEpoch, sg_capEpoch);
-    atomic_store(&sg_live, true);
+    __block BOOL committed = NO;
+    dispatch_sync(control(), ^{
+        if (sg_reservedEpoch != epoch || !SGLosslessCurrent(token, epoch)) return;
+        dispatch_semaphore_t wake = sg_wake = dispatch_semaphore_create(0);
+        dispatch_group_t group = sg_writer = dispatch_group_create();
+        dispatch_group_enter(group);
+        NSThread *writer = [[NSThread alloc] initWithBlock:^{
+            fill(reader, end, token, epoch, wake, l, r);
+            dispatch_group_leave(group);
+        }];
+        writer.qualityOfService = NSQualityOfServiceUserInitiated;
+        writer.name = @"spotifyglass.lossless.writer";
+        atomic_store(&sg_anchorEpoch, epoch);
+        [writer start];
+        committed = YES;
+    });
+    if (!committed) {
+        closeReader(&reader); free(l); free(r); free(sg_ring); sg_ring = NULL;
+        *error = @"attempt replaced"; return nil;
+    }
     return @{@"rate" : @(rate), @"file_frame" : @(lag), @"file_seconds" : @(lag / rate), @"match" : @(score),
              @"gain" : @(gain), @"search_s" : @(took)};
 }
@@ -416,7 +495,7 @@ static NSDictionary *check(NSString **error) {
     if (!sg_reader.file || !epoch) { *error = @"nothing anchored"; return nil; }
     NSMutableDictionary *result = [@{@"replaced_s" : @(atomic_load(&sg_replaced) / sg_reader.rate),
                                      @"epoch_current" : @(epoch == SGPlayerSourceEpoch())} mutableCopy];
-    if (!record(kCheckSeconds, error)) return nil;
+    if (!record(kCheckSeconds, sg_generation, epoch, error)) return nil;
     if (sg_capUnit != sg_playUnit || sg_capEpoch != epoch) {
         result[@"note"] = @"the source changed since the anchor: Spotify plays its own sound again";
         return result;
@@ -428,6 +507,7 @@ static NSDictionary *check(NSString **error) {
     }
     float score;
     uint64_t found = refine(expected - 2048, expected + 2048, &score, NULL);
+    if (score == -2) { *error = @"could not read the check window"; return nil; }
     result[@"offset_frames"] = @((int64_t)found - expected);
     result[@"match"] = @(score);
     result[@"file_seconds"] = @(expected / sg_reader.rate);
@@ -441,7 +521,7 @@ static dispatch_queue_t queue(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) {
                 dispatch_async(sg_queue, ^{
-                    if (!SGLosslessPlaying()) { stopPlaying(); drop(); }
+                    if (!SGLosslessPlaying()) drop();
                     else { free(sg_coarse); sg_coarse = NULL; sg_coarseCount = 0; }
                 });
             }];
@@ -457,9 +537,15 @@ static void releaseCapture(void) {
 }
 
 NSDictionary *SGLosslessAnchor(NSString *path, double hintSeconds, NSString **error) {
+    uint64_t epoch;
+    uint64_t token = SGLosslessReserve(&epoch);
+    return SGLosslessAnchorReserved(token, epoch, path, hintSeconds, error);
+}
+
+NSDictionary *SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds, NSString **error) {
     __block NSDictionary *result;
     __block NSString *failure;
-    dispatch_sync(queue(), ^{ NSString *e; result = anchor(path, hintSeconds, &e); releaseCapture(); failure = e; });
+    dispatch_sync(queue(), ^{ NSString *e; result = anchor(token, epoch, path, hintSeconds, &e); releaseCapture(); failure = e; });
     *error = failure;
     return result;
 }
@@ -473,13 +559,23 @@ NSDictionary *SGLosslessCheck(NSString **error) {
 }
 
 void SGLosslessStop(BOOL release) {
-    atomic_fetch_add(&sg_generation, 1);
-    atomic_store(&sg_live, false);
-    atomic_store(&sg_anchorEpoch, 0);
-    if (release) dispatch_async(queue(), ^{ stopPlaying(); drop(); });
+    dispatch_sync(control(), ^{ retire(release); });
+}
+
+void SGLosslessCancel(uint64_t token, BOOL release) {
+    dispatch_sync(control(), ^{
+        if (token && token == sg_generation) retire(release);
+        else if (release && !token && !sg_reservedEpoch) dispatch_async(queue(), ^{ drop(); });
+    });
+}
+
+void SGLosslessSourceChanged(void) {
+    dispatch_sync(control(), ^{
+        if (sg_reservedEpoch && sg_reservedEpoch != SGPlayerSourceEpoch()) retire(NO);
+    });
 }
 
 BOOL SGLosslessPlaying(void) {
     uint64_t epoch = atomic_load(&sg_anchorEpoch);
-    return epoch && epoch == SGPlayerSourceEpoch();
+    return epoch && epoch == SGPlayerSourceEpoch() && !(atomic_load(&sg_eof) && sg_readAt >= sg_ringEnd);
 }

@@ -45,7 +45,7 @@ void SGPlayerEndDJMute(uint64_t token) { if (token == activeMute) activeMute = 0
 @implementation SPTPlayerState (Fixture)
 - (id)copyWithZone:(NSZone *)zone {
     SPTPlayerState *copy = [SPTPlayerState new];
-    for (NSString *key in @[@"track",@"contextURI",@"future",@"timestamp"]) [copy setValue:[self valueForKey:key] forKey:key];
+    for (NSString *key in @[@"track",@"contextURI",@"future",@"reverse",@"timestamp",@"positionAsOfTimestamp"]) [copy setValue:[self valueForKey:key] forKey:key];
     return copy;
 }
 @end
@@ -531,6 +531,56 @@ static void receiptChecks(BOOL async) {
     send(snapshot(@"spotify:album:ordinary")); HARNESS_CHECK(!dataSource.nativeMoves);
     lift(); drop(0); HARNESS_CHECK(dataSource.nativeMoves == 1);
 }
+@interface DJPlayedProbe : NSMutableSet
+@property NSUInteger snapshots;
+@end
+@implementation DJPlayedProbe
+- (NSArray *)allObjects { self.snapshots++; return @[]; }
+- (BOOL)containsObject:(id)object { return NO; }
+@end
+static void steadyReports(DJPlayedProbe *probe) {
+    SPTPlayerState *state = source.state;
+    NSArray *projected = djLens(source,state).future;
+    NSUInteger saves = probe.snapshots;
+    for (NSUInteger i=1;i<=4;i++) {
+        SPTPlayerState *next = [state copy];
+        [next setValue:@(i) forKey:@"positionAsOfTimestamp"];
+        send(next);
+        SPTPlayerState *shown = djLens(source,next);
+        HARNESS_CHECK(shown.future == projected && shown.positionAsOfTimestamp == i && probe.snapshots == saves);
+    }
+}
+static void reportSnapshots(void) {
+    NSMutableArray *future = [NSMutableArray array];
+    for (NSUInteger i=0;i<40;i++) [future addObject:song(@(i).stringValue,@"spotify:track:song")];
+    SPTPlayerState *state = snapshot(SGDJContextURI);
+    [state setValue:future forKey:@"future"];
+    send(state);
+    DJPlayedProbe *probe = [DJPlayedProbe new];
+    sPlayedBefore = probe;
+    steadyReports(probe);
+    queue.track = state.track; queue.revision = @"r1"; source.physicalQueue = queue;
+    (void)rows();
+    future[35] = song(@"deep",@"spotify:track:new");
+    [state setValue:[future copy] forKey:@"future"];
+    send(state);
+    HARNESS_CHECK([[(SPTPlayerTrack *)djLens(source,state).future[35] UID] isEqual:@"deep"] && probe.snapshots);
+    HARNESS_CHECK([[(SPTPlayerTrack *)reader.rows[35] UID] isEqual:@"deep"]);
+    steadyReports(probe);
+    NSMutableDictionary *metadata = [@{@"title":@"before"} mutableCopy];
+    [future[35] setValue:metadata forKey:@"metadata"];
+    send(state);
+    NSUInteger version = sProjectionVersion;
+    metadata[@"title"] = @"after";
+    send(state);
+    SPTPlayerTrack *edited = djLens(source,state).future[35];
+    HARNESS_CHECK(sProjectionVersion > version && [edited.metadata[@"title"] isEqual:@"after"]);
+    [state setValue:@[future[0], future[20]] forKey:@"reverse"];
+    send(state);
+    [state setValue:@[future[0],song(@"past",@"spotify:track:past")] forKey:@"reverse"];
+    send(state);
+    HARNESS_CHECK([sKnownOccurrences containsObject:@"spotify:track:past|past"]);
+}
 static void restoreCheck(NSString *scenario) {
     NSMutableDictionary *saved = [@{@"context":SGDJContextURI,@"currentUID":@"cur",@"currentURI":@"spotify:track:current",
         @"savedAt":@(NSDate.date.timeIntervalSince1970 - 6*3600 + 30),@"ordered":@YES,@"order":@[@"c",@"a"],
@@ -635,6 +685,11 @@ static void naturalArrival(BOOL prepared) {
         sWrapper = source;
         HARNESS_CHECK(arrangeByDrag(reader.rows,1,0)); (void)rows(); queueAhead();
         SPTPlayerTrack *copy = [source.requested copy]; [copy setValue:@"qprepared" forKey:@"UID"];
+        DJPlayedProbe *probe = [DJPlayedProbe new];
+        sPlayedBefore = probe;
+        reportCurrent(source.state.track,[@[copy] arrayByAddingObjectsFromArray:future]);
+        HARNESS_CHECK(sIntent && sIntent.phase == SGDJAwaitLanding);
+        steadyReports(probe);
         reportCurrent(copy,future);
     } else {
         DJTable *table = [DJTable new]; attach(table);
@@ -1539,6 +1594,7 @@ int main(int argc, char **argv) {
         else if ([scenario isEqual:@"remote-next"]) { remoteNext(); sheetFences(NO); }
         else if ([scenario isEqual:@"native-set"]) { nativeSet(); sheets(); }
         else if ([scenario isEqual:@"baseline"]) baselineChecks();
+        else if ([scenario isEqual:@"report-snapshots"]) reportSnapshots();
         else if ([scenario isEqual:@"landing"]) segmentArrival();
         else if ([scenario isEqual:@"physical-move"]) physicalMove();
         else if ([scenario hasPrefix:@"replacements"]) replacements([scenario containsString:@"reverse"],[scenario containsString:@"leave"]);

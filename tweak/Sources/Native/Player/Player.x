@@ -22,6 +22,8 @@
 // contrast, and the timestamps take monospaced digits so they stop twitching every second.
 #import "Core/SGCore.h"
 #import "Native/Appearance/Repaint.h"
+#import "Native/Appearance/NativePreferences.h"
+#import "Native/Appearance/PlayerSurfaces.h"
 #import "NowPlaying.h"
 #import "Native/Appearance/Appearance.h"
 #import "Shared/Player/AudioQuality.h"
@@ -29,9 +31,7 @@
 static const CGFloat kButtonMin = 36, kButtonMax = 48;
 static const CGFloat kArtRadius = 12;
 
-static BOOL backdropOn(void) {
-    return SGFlag(SGKeyPlayerBackdrop, NO);
-}
+static BOOL backdropOn, headerGlass;
 
 #pragma mark - glass behind the header buttons
 
@@ -39,9 +39,10 @@ static BOOL backdropOn(void) {
 // The playlist name is 110 wide against 48 tall, so it keeps no pane, and neither do the children
 // PlayerDeclutter.x made invisible.
 static void glassBehindRoundButtons(UIViewController *unit) {
-    if (!SGFlag(SGKeyPlayer, NO)) return;
+    if (!headerGlass) return;
     UIView *host = unit.viewIfLoaded;
-    UIStackView *row = SGRowIn(host);
+    static char rowKey;
+    UIStackView *row = (UIStackView *)SGFindRemembered(host, &rowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
     if (!row) return;
     [row layoutIfNeeded];
     NSUInteger index = 0;
@@ -54,8 +55,14 @@ static void glassBehindRoundButtons(UIViewController *unit) {
         // Dark whatever the system is set to: the player is presented outside the navigation stacks
         // Spotify makes dark itself, so its panes took the system's light glass on a phone in light mode.
         if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        glass.frame = CGRectMake(CGRectGetMidX(f) - side / 2, CGRectGetMidY(f) - side / 2, side, side);
-        SGShapeGlass(glass, side / 2, YES);
+        CGRect frame = CGRectMake(CGRectGetMidX(f) - side / 2, CGRectGetMidY(f) - side / 2, side, side);
+        static char shapeKey;
+        BOOL reshape = glass.bounds.size.height != side || !objc_getAssociatedObject(glass, &shapeKey);
+        if (!CGRectEqualToRect(glass.frame, frame)) glass.frame = frame;
+        if (reshape) {
+            SGShapeGlass(glass, side / 2, YES);
+            objc_setAssociatedObject(glass, &shapeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     SGHideGlassFrom(host, index);
 }
@@ -135,15 +142,15 @@ static UIView *backdropIn(UIView *plane) {
 %hook _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!backdropOn()) return;
+    if (!backdropOn) return;
     UIView *plane = ((UIViewController *)self).viewIfLoaded;
     if (!plane || plane.bounds.size.height < 200) return;
     sg_npvBackdropRoot = plane;
     UIView *backdrop = backdropIn(plane);
     for (UIView *sub in plane.subviews) {
-        if (sub != backdrop) SGStripBackgrounds(sub);
+        if (sub != backdrop) SGStripPlayerSurface(sub, nil);
     }
-    plane.layer.backgroundColor = NULL;
+    if (plane.layer.backgroundColor) plane.layer.backgroundColor = NULL;
     if (backdrop.superview != plane) [plane insertSubview:backdrop atIndex:0];
 }
 %end
@@ -151,7 +158,7 @@ static UIView *backdropIn(UIView *plane) {
 %hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
 - (void)layoutSubviews {
     %orig;
-    if (!backdropOn()) return;
+    if (!backdropOn) return;
     BOOL missing = NO;
     UIImage *cover = coverInFront((UIScrollView *)self, &missing);
     if (cover || missing) showCover(cover);
@@ -180,21 +187,21 @@ BOOL SGInPlayerCover(UIView *view) {
 %hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
 - (void)layoutSubviews {
     %orig;
-    if (!backdropOn()) return;
+    if (!backdropOn) return;
     UIView *tilt = (UIView *)self;
     CGSize size = tilt.bounds.size;
     // The player's cover only; the bar downstairs carries a 40pt one of its own.
     if (size.width < 200 || !SGInPlayerCover(tilt)) return;
     SGForEachView(tilt, ^(UIView *view) {
         if (view == tilt || !CGSizeEqualToSize(view.bounds.size, size)) return;
-        view.layer.cornerRadius = kArtRadius;
-        view.layer.cornerCurve = kCACornerCurveContinuous;
-        view.clipsToBounds = YES;
+        if (view.layer.cornerRadius != kArtRadius) view.layer.cornerRadius = kArtRadius;
+        if (![view.layer.cornerCurve isEqual:kCACornerCurveContinuous]) view.layer.cornerCurve = kCACornerCurveContinuous;
+        if (!view.clipsToBounds) view.clipsToBounds = YES;
     });
-    tilt.layer.shadowColor = UIColor.blackColor.CGColor;
-    tilt.layer.shadowOpacity = 0.45;
-    tilt.layer.shadowRadius = 32;
-    tilt.layer.shadowOffset = CGSizeMake(0, 12);
+    if (!CGColorEqualToColor(tilt.layer.shadowColor, UIColor.blackColor.CGColor)) tilt.layer.shadowColor = UIColor.blackColor.CGColor;
+    if (tilt.layer.shadowOpacity != 0.45f) tilt.layer.shadowOpacity = 0.45f;
+    if (tilt.layer.shadowRadius != 32) tilt.layer.shadowRadius = 32;
+    if (!CGSizeEqualToSize(tilt.layer.shadowOffset, CGSizeMake(0, 12))) tilt.layer.shadowOffset = CGSizeMake(0, 12);
     // A path made once per size, kept while the layer still holds that very path: one Spotify sets is replaced.
     static char kShadowPathKey;
     CGPathRef path = tilt.layer.shadowPath;
@@ -211,7 +218,7 @@ BOOL SGInPlayerCover(UIView *view) {
     %orig;
     // White at full strength, and alone in the space under the artwork, the line reads louder than
     // the title it sits above. PlayerDeclutter.x hides the same view outright.
-    if (backdropOn()) ((UIView *)self).alpha = 0.72;
+    if (backdropOn && ((UIView *)self).alpha != 0.72) ((UIView *)self).alpha = 0.72;
 }
 %end
 
@@ -228,7 +235,7 @@ static UIFont *timeFont(void) {
 - (void)viewDidLayoutSubviews {
     %orig;
     SGAudioQualityPlaceBadge(((UIViewController *)self).viewIfLoaded);
-    UIView *host = backdropOn() ? ((UIViewController *)self).viewIfLoaded : nil;
+    UIView *host = backdropOn ? ((UIViewController *)self).viewIfLoaded : nil;
     if (!host) return;
     SGForEachView(host, ^(UIView *view) {
         UILabel *label = (UILabel *)view;
@@ -248,6 +255,10 @@ static UIFont *timeFont(void) {
 
 %ctor {
     if (!SGNativeUI()) return;
+    SGObserveNativePreferences(^{
+        backdropOn = SGFlag(SGKeyPlayerBackdrop, NO);
+        headerGlass = SGFlag(SGKeyPlayer, NO);
+    });
     %init;
     SGRequireClasses(@[
         @"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit",

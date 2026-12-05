@@ -36,18 +36,16 @@ static CGColorRef copyBlack(CGColorRef color) {
 
 %hook CAGradientLayer
 - (void)setColors:(NSArray *)colors {
-    NSMutableArray *mapped = [[NSMutableArray alloc] initWithCapacity:colors.count];
-    for (id entry in colors) {
-        CGColorRef color = (__bridge CGColorRef)entry;
-        if (!isBaseGrey(color)) {
-            [mapped addObject:entry];
-            continue;
-        }
+    NSMutableArray *mapped = nil;
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        CGColorRef color = (__bridge CGColorRef)colors[i];
+        if (!isBaseGrey(color)) continue;
+        if (!mapped) mapped = [colors mutableCopy];
         CGColorRef black = copyBlack(color);
-        [mapped addObject:(__bridge id)black];
+        mapped[i] = (__bridge id)black;
         CGColorRelease(black);
     }
-    %orig(colors ? mapped : nil);
+    %orig(mapped ?: colors);
 }
 %end
 

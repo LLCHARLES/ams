@@ -164,10 +164,12 @@ static UIImage *storedPhoto(void) {
 - (void)updateDim {
     CGFloat dim = _photo.image ? SGRPlayerClipDim(sg_photoBright, UIAccessibilityDarkerSystemColorsEnabled(), _lyrics) : 0;
     _dim.opacity = (float)dim;
+    if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(0);
 }
 
 - (void)setLyrics:(BOOL)lyrics animated:(BOOL)animated {
     if (lyrics == _lyrics) return;
+    if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     _lyrics = lyrics;
     BOOL blurred = lyrics && _photo.image;
     [CATransaction begin];

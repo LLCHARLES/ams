@@ -202,8 +202,8 @@ nothing, so after each flip the check lays the bar out the way Navbar.x's does. 
 switch off and `symbols show on` with it on, and `symbols page` (`on`, and `list` scrolled to the tabs) the page over it,
 for a screenshot.
 `edges` (after `none`, `split`, `split2` or `jam`, with
-`regular` or `rtl`) asserts the card's sides: above the bar at the expanded platters' outer edges as UIKit drew
-them (with Search split the main platter is centered narrower than its bar, x 27 on an iPhone 17 Pro), minimized
+`regular` or `rtl`) asserts the card's sides: above the bar 21 pt from each edge on an iPhone 17 Pro, even with
+just `three` tabs or `one` narrowing the platter; minimized
 in the row 8 pt from the circles, back after a minimize turned back mid-spring, above the bar while a Jam's strip
 is up, and Spotify's 8 pt in a regular width and right to left.
 

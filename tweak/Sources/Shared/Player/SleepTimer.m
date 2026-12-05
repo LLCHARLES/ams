@@ -161,15 +161,16 @@ NSDate *SGSleepTimerNextSample(NSDate *__strong *grid, NSTimeInterval beforeBoun
 
 static void scheduleTrack(SPTPlayerState *state) {
     if (sg_mode != SGSleepTimerEndOfTrack && sg_mode != SGSleepTimerEndOfAlbum) return;
-    if (sg_trackDue && sg_trackDue.timeIntervalSinceNow <= 0) {
+    if ((state && (!state.isPlaying || state.isPaused)) || (sg_trackDue && sg_trackDue.timeIntervalSinceNow <= 0)) {
         [sg_timer invalidate];
+        sg_timer = nil;
         sample(state);
         return;
     }
     NSTimeInterval left = secondsLeft(state), fade = SGSleepTimerFade();
     // A skip/queue change/seek can also require returning the previous fade to unity.
     BOOL moreTracks = left < 0 && sg_mode == SGSleepTimerEndOfAlbum && state && !SGSleepTimerOnLastOfContext(state);
-    if (!sg_fading && (moreTracks || (state.isPaused && left > MAX(fade, kBeforeEnd)))) {
+    if (!sg_fading && moreTracks) {
         [sg_timer invalidate];
         sg_timer = nil;
         sg_trackDue = nil; // only a player report or preference change can bring the fade into view
@@ -184,6 +185,7 @@ static void scheduleTrack(SPTPlayerState *state) {
 }
 
 extern void SGSpotifySleepOutputChanged(void);
+extern void SGSpotifySleepGainReleased(void);
 static void outputChanged(AudioUnit output) {
     // Sing flushes the old output's read-ahead on this control callback. Read
     // the corrected clock on main, never inspect the player under the output lock.
@@ -247,7 +249,7 @@ static void sample(SPTPlayerState *state) {
             NSTimeInterval wait = left > fade ? left - fade : MIN(MAX(0, left), nextSample);
             sg_wallDue = [sg_end dateByAddingTimeInterval:wait - left];
             arm(wait, NO);
-        } else scheduleTrack(state);
+        } else if (!state || (state.isPlaying && !state.isPaused)) scheduleTrack(state);
         return;
     }
     SGSleepTimerMode mode = sg_mode;
@@ -281,6 +283,7 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
     stopChecking();
     if (mode == SGSleepTimerOff || (mode == SGSleepTimerAtTime && seconds <= 0)) {
         SGPlayerSetGain(1);
+        SGSpotifySleepGainReleased();
         return;
     }
     SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];

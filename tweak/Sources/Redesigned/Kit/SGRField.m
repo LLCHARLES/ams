@@ -181,12 +181,15 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     CGFloat to = MAX(from + 1, height * kBlackTo + bleed.top);
     _black.frame = painted;
     _black.locations = @[@(MIN(1, from / total)), @(MIN(1, to / total))];
-    _backdrop.frame = CGRectMake(0, 0, bounds.size.width, [self backdropHeightNow]);
-    _flow.frame = CGRectMake(0, 0, bounds.size.width, [self backdropHeightNow]);
+    CGFloat backdropHeight = [self backdropHeightNow];
+    BOOL changed = !CGRectEqualToRect(_backdrop.frame, CGRectMake(0, 0, bounds.size.width, backdropHeight));
+    _backdrop.frame = CGRectMake(0, 0, bounds.size.width, backdropHeight);
+    _flow.frame = CGRectMake(0, 0, bounds.size.width, backdropHeight);
     _fluidLayer.frame = painted;
-    // The screen's part of it, so the copies turn about it and the shade ends at the screen's foot.
-    _fluidLayer.visibleRect = CGRectMake(bleed.left, bleed.top, bounds.size.width, height);
+    CGFloat visibleHeight = CGRectIsEmpty(painted) ? backdropHeight : MIN(backdropHeight, painted.size.height - bleed.top);
+    _fluidLayer.visibleRect = CGRectMake(bleed.left, bleed.top, bounds.size.width, visibleHeight);
     [CATransaction commit];
+    if (changed && _backdropChanged) _backdropChanged(0);
 }
 
 #pragma mark - the moving field
@@ -194,6 +197,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
 - (void)prepareRenderer {
     if (_fluid && !_fluidLayer) {
         _fluidLayer = [SGRFluidLayer layer];
+        _fluidLayer.backdropChanged = _backdropChanged;
         _fluidLayer.hidden = YES;
         [self.layer insertSublayer:_fluidLayer above:_solid];
         [self setNeedsLayout];
@@ -299,8 +303,18 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
 }
 
+- (void)setBackdropChanged:(void (^)(NSTimeInterval))backdropChanged {
+    _backdropChanged = [backdropChanged copy];
+    _fluidLayer.backdropChanged = _backdropChanged;
+}
+
+- (BOOL)artworkMoving {
+    return _flow.moving || _fluidLayer.artworkMoving;
+}
+
 - (void)updateMotion {
     if (!_flow && !_fluidLayer) return;
+    BOOL wasMoving = self.artworkMoving;
     // Keep the last frame for the switcher snapshot.
     BOOL front = SGRArtworkAppIsActive();
     BOOL visible = self.window && !self.hidden && !_offscreen;
@@ -310,10 +324,8 @@ UIColor *SGRFieldShownColor(UIColor *color) {
             && !SGRMotionHeldForPowerOrHeat() && !_motionHeld;
     _fluidLayer.moving = may && _fluid && !covered;
     BOOL moving = may && _flows && !covered && !_flow.hidden;
-    if (!_flow || moving == _flow.moving) return;
-    _flow.moving = moving;
-    static NSUInteger logged;
-    if (logged++ < 6) SGLog(@"redesign kit: moving field %@", moving ? @"moves" : @"holds still");
+    if (_flow.moving != moving) _flow.moving = moving;
+    if (wasMoving != self.artworkMoving && _backdropChanged) _backdropChanged(0);
 }
 
 - (void)didMoveToWindow {
@@ -344,6 +356,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
         [_solid addAnimation:fade forKey:@"backgroundColor"];
     }
     [NSNotificationCenter.defaultCenter postNotificationName:SGRFieldColorDidChangeNotification object:self userInfo:@{@"color": color}];
+    if (_backdropChanged) _backdropChanged(animated ? SGRCrossfade : 0);
 }
 
 - (void)setProvisionalColor:(UIColor *)color {
@@ -363,6 +376,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
 }
 
 - (void)clearArtwork {
+    BOOL changed = _image != nil;
     ++_generation;
     _image = nil;
     _identity = nil;
@@ -379,6 +393,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     _backdrop.hidden = YES;
     [_solid removeAnimationForKey:@"backgroundColor"];
     [self applyColor:SGRNeutralField() animated:NO];
+    if (changed && _backdropChanged) _backdropChanged(0);
 }
 
 - (void)readPaletteAnimated:(BOOL)animated {
@@ -446,8 +461,10 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     // Under the veil the color goes in at once, and the page fades in with it.
     if (_veil) animated = NO;
     if (_flows && palette.flowColors) {
-        [_flow setColors:palette.flowColors animated:animated && !_flow.hidden];
+        BOOL blend = animated && !_flow.hidden;
+        [_flow setColors:palette.flowColors animated:blend];
         _flow.hidden = NO;
+        if (_backdropChanged && !self.covered) _backdropChanged(blend ? SGRFlowRecolorDuration : 0);
         [self updateMotion];
         // Past the moving field's edges (the pull that dismisses the player) the color under it goes on.
         [self applyColor:_flow.baseColor animated:animated];
@@ -465,6 +482,7 @@ UIColor *SGRFieldShownColor(UIColor *color) {
         _backdrop.contents = (__bridge id)palette.backdrop.CGImage;
         _backdrop.hidden = NO;
         [CATransaction commit];
+        if (_backdropChanged && !self.covered) _backdropChanged(animated ? SGRCrossfade : 0);
     }
     _paletteColor = palette.fieldColor;
     _paletteCurrent = YES;

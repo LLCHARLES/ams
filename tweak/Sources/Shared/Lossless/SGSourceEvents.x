@@ -11,8 +11,12 @@
 
 static void event(NSString *kind, NSString *evidence) {
     SGPlayerInvalidateSource();
+    SGLosslessSourceChanged();
     uint64_t epoch = SGPlayerSourceEpoch(), host = mach_absolute_time();
-    dispatch_block_t log = ^{ SGAnchorLog(kind, evidence, epoch, host); };
+    dispatch_block_t log = ^{
+        SGAnchorLog(kind, evidence, epoch, host);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGLosslessSourceDidChange object:nil];
+    };
     if (NSThread.isMainThread) log();
     else dispatch_async(dispatch_get_main_queue(), log);
 }

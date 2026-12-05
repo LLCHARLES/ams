@@ -18,7 +18,7 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
     __block IMP generate;
     SGRPlayerLoadPhoto(^(BOOL available) { HARNESS_CHECK(available); photoReady = YES; });
     runScript(@[
-        @[PLAYER_GATE(photoReady && SGRPlayerIsVisible() && self.window.isKeyWindow), ^{
+        @[PLAYER_GATE(photoReady && SGRPlayerIsVisible() && self.window.isKeyWindow && UIApplication.sharedApplication.applicationState == UIApplicationStateActive), ^{
             field = SGRPlayerField();
             HARNESS_CHECK(field.flows == colors && !field.fluid && !sg_canvasServed);
             pick(SGRPlayerBackgroundBlack);

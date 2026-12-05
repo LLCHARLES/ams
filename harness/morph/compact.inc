@@ -255,6 +255,9 @@ static void afterFrames(void (^block)(void)) {
         [proxy addSubview:holder];
         [holder layoutIfNeeded];
         checkCoverPixels(container.layer, slot.frame, @"ordinary rest");
+        UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(288, 236, 100, 100)];
+        [player insertSubview:disc belowSubview:slot];
+        sg_liveDisc = self.variant == 7 ? nil : disc;
         switch (self.variant) {
             case 1: sg_card = nil; break;
             case 2: [card removeFromSuperview]; break;
@@ -433,14 +436,30 @@ static void afterFrames(void (^block)(void)) {
     HARNESS_CHECK(self.declaredDuration == .30 && self.transition->animator.duration == self.declaredDuration);
     HARNESS_CHECK(self.context.containerView.layer.speed == (music ? 1 : 1.5));
     UIViewPropertyAnimator *running = self.transition->animator;
-    __weak id owner = self.transition;
     [running pauseAnimation];
+    if (music) {
+        SGRPlayerCoverCDView *disc = self.flyingDisc;
+        HARNESS_CHECK(disc && disc.rotationPhase == 2);
+        HARNESS_CHECK(CGRectContainsRect(SGRNowPlayingArtworkFrameIn(self.context.containerView, NULL), disc.frame));
+        HARNESS_CHECK(disc.alpha == 0);
+    }
+    if (!music) { [self checkTapFlight:NO]; return; }
+    running.fractionComplete = 0;
+    HarnessWhen(@"Music close starts at the live CD", ^BOOL {
+        CALayer *disc = self.flyingDisc.layer.presentationLayer;
+        return disc.opacity == 1 && CGRectEqualToRect(disc.frame, sg_liveDisc.frame);
+    }, ^{ [self checkTapFlight:YES]; });
+}
+- (void)checkTapFlight:(BOOL)music {
+    UIViewPropertyAnimator *running = self.transition->animator;
+    __weak id owner = self.transition;
     running.fractionComplete = .55;
     afterFrames(^{
         UIView *player = self.context.from.view;
         UIImageView *flyer = self.flyer;
         HARNESS_CHECK(flyer && sg_cover.alpha == 0);
         checkCoverPixels(self.context.containerView.layer.presentationLayer, flyer.layer.presentationLayer.frame, @"tap flight crop");
+        [self checkDiscPrint];
         UIView *mask = player.maskView;
         if (music) {
             nearValue(mask.layer.presentationLayer.bounds.size.width, 390, @"Music tap sides");
@@ -462,7 +481,31 @@ static void afterFrames(void (^block)(void)) {
             HARNESS_CHECK(!owner && (!music || advancedWithoutOwner));
             HARNESS_CHECK(running.state == UIViewAnimatingStateInactive && self.context.result && self.context.completions == 1);
             HARNESS_CHECK(!player.layer.mask && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
-            [self protectedPathsCheck];
+            [self cancelPullUp:4];
+        });
+    });
+}
+- (void)cancelPullUp:(NSInteger)variant {
+    self.variant = variant;
+    [self fixtureInteractive:YES opening:YES];
+    [self drag:.8 velocity:1];
+    HarnessWhen(@"pulled up with the native sleeve held", ^BOOL {
+        return sg_coverHeld && [self drawn:self.flyer].size.width > 250;
+    }, ^{
+        if (variant) HARNESS_CHECK(!self.flyingDisc || self.flyingDisc.alpha == 0);
+        else {
+            [self checkDiscPrint];
+            sg_art = replacementCover();
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
+            HARNESS_CHECK(self.flyer.image == sg_art && self.flyingDisc.artwork == sg_art);
+        }
+        [self.transition releaseCancelling:YES];
+        HarnessWhen(@"cancelled pull-up releases the artwork", ^BOOL {
+            return self.context.completed && !sg_coverHeld;
+        }, ^{
+            HARNESS_CHECK(!self.flyingDisc && (!sg_liveDisc || sg_liveDisc.alpha == 1) && !self.context.result);
+            if (variant) [self cancelPullUp:variant == 4 ? 7 : 0];
+            else [self protectedPathsCheck];
         });
     });
 }
@@ -489,6 +532,24 @@ static void afterFrames(void (^block)(void)) {
         if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image == sg_art) return (id)v;
     return nil;
 }
+- (SGRPlayerCoverCDView *)flyingDisc {
+    for (UIView *v in self.context.containerView.subviews)
+        if ([v isKindOfClass:SGRPlayerCoverCDView.class]) return (id)v;
+    return nil;
+}
+- (void)checkDiscPrint {
+    SGRPlayerCoverCDView *disc = self.flyingDisc;
+    CALayer *shown = disc.layer.presentationLayer;
+    CATransform3D rotation = disc.subviews.firstObject.layer.presentationLayer.transform;
+    CGFloat angle = atan2(rotation.m12, rotation.m11);
+    if (fabs(angle - M_PI / 3) > .001)
+        HARNESS_FAIL(@"CD print at two seconds should render at 60 degrees, got %.2f", angle * 180 / M_PI);
+    CGRect sleeve = self.flyer.layer.presentationLayer.frame;
+    HARNESS_CHECK(shown && shown.opacity > .98 && CGRectGetMaxX(shown.frame) > CGRectGetMaxX(sleeve));
+    CGPoint print = CGPointMake(CGRectGetMaxX(sleeve) + (CGRectGetMaxX(shown.frame)-CGRectGetMaxX(sleeve))*.3,
+                                CGRectGetMidY(shown.frame));
+    checkCoverPixel(self.context.containerView.layer.presentationLayer, print, 0, 0, 255, @"exposed morph CD print");
+}
 - (void)interrupted:(BOOL)reparent {
     [self fixtureInteractive:YES opening:YES];
     [self drag:.35 velocity:1];
@@ -497,12 +558,14 @@ static void afterFrames(void (^block)(void)) {
         CALayer *mask = overlay.layer.mask.presentationLayer;
         nearValue(mask ? mask.bounds.size.width : [self drawn:overlay].size.width, 379.6, @"interactive open face");
         CGFloat artWidth = [self drawn:self.flyer].size.width;
+        [self checkDiscPrint];
         HARNESS_CHECK(artWidth > 40 && artWidth < 342 && sg_cover.alpha == 0);
         CAFrameRateRange range = self.observedLink.preferredFrameRateRange;
         HARNESS_CHECK(range.minimum == 80 && range.maximum == 120 && range.preferred == 120);
-        [self drag:.72 velocity:1];
+        [self drag:.98 velocity:1];
         afterFrames(^{
-            nearValue(overlay.layer.mask.presentationLayer.bounds.size.width, 385.52, @"growing open face");
+            nearValue(overlay.layer.mask.presentationLayer.bounds.size.width, 389.68, @"held open face");
+            [self checkDiscPrint];
             UIImageView *oldArt = self.flyer;
             HARNESS_CHECK([self drawn:oldArt].size.width > artWidth);
             _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *openingOwner = self.transition;
@@ -522,6 +585,7 @@ static void afterFrames(void (^block)(void)) {
             self.transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
             self.coordinator.transition = self.transition;
             [self.transition startInteractiveTransition:close];
+            HARNESS_CHECK(!self.flyingDisc && sg_liveDisc.alpha == 1);
             HARNESS_CHECK(!oldArt.superview && !overlay.layer.mask && sg_cover.alpha == 1 && !sg_claims.count);
             SEL tick = self.observedTick, finish = NSSelectorFromString(@"finish");
             ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget,tick,self.observedLink);

@@ -1626,12 +1626,14 @@ Redesigned:
                   curve, so the cover keeps Spotify's 40 pt (the jadetheda fork shrank it for its fully round 56 pt
                   capsule). The views this file rounded are marked, so a change of shape rounds them again, and
                   SGRNowPlayingArtworkFrameIn hands the morph the radius shown (harness/now-playing-bar/). Above the
-                  tab bar the card is exactly as wide as the glass tab row, split tabs included, like the Music app's mini
+                  tab bar the card spans the full compact glass row even when fewer or split tabs narrow the platters, like the Music app's mini
                   player (SGRTabBarGlassRow in Navbar.h, posted at most once a run loop turn when the row's edges change);
                   outside the iPad capsule, a regular width or right-to-left layout keeps Spotify's edges, and a Jam never puts it inline. The card's text is the Music
                   app's, the title over the artists with no device line, drawn inside Spotify's own text on each swipe page
                   so it slides and fades with it; Spotify lays a page out as "title • artists" over the device line or as
-                  title over artists, and both are read. In the minimized row
+                  title over artists, and both are read. With Spotify's font selected, each line takes its marquee's family
+                  (both take the title's for a combined line); sizes and weights stay Subheadline Semibold and Footnote Regular,
+                  capped at Large. Other choices keep the app font, San Francisco by default. In the minimized row
                   the card drops its device and add buttons, faded out as it heads there and back in as it leaves. Only the title stays in the row. In a Jam the
                   glass stays on the track and Spotify's Jam strip gets a pane of its own above it (harness/tabbar/, jam)
     ContextMenu/  the ⋯ of the player and the ⋯ pinned over the playlist, album and artist pages open the system menu,
@@ -2064,7 +2066,7 @@ Redesigned:
                   finger lifts, a flick on toward the lines to come sending the controls away at once (playing or not) and a
                   flick back bringing them back, a scroll that stops dead changing nothing, and after a flick on a tap brings
                   nothing back until timed lines follow the song again. On untimed text a tap brings the controls back
-                  without moving the text. A tap on a timed line seeks there, flashing the Music app's
+                  without moving the text. A tap on a timed line that isn't waking the controls seeks there, flashing the Music app's
                   plate behind it, white at 8 % with 16 pt corners, the line's own box grown 16 pt, and changes nothing
                   else (in a song for two voices every line is set in 85 % of the width against its voice's side,
                   so the plate stops short of the far edge as the Music app's does; the Lyrics settings preview alternates voices
@@ -2367,8 +2369,10 @@ Redesigned:
                   depth of 5. It needs Spotify's own spclient headers, so nothing is asked before Spotify has made a request
                   of its own, and an unknown count shows nothing, never 0. In menu serves either source, the track found by the
                   URI in the ⋯'s identifier for Spotify plays. A loaded 9.1.90 row has no Granular.Title or Granular.Subtitle:
-                  the count and the ⋯'s mark read its RetrievalRowKit TitleView and SubtitleView, and the artist line's change,
-                  which needs the Granular wrapper the explicit badge sits beside, leaves such a row alone. A podcast's episode page is the same template, so it is given the same field, and what it
+                  the count and the ⋯'s mark read its RetrievalRowKit TitleView and SubtitleView. A repeated artist credit
+                  is hidden at RetrievalRowElementUI.Subtitle.Label. If a download icon or other subtitle content (including
+                  a metadata strip) remains visible, the title and badges stay in place; otherwise the title is centered
+                  and the explicit or 19+ badge moves beside it. A podcast's episode page is the same template, so it is given the same field, and what it
                   paints over it is taken off. Laid out on the Mac against harness/album/
     Artist/       Hold Play on the redesigned artist header, or use its Shuffle accessibility action, to play
                   the displayed artist shuffled. A hold released outside the button does not act. The header's

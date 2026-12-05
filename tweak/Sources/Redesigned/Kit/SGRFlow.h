@@ -15,6 +15,8 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
+static const CFTimeInterval SGRFlowRecolorDuration = 1.2;
+
 @interface SGRFlowLayer : CALayer
 // Five colors, as -[SGRPalette flowColors] gives them: top left, top right, bottom left, bottom right,
 // the whole artwork's. Animated, they blend into the new ones where the discs are.

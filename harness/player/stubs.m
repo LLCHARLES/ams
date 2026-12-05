@@ -277,7 +277,7 @@ void SGKaraokeSeek(NSInteger ms) {
     // Lyric-line assertions move explicitly between verses and portion boundaries.
     // Leave continuous playback for the animated screenshot fixture.
     const char *scenario = getenv("HARNESS_SCENARIO");
-    sg_started = scenario && (!strncmp(scenario, "lyric-line", 10) || !strcmp(scenario, "seek")) ? 0 : CACurrentMediaTime();
+    sg_started = scenario && (!strncmp(scenario, "lyric-line", 10) || !strncmp(scenario, "lyrics-wake", 11) || !strcmp(scenario, "seek")) ? 0 : CACurrentMediaTime();
 }
 void SGRHarnessPlayFrom(NSInteger ms) { SGKaraokeSeek(ms); }
 
@@ -412,7 +412,12 @@ NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NS
     return title;
 }
 void SGRShownTitleWatch(UIView *unit) {}
-void SGRShownTitleRestyle(void) {}
+dispatch_block_t SGRHarnessTitleRestyle;
+void SGRShownTitleRestyle(void) {
+    dispatch_block_t restyle = SGRHarnessTitleRestyle;
+    SGRHarnessTitleRestyle = nil;
+    if (restyle) restyle();
+}
 void SGRShownTitleSlide(CGFloat slide) {}
 
 // Speed and pitch: a number the harness keeps, with no audio behind it.

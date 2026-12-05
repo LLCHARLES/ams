@@ -10,6 +10,10 @@
 #import "Redesigned/Kit/SGRRepaint.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Fonts/Fonts.h"
+
+SGAppFont sg_harnessFont = SGAppFontSystem;
+SGAppFont SGAppFontDrawn(void) { return sg_harnessFont; }
 
 __weak UIView *sgr_nowPlayingRoot;
 NSHashTable<UIView *> *sgr_nowPlayingPainted;

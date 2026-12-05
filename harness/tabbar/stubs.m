@@ -1,6 +1,9 @@
 // What the harness does not compile: the accent hook (SGRAccent.x), the repaint hook (SGRRepaint.x), the
 // tab bar's composition (Navbar.x) and Mod Settings. Spotify's order of tabs stays as the mock has it.
 #import <UIKit/UIKit.h>
+#import "Shared/Fonts/Fonts.h"
+
+SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 
 UIColor *SGRAccentColor(void) { return nil; }
 __weak UIView *sgr_nowPlayingRoot = nil;
@@ -17,7 +20,7 @@ BOOL sgHarnessTabBarRefreshedOffMain = NO;
 #ifndef HARNESS_COMPOSED
 NSDictionary *SGRTabPresentation(UIView *source) { return nil; }
 NSString *SGRLastStockID(UIView *source) { return nil; }
-void SGRComposeTabBar(UIView *tabBar) {}
+void SGRComposeTabBar(UIView *tabBar, NSMapTable *pass) {}
 NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar) { return nil; }
 
 // With `split` among the launch words, Search is a split tab, which TabBar.x stands on a bar of its own;

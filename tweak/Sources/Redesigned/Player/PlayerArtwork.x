@@ -615,6 +615,18 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
     return cover && host ? [host convertRect:cover.bounds fromView:cover] : CGRectNull;
 }
 
+CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
+    if (!sg_cdEnabled || !host) return CGRectNull;
+    SGRPlayerCoverCDView *cd = sg_lease.disc;
+    if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(sg_lease.pager)) {
+        UIView *tilt = showingTilt();
+        cd = cdIn(tilt);
+        if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(coverPagerOf(tilt))) return CGRectNull;
+    }
+    if (phase) *phase = cd.rotationPhase;
+    return [host convertRect:cd.bounds fromView:cd];
+}
+
 CGFloat SGRPlayerCoverScale(void) {
     SPTPlayerState *state = SGPlayerState();
     if (!state.isPaused) return 1;

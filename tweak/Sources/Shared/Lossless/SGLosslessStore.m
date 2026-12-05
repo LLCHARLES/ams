@@ -1,18 +1,68 @@
 #import "SGLosslessStore.h"
+#import "SGLosslessFileGeneration.h"
 #import <AudioToolbox/AudioToolbox.h>
-#import <sys/stat.h>
+#import <fcntl.h>
+#import <stdatomic.h>
+#import <unistd.h>
 
 static NSString *const kIndex = @".index.plist";   // track URI -> file name
 
-NSString *SGLosslessStoreDirectory(void) {
-    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *directory = [documents stringByAppendingPathComponent:@"Lossless"];
-    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+static BOOL sg_created;
+static NSString *directoryPath(void) {
+    static NSString *directory;
+    if (!directory) {
+        NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        directory = [documents stringByAppendingPathComponent:@"Lossless"];
+    }
     return directory;
 }
 
+NSString *SGLosslessStoreDirectory(void) {
+    NSString *path = directoryPath();
+    if (!sg_created) sg_created = [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL];
+    return path;
+}
+
+static dispatch_source_t sg_watch;
+static BOOL sg_parent;
+static _Atomic uint64_t sg_revision;
+uint64_t SGLosslessStoreRevision(void) { return atomic_load(&sg_revision); }
+
+BOOL SGLosslessStoreObserve(dispatch_queue_t queue, dispatch_block_t changed) {
+    NSString *path = SGLosslessStoreDirectory();
+    BOOL parent = !sg_created;
+    if (sg_watch && sg_parent == parent) return YES;
+    if (sg_watch) { dispatch_source_cancel(sg_watch); sg_watch = nil; }
+    NSString *watched = parent ? path.stringByDeletingLastPathComponent : path;
+    int fd = open(watched.fileSystemRepresentation, O_EVTONLY | O_DIRECTORY);
+    if (fd < 0 && !parent) {
+        sg_created = NO;
+        parent = YES;
+        fd = open(path.stringByDeletingLastPathComponent.fileSystemRepresentation, O_EVTONLY | O_DIRECTORY);
+    }
+    if (fd < 0) return NO;
+    sg_parent = parent;
+    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
+        DISPATCH_VNODE_WRITE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_REVOKE, queue);
+    sg_watch = watch;
+    dispatch_source_set_cancel_handler(watch, ^{ close(fd); });
+    dispatch_source_set_event_handler(watch, ^{
+        if (sg_watch != watch) return;
+        if (parent || dispatch_source_get_data(watch) & (DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_REVOKE)) {
+            dispatch_source_cancel(watch);
+            sg_watch = nil;
+            sg_created = NO;
+            SGLosslessStoreObserve(queue, changed);
+        }
+        atomic_fetch_add(&sg_revision, 1);
+        dispatch_async(dispatch_get_main_queue(), changed);
+    });
+    dispatch_resume(watch);
+    return YES;
+}
+
 static NSString *indexPath(void) {
-    return [SGLosslessStoreDirectory() stringByAppendingPathComponent:kIndex];
+    return [directoryPath() stringByAppendingPathComponent:kIndex];
 }
 
 static NSString *folded(NSString *text) {
@@ -25,10 +75,8 @@ static NSString *folded(NSString *text) {
 static NSDictionary *tags(NSString *path) {
     static NSMutableDictionary<NSString *, NSDictionary *> *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    struct stat info;
-    if (stat(path.fileSystemRepresentation, &info)) { [cache removeObjectForKey:path]; return nil; }
-    NSArray *generation = @[@(info.st_ino), @(info.st_size), @(info.st_mtimespec.tv_sec), @(info.st_mtimespec.tv_nsec),
-                            @(info.st_ctimespec.tv_sec), @(info.st_ctimespec.tv_nsec)];
+    NSArray *generation = SGLosslessFileGeneration(path);
+    if (!generation) { [cache removeObjectForKey:path]; return nil; }
     NSDictionary *entry = cache[path];
     if ([entry[@"generation"] isEqual:generation]) return entry[@"tags"];
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
@@ -49,7 +97,7 @@ static NSDictionary *tags(NSString *path) {
 }
 
 static NSString *find(NSString *uri, NSString *title, double duration) {
-    NSString *directory = SGLosslessStoreDirectory();
+    NSString *directory = directoryPath();
     NSDictionary *index = [NSDictionary dictionaryWithContentsOfFile:indexPath()];
     NSString *known = index[uri];
     if (known) {
@@ -79,9 +127,9 @@ BOOL SGLosslessStoreHas(NSString *uri, NSString *title) {
     return find(uri, title, -1) != nil;
 }
 
-void SGLosslessStoreRemember(NSString *uri, NSString *path) {
+BOOL SGLosslessStoreRemember(NSString *uri, NSString *path) {
     NSMutableDictionary *index = [NSMutableDictionary dictionaryWithContentsOfFile:indexPath()] ?: [NSMutableDictionary dictionary];
-    if ([index[uri] isEqualToString:path.lastPathComponent]) return;
+    if ([index[uri] isEqualToString:path.lastPathComponent]) return YES;
     index[uri] = path.lastPathComponent;
-    [index writeToFile:indexPath() atomically:YES];
+    return [index writeToFile:indexPath() atomically:YES];
 }

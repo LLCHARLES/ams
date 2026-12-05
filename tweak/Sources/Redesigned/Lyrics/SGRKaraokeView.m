@@ -1865,14 +1865,25 @@ static double smoothstep(double p) {
 
 #pragma mark - the page
 
-// When each line is sung, kept apart from the lines so the page can ask on every frame.
 typedef struct {
-    NSInteger start, end;   // its start, and when it is sung out (SGKaraokeSungEnd)
-} SGRKaraokeSpan;
+    NSInteger ms, line;
+    BOOL start, audible;
+} SGRVoiceEvent;
+
+typedef struct {
+    double ms;
+    NSInteger last, sung[kMostSung];
+    NSUInteger count;
+} SGRVoiceBoundary;
+
+static int compareVoiceEvents(const void *a, const void *b) {
+    NSInteger x = ((const SGRVoiceEvent *)a)->ms, y = ((const SGRVoiceEvent *)b)->ms;
+    return (x > y) - (x < y);
+}
 
 // A pause long enough for the dots, and the line after it.
 typedef struct {
-    NSInteger start, end, line;
+    NSInteger start, end;
 } SGRKaraokeBreak;
 
 @interface SGRCreditLabel : UILabel
@@ -1882,11 +1893,12 @@ typedef struct {
 - (BOOL)accessibilityActivate { return self.activate ? self.activate() : NO; }
 @end
 
-@interface SGRKaraokeView () <UIScrollViewDelegate, SGPlayerStateObserver, UIEditMenuInteractionDelegate>
+@interface SGRKaraokeView () <UIScrollViewDelegate, SGPlayerStateObserver, UIEditMenuInteractionDelegate, UIGestureRecognizerDelegate>
 @end
 
 @implementation SGRKaraokeView {
     UIScrollView *_scroll;
+    UITapGestureRecognizer *_tap;
     BOOL _browsing;
     BOOL _inactive;
     // The anchor and the open break as they were when the page was taken by hand, which the stack keeps to
@@ -1894,9 +1906,8 @@ typedef struct {
     CGFloat _browseAnchor;
     NSInteger _browseBreak;
     CADisplayLink *_link;
-    NSTimer *_poll;              // looking a few times a second while the link is paused, nothing on the page moving
     NSTimer *_boundaryWake;      // instead of polling when an advancing clock has a known static interval
-    NSTimer *_plainRelease;      // the one screen-awake deadline of a paused plain sheet
+    NSTimer *_plainRelease;      // the one screen-awake deadline of a stationary sheet
     BOOL _holdingAwake;
     CFTimeInterval _stirredAt;   // when something last set the page moving
     NSString *_track;
@@ -1915,9 +1926,9 @@ typedef struct {
     // What is sung now. Most of the time one line, the one at the anchor; where voices overlap, every
     // line being sung, the stack arranged around the one that began first; through a break, none,
     // and the dots at the anchor with the line after them just below.
-    SGRKaraokeSpan *_spans;
+    SGRVoiceBoundary *_boundaries;
+    NSUInteger _boundaryCount, _cursor;
     SGRKaraokeBreak *_breaks;
-    NSUInteger _breakCount;
     NSInteger _sung[kMostSung];
     NSUInteger _sungCount;
     NSInteger _focus;       // the line the stack is arranged around, -1 before the first
@@ -2047,7 +2058,9 @@ typedef struct {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(wordTimingChanged) name:SGLyricsWordTimingDidChangeNotification object:nil];
     if (SGRedesignedUI() && SGLyricsPiPEnabled())
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offerExtras) name:SGLyricsPiPDidChangeNotification object:nil];
-    [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
+    _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    _tap.delegate = self;
+    [self addGestureRecognizer:_tap];
     [self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
     _editMenu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
     [self addInteraction:_editMenu];
@@ -2132,7 +2145,7 @@ typedef struct {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self stopWatchingTranslationCover];
     if (_holdingAwake) SGRLyricsHoldAwake(self, NO);
-    free(_spans);
+    free(_boundaries);
     free(_breaks);
 }
 
@@ -2235,15 +2248,9 @@ static BOOL cornerControlShown(UIView *view) {
 
 - (BOOL)untimed { return _plain; }
 
-- (BOOL)touchIsOnLine:(UITouch *)touch {
-    if (_plain || _browsing || !_scroll) return NO;
-    CGPoint inSelf = [touch locationInView:self];
-    if (cornerControlShown(_extrasBox) && CGRectContainsPoint(_extrasBox.frame, inSelf)) return NO;
-    if (cornerControlShown(_sing) && [_sing pointInside:[touch locationInView:_sing] withEvent:nil]) return NO;
-    CGPoint point = [touch locationInView:_scroll];
-    CALayer *shown = _scroll.layer.presentationLayer;
-    if (shown) point.y += shown.bounds.origin.y - _scroll.bounds.origin.y;
-    return [self lineUnder:point] != nil;
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if (recognizer == _tap && self.tapYieldsToHost && self.tapYieldsToHost(touch)) return NO;
+    return YES;
 }
 
 // A tap on a line, or VoiceOver activating it.
@@ -2636,10 +2643,7 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startLink) object:nil];
     [_boundaryWake invalidate];
     _boundaryWake = nil;
-    [_plainRelease invalidate];
-    _plainRelease = nil;
-    [_poll invalidate];
-    _poll = nil;
+    [self cancelAwakeDeadline];
     [_link invalidate];
     _link = nil;
     [self holdAwake:NO];   // held again by the next frame, while the song plays
@@ -2685,16 +2689,6 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     return _link && !_link.paused ? _link.targetTimestamp : CACurrentMediaTime();
 }
 
-// Nothing on the page moves: the link is paused rather than slowed, because a link asking for a low rate,
-// even uncapped, holds the player's 120 Hz animations back (see scheduleLink). A timer, which asks the display
-// for nothing, still watches the track, its lines and the clock a few times a second.
-- (void)calmDown {
-    _link.paused = YES;
-    __weak typeof(self) weakSelf = self;
-    _poll = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) { [weakSelf tick]; }];
-    [NSRunLoop.mainRunLoop addTimer:_poll forMode:NSRunLoopCommonModes];
-}
-
 // Something is about to move: the link back at the display's rate before its next frame.
 - (void)stir {
     _stirredAt = CACurrentMediaTime();
@@ -2705,8 +2699,6 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     if (!_link.paused) return;
     [_boundaryWake invalidate];
     _boundaryWake = nil;
-    [_poll invalidate];
-    _poll = nil;
     _link.paused = NO;
 }
 
@@ -2752,8 +2744,8 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     NSInteger ms = _sample ? [self positionMs]
                            : (NSInteger)((state.isPaused ? state.positionAsOfTimestamp : state.position) * 1000) - SGKaraokeDelayMs();
     if (!_link.paused) return;
-    if (_poll) {
-        if (ms != _reported) [self stir];
+    if (_stillSince) {
+        if (ms != _reported || plainRestPosition(state) == NSNotFound) [self stir];
     } else {
         // A normal advancing report confirms the deadline rather than buying a display callback.
         // Both samples were truncated to milliseconds. A correction, stall or seek rechecks it.
@@ -2855,6 +2847,8 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
 }
 
 - (void)dropMeasuredLines {
+    [self cancelAwakeDeadline];
+    [self holdAwake:NO];
     [self dropLineViews];
     _detachedAnchor = nil;
     _tops = nil;
@@ -2913,19 +2907,18 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 
 // When each line is sung and where the breaks are, worked out once per song for the frames to read.
 - (void)timeLines {
-    free(_spans);
+    free(_boundaries);
     free(_breaks);
     NSUInteger count = _lines.count;
-    _spans = calloc(count + 1, sizeof(SGRKaraokeSpan));
+    _boundaries = calloc(2 * count + 2, sizeof(SGRVoiceBoundary));
+    _boundaries[0] = (SGRVoiceBoundary){.ms = -INFINITY, .last = -1};
+    _boundaryCount = 1;
+    _cursor = 0;
     _breaks = calloc(count + 1, sizeof(SGRKaraokeBreak));
-    _breakCount = 0;
     _hasSpoken = _hasTranslation = _untranslated = _hasNotes = NO;
     BOOL plain = _lines.count && SGKaraokeLinesTiming(_lines) == SGKaraokeTimingNone;
-    if (_plain && !plain) {
-        [_plainRelease invalidate];
-        _plainRelease = nil;
-        [self stir];
-    }
+    [self cancelAwakeDeadline];
+    if (_plain && !plain) [self stir];
     _plain = plain;
     if (!_sample) [self loadSavedTranslationThen:^{
         [self countTranslations];
@@ -2934,14 +2927,37 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     [self analyzeLanguage];
     if (!_sample) [self takeSavedAI];
     NSInteger sungTo = 0;   // the top of the song counts as where the singing before the first line ends
+    SGRVoiceEvent *events = calloc(2 * count + 1, sizeof(SGRVoiceEvent));
+    NSUInteger used = 0;
     for (NSUInteger i = 0; i < count; i++) {
         SGKaraokeLine *line = _lines[i];
-        _spans[i] = (SGRKaraokeSpan){line.start, SGKaraokeSungEnd(line)};
-        if (!_plain && line.start - sungTo >= kBreakMinMs) _breaks[_breakCount++] = (SGRKaraokeBreak){sungTo, line.start, (NSInteger)i};
-        sungTo = MAX(sungTo, _spans[i].end);
+        NSInteger end = SGKaraokeSungEnd(line);
+        events[used++] = (SGRVoiceEvent){line.start, (NSInteger)i, YES, end > line.start};
+        if (end > line.start) events[used++] = (SGRVoiceEvent){end, (NSInteger)i, NO, NO};
+        if (!_plain && line.start - sungTo >= kBreakMinMs) _breaks[i] = (SGRKaraokeBreak){sungTo, line.start};
+        sungTo = MAX(sungTo, end);
         _hasSpoken = _hasSpoken || line.pronunciation || line.backing.pronunciation;
         _hasNotes = _hasNotes || line.note.length;
     }
+    qsort(events, used, sizeof(*events), compareVoiceEvents);
+    NSMutableIndexSet *active = [NSMutableIndexSet indexSet];
+    NSInteger last = -1;
+    for (NSUInteger i = 0; i < used;) {
+        SGRVoiceBoundary *b = &_boundaries[_boundaryCount++];
+        b->ms = events[i].ms;
+        do {
+            SGRVoiceEvent event = events[i++];
+            if (event.start) last = MAX(last, event.line);
+            if (event.audible) [active addIndex:event.line];
+            else [active removeIndex:event.line];
+        } while (i < used && events[i].ms == b->ms);
+        b->last = last;
+        for (NSUInteger j = active.firstIndex; j != NSNotFound && b->count < kMostSung; j = [active indexGreaterThanIndex:j])
+            b->sung[b->count++] = (NSInteger)j;
+        if (b->count < kMostSung && last >= 0 && ![active containsIndex:last]) b->sung[b->count++] = last;
+    }
+    _boundaries[_boundaryCount].ms = INFINITY;
+    free(events);
     [self countTranslations];
     [self offerExtras];
     if (_languageReady) [self askMeanings];
@@ -3708,11 +3724,7 @@ static char kTranslationCoverContext;
 
 - (void)dropLines {
     [self stir];
-    if (_plain) {
-        [_plainRelease invalidate];
-        _plainRelease = nil;
-        _plain = NO;
-    }
+    _plain = NO;
     _lines = nil;
     _builtWidth = 0;
     [self creditTo:nil];
@@ -3879,28 +3891,31 @@ static char kTranslationCoverContext;
         [_shown removeObjectForKey:key];
     }
     NSInteger count = (NSInteger)_tops.count;
-    NSMutableArray<NSNumber *> *wanted = [NSMutableArray array];
-    for (NSInteger index = 0; index < count; index++) {
-        if (_shown[@(index)]) continue;
-        CGFloat top = [self topOfLine:index];
-        CGFloat bottom = index + 1 < count ? [self topOfLine:index + 1] - _lineGap : top + height;
-        if (bottom < from || top > to) continue;
-        [wanted addObject:@(index)];
-    }
-    // A few a frame, the nearest the middle of the visible part first, so a page scrolled by hand
-    // fills in what is in view before what is not; the next frame picks up where this one left off.
     CGFloat middle = offset + height / 2;
-    [wanted sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
-        CGFloat da = fabs([self topOfLine:a.integerValue] - middle), db = fabs([self topOfLine:b.integerValue] - middle);
-        return da < db ? NSOrderedAscending : da > db ? NSOrderedDescending : NSOrderedSame;
-    }];
+    NSInteger lo = 0, hi = count;
+    while (lo < hi) {
+        NSInteger mid = lo + (hi - lo) / 2;
+        if ([self topOfLine:mid] < middle) lo = mid + 1;
+        else hi = mid;
+    }
+    NSInteger left = lo - 1, right = lo;
     NSUInteger made = 0;
-    for (NSNumber *index in wanted) {
+    while (left >= 0 || right < count) {
+        CGFloat l = left >= 0 ? [self topOfLine:left] : -INFINITY;
+        CGFloat r = right < count ? [self topOfLine:right] : INFINITY;
+        if (left >= 0 && (left + 1 < count ? [self topOfLine:left + 1] - _lineGap : l + height) < from) {
+            left = -1;
+            l = -INFINITY;
+        }
+        if (r > to) { right = count; r = INFINITY; }
+        if (left < 0 && right >= count) break;
+        NSInteger index = middle - l <= r - middle ? left-- : right++;
+        if (_shown[@(index)]) continue;
         if (!_restoringRows && (made == kLinesPerFrame || (made && [self lineCreationClock] - started >= creationBudgetSeconds))) {
             _sightOffset = -CGFLOAT_MAX;
             break;
         }
-        [self viewForLine:index.integerValue];
+        [self viewForLine:index];
         made++;
     }
 }
@@ -4008,9 +4023,7 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     if (_dotsLine != _openBreak) {
         _dots.rightToLeft = readsRightToLeft(SGKaraokeLineText(_lines[(NSUInteger)_openBreak]));
         _dots.label = SGFlag(SGRKeyLyricsBreakLabels, NO) ? breakName(_openBreak, _lines) : nil;
-        for (NSUInteger i = 0; i < _breakCount; i++) {
-            if (_breaks[i].line == _openBreak) [_dots playFrom:_breaks[i].start to:_breaks[i].end];
-        }
+        [_dots playFrom:_breaks[_openBreak].start to:_breaks[_openBreak].end];
         _dotsLine = _openBreak;
     }
     if (_dots.superview != _scroll) [_scroll addSubview:_dots];
@@ -4082,7 +4095,6 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     BOOL running = raw != _reported;   // a paused player reports the same position every frame
     if (running) {
         _stillSince = 0;
-        if (_poll) [self stir];   // resumed without a player report
     }
     else if (!_stillSince) _stillSince = shown;
     double reported = raw + (running ? (shown - CACurrentMediaTime()) * 1000 : 0);
@@ -4114,27 +4126,36 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
         if (!_stillSince || rest != _reported) _stillSince = now;
         _reported = rest;
     } else _stillSince = 0;
-    double left = _stillSince ? _stillSince + kAwakeAfterPause - now : kAwakeAfterPause;
-    BOOL hold = SGRLyricsKeepAwakeOn() && _showing && left > 0;
+    [self updateAwakeDeadline:previousPause];
+}
+
+- (void)cancelAwakeDeadline {
+    [_plainRelease invalidate];
+    _plainRelease = nil;
+}
+
+- (void)updateAwakeDeadline:(CFTimeInterval)previousPause {
+    double left = _stillSince ? _stillSince + kAwakeAfterPause - CACurrentMediaTime() : kAwakeAfterPause;
+    BOOL hold = _link && _showing && _tops.count && _lines.count && SGRLyricsKeepAwakeOn() && left > 0;
     [self holdAwake:hold];
     if (hold && _stillSince == previousPause && _plainRelease.valid) return;
     // A seek, resume, or a change of visibility replaces the pending release, not the pause epoch.
-    [_plainRelease invalidate];
-    _plainRelease = nil;
+    [self cancelAwakeDeadline];
     if (hold && _stillSince) {
         __weak typeof(self) weakSelf = self;
         _plainRelease = [NSTimer timerWithTimeInterval:left repeats:NO block:^(NSTimer *timer) {
-            [weakSelf plainAwake];
+            SGRKaraokeView *view = weakSelf;
+            if (!view || view->_plainRelease != timer) return;
+            view->_plainRelease = nil;
+            if (view->_plain && view->_link && view->_tops.count) [view plainAwake];
+            else [view holdAwake:NO];
         }];
         [NSRunLoop.mainRunLoop addTimer:_plainRelease forMode:NSRunLoopCommonModes];
     }
 }
 
 - (void)tick {
-    // A paused clock and a page at rest draw nothing new: once what was last set moving has finished, a few
-    // frames a second still watch the track, its lines and the clock, and whatever moves stirs it back.
     if (_seekAt || _scroll.isTracking || _scroll.isDecelerating) [self stir];
-    else if (!_tops && !_plain && _link && !_link.paused && [self frameTime] - _stirredAt > kCalmAfter) [self calmDown];
     NSString *track = _sample ? @"sample" : SGKaraokePlayingTrack();
     if (!(track == _track || [track isEqualToString:_track])) {
         SGLog(@"karaoke: page shows track %@, lyrics %@", track, [self linesFor:track] ? @"captured" : @"not captured yet");
@@ -4188,38 +4209,43 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     [self setShowing:_tops != nil || failed];
     // Keep screen on: held while lines are shown and the song moves, let go a few seconds into a pause.
     if (_plain && _lines.count) [self plainAwake];
-    else if (!_sample)
-        [self holdAwake:SGRLyricsKeepAwakeOn() && !failed && _showing && !(_stillSince && [self frameTime] - _stillSince > kAwakeAfterPause)];
+    else if (!_sample && !_tops.count) {
+        [self cancelAwakeDeadline];
+        [self holdAwake:NO];
+    }
     // The source is settled a moment after the lines are, so it is asked for until it answers.
     if (!_sample && _lines && !_creditSource) [self creditTo:SGLyricsCreditFor(track)];
     if (_plain && _lines.count) {
         [self alignFade];
         [self showLinesInSight];
         if (!_tops || _sightOffset == _scroll.contentOffset.y) {
-            [_poll invalidate];
-            _poll = nil;
             _link.paused = YES;
         }
         return;
     }
-    if (!_tops) return;
+    if (!_tops.count) {
+        if ([self frameTime] - _stirredAt > kCalmAfter) _link.paused = YES;
+        return;
+    }
     [self alignFade];
 
+    CFTimeInterval previousPause = _stillSince;
     double now = [self clockMs];
+    if (!_sample) [self updateAwakeDeadline:previousPause];
     [self arrangeAt:now glide:_sample != nil];   // the preview coming round glides back to its first line
     for (NSUInteger i = 0; i < _sungCount; i++) [_shown[@(_sung[i])] showTime:now];
     CFTimeInterval frame = [self frameTime];
     if (_dots.superview) [_dots showTime:now running:!_stillSince || frame - _stillSince < kStillFor at:frame];
     if (!_link || _link.paused || frame - _stirredAt <= kCalmAfter || _sightOffset != _scroll.contentOffset.y) return;
     if (_stillSince) {
-        if (frame - _stillSince > kCalmAfter) [self calmDown];
+        if (frame - _stillSince > kCalmAfter) _link.paused = YES;
         return;
     }
     [self parkUntilMotionAt:now frame:frame];
 }
 
 // Called after drawing so the decision includes the presented pronunciation and backing, not just
-// the source's timing category. A paused clock still takes the existing pause/awake polling path.
+// the source's timing category.
 - (void)parkUntilMotionAt:(double)now frame:(CFTimeInterval)frame {
     double next = _sample ? _sampleLength : INFINITY;
     for (NSUInteger i = 0; i < _sungCount; i++) {
@@ -4234,17 +4260,11 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     // then advance this same state without a report; no wall-clock deadline is safe.
     if (!_sample && (SGPlayerState().playbackSpeed != 1 || SGSingOn() || SGSingHeldLead() > 0)) return;
     if (fabs(now - (_reported + (frame - CACurrentMediaTime()) * 1000)) > 2) return;
-    for (NSUInteger i = 0; i < _lines.count; i++) {
-        if (_spans[i].start > now) { next = MIN(next, _spans[i].start); break; }
-        if (_spans[i].end > now) next = MIN(next, _spans[i].end);
-    }
-    for (NSUInteger i = 0; i < _breakCount; i++) {
-        SGRKaraokeBreak b = _breaks[i];
-        if (b.start > now) next = MIN(next, b.start);
-        double collapse = b.end - kBreakCollapse * 1000;
-        if (collapse > now) next = MIN(next, collapse);
-        // b.end is the following span's start.
-    }
+    next = MIN(next, _boundaries[_cursor + 1].ms);
+    SGRKaraokeBreak b = _breaks[_boundaries[_cursor].last + 1];
+    if (b.end > b.start && b.start > now) next = MIN(next, b.start);
+    double collapse = b.end - kBreakCollapse * 1000;
+    if (b.end > b.start && collapse > now) next = MIN(next, collapse);
     // Resume in time to receive the display callback targeting the boundary, not one frame later.
     double lead = _link.targetTimestamp - _link.timestamp;
     double wait = frame - CACurrentMediaTime() + (next - now) / 1000.0 - lead;
@@ -4297,22 +4317,28 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
 // line lit until the next one comes. A pause that is a break is the dots' instead, until the moment
 // before its end when the line after it moves up to the anchor, sharp but not yet lit.
 - (NSUInteger)sungAt:(double)now into:(NSInteger *)sung focus:(NSInteger *)focus openBreak:(NSInteger *)openBreak {
-    NSInteger count = (NSInteger)_lines.count, last = -1;
-    while (last + 1 < count && _spans[last + 1].start <= now) last++;
+    if (_boundaries[_cursor + 1].ms <= now) ++_cursor;
+    if (_boundaries[_cursor].ms > now || _boundaries[_cursor + 1].ms <= now) {
+        NSUInteger lo = 0, hi = _boundaryCount;
+        while (lo + 1 < hi) {
+            NSUInteger mid = lo + (hi - lo) / 2;
+            if (_boundaries[mid].ms <= now) lo = mid;
+            else hi = mid;
+        }
+        _cursor = lo;
+    }
+    SGRVoiceBoundary *at = &_boundaries[_cursor];
+    NSInteger nextLine = at->last + 1;
+    SGRKaraokeBreak pause = _breaks[nextLine];
     *openBreak = -1;
-    NSInteger breakLine = -1;
-    for (NSUInteger i = 0; i < _breakCount; i++) {
-        SGRKaraokeBreak pause = _breaks[i];
-        if (now < pause.start || now >= pause.end) continue;
-        breakLine = pause.line;
-        if (now < pause.end - kBreakCollapse * 1000) *openBreak = pause.line;
+    if (now >= pause.start && now < pause.end) {
+        *focus = nextLine;
+        if (now < pause.end - kBreakCollapse * 1000) *openBreak = nextLine;
+        return 0;
     }
-    NSUInteger found = 0;
-    for (NSInteger i = 0; i <= last && found < kMostSung; i++) {
-        if (_spans[i].end > now || (i == last && breakLine < 0)) sung[found++] = i;
-    }
-    *focus = breakLine >= 0 ? breakLine : found ? sung[0] : last;
-    return found;
+    memcpy(sung, at->sung, at->count * sizeof(*sung));
+    *focus = at->count ? sung[0] : at->last;
+    return at->count;
 }
 
 @end

@@ -630,6 +630,10 @@ static void drawConnect(UIImageView *drawn) {
     image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     UIColor *ink = lit.boolValue && SGEnabled(SGRKeyPlayerLitDevice) ? objc_getAssociatedObject(drawn, &kConnectInkKey) : nil;
     setStandInInk(glyph, image, ink);
+    if (glyph.image) {
+        [glyph sizeToFit];
+        glyph.center = CGPointMake(CGRectGetMidX(drawn.bounds), CGRectGetMidY(drawn.bounds));
+    }
 }
 
 void SGRPlayerRefreshConnect(void) {
@@ -694,7 +698,7 @@ static void requestRoute(void) {
             else if ([route respondsToSelector:speaker] && ((BOOL (*)(id, SEL))objc_msgSend)(route, speaker)) name = kConnectSymbol;
             else if (route) {
                 name = ((id (*)(id, SEL, id))objc_msgSend)(controller, nameFor, route);
-                if ([name isEqual:kConnectSymbol]) name = nil;
+                if ([name isEqual:kConnectSymbol] || [name isEqual:@"airplay.audio"]) name = nil;
             }
             sg_portSymbol = [name isKindOfClass:NSString.class] && SGSymbolImage(name) ? [name copy] : portSymbol(port);
             SGRPlayerRefreshConnect();
@@ -1352,7 +1356,7 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
         updateRemote(); // PlayerConnectVolume delivers current-entity changes on main.
     }];
     for (NSString *name in @[AVAudioSessionRouteChangeNotification, SGPlayerPlaybackLocationDidChangeNotification,
-                             @"MPAVRoutingControllerActiveSystemRouteDidChangeNotification"])
+                             UIApplicationWillEnterForegroundNotification, @"MPAVRoutingControllerActiveSystemRouteDidChangeNotification"])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{ requestRoute(); });
         }];

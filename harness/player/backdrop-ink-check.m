@@ -9,10 +9,27 @@
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRFluid.h"
 #import "../harness-fail.h"
 
 static int checked, failed;
 static BOOL contrast;
+static UIColor *artColor;
+
+BOOL SGRPlayerIsTransitioning(void) { return NO; }
+void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
+UIColor *SGRFieldColorFor(UIColor *color) { return color; }
+@implementation SGRFluidLayer
+- (void)setArtwork:(UIImage *)image animated:(BOOL)animated {}
+@end
+@implementation SGRPalette
++ (void)paletteForImage:(UIImage *)image request:(SGRPaletteRequest)request completion:(void (^)(SGRPalette *))completion {
+    SGRPalette *palette = [self new];
+    [palette setValue:@[artColor, artColor, artColor, artColor, artColor] forKey:@"flowColors"];
+    completion(palette);
+}
++ (void)tintForImage:(UIImage *)image surface:(UIColor *)surface strong:(BOOL)strong completion:(void (^)(UIColor *))completion {}
+@end
 
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
@@ -158,7 +175,18 @@ static void runSolve(void) {
 }
 
 // A solid source, the player's field, with the ink's views over it.
-static UIView *sg_source;
+@interface InkSource : UIView
+@property (nonatomic) NSUInteger snapshots;
+@property (nonatomic) CFTimeInterval lastSnapshot;
+@end
+@implementation InkSource
+- (BOOL)drawViewHierarchyInRect:(CGRect)rect afterScreenUpdates:(BOOL)updates {
+    self.snapshots++;
+    self.lastSnapshot = CACurrentMediaTime();
+    return [super drawViewHierarchyInRect:rect afterScreenUpdates:updates];
+}
+@end
+static InkSource *sg_source;
 static int sg_reports;
 static void (^sg_onReport)(void);
 
@@ -182,14 +210,47 @@ static void waitNextReport(int afterCount, void (^block)(void)) {
 }
 
 static void finish(void) {
-    SGRBackdropInkSetSource(nil);
+    SGRBackdropInkSetSource(nil, NO);
     printf("backdrop ink checks: %d of %d right -- %s\n", checked - failed, checked, failed ? "FAIL" : "PASS");
     fflush(stdout);
     exit(failed ? 1 : 0);
 }
 
+static void pausedColors(void) {
+    SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:sg_source.bounds];
+    field.motionHeld = YES;
+    field.flows = YES;
+    [sg_source addSubview:field];
+    field.backdropChanged = ^(NSTimeInterval duration) { SGRBackdropInkFollow(duration); };
+    artColor = UIColor.blueColor;
+    int previous = sg_reports;
+    [field setArtwork:[UIImage new] identity:@"blue" animated:NO];
+    [field layoutIfNeeded];
+    waitNextReport(previous, ^{
+        CGFloat blue[3];
+        check(SGRBackdropColorBehind(field, blue) && blue[2] > blue[0], @"paused Colors starts on the blue cover");
+        artColor = UIColor.blackColor;
+        CFTimeInterval start = CACurrentMediaTime();
+        [field setArtwork:[UIImage new] identity:@"black" animated:YES];
+        after(0.8, ^{
+            check(sg_source.lastSnapshot - start > 0.35, @"ink still samples while the paused discs blend");
+        });
+        after(1.5, ^{
+            CGFloat rgb[3];
+            check(!field.artworkMoving && sg_source.lastSnapshot - start >= 1.2 &&
+                  SGRBackdropColorBehind(field, rgb) && MAX(rgb[0], MAX(rgb[1], rgb[2])) < 0.02,
+                  @"paused Colors follows the full 1.2 s artwork blend and samples its black destination");
+            NSUInteger settled = sg_source.snapshots;
+            after(0.8, ^{
+                check(settled == sg_source.snapshots, @"paused Colors takes no snapshots after the blend settles");
+                finish();
+            });
+        });
+    });
+}
+
 static void runField(UIWindow *window) {
-    sg_source = [[UIView alloc] initWithFrame:window.bounds];
+    sg_source = [[InkSource alloc] initWithFrame:window.bounds];
     sg_source.backgroundColor = [UIColor colorWithRed:46 / 255.0 green:95 / 255.0 blue:145 / 255.0 alpha:1];
     [window.rootViewController.view addSubview:sg_source];
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(32, window.bounds.size.height * 0.65, window.bounds.size.width - 64, 8)];
@@ -214,7 +275,7 @@ static void runField(UIWindow *window) {
         sg_reports++;
         if (sg_onReport) sg_onReport();
     });
-    SGRBackdropInkSetSource(sg_source);
+    SGRBackdropInkSetSource(sg_source, YES);
     waitNextReport(0, ^{
         CGFloat behind[3];
         BOOL read = SGRBackdropColorBehind(bar, behind);
@@ -289,7 +350,9 @@ static void runField(UIWindow *window) {
 
                         // Gray: the field read neutral, the fill as white as it was (SGRInkPlainAlpha's alpha).
                         int beforeGray = sg_reports;
+                        SGRBackdropInkSetSource(sg_source, NO);
                         sg_source.backgroundColor = [UIColor colorWithWhite:184 / 255.0 alpha:1];
+                        SGRBackdropInkFollow(0);
                         waitNextReport(beforeGray, ^{
                             CGFloat ink3[3], a3;
                             colorOf(SGRInkPlainColor(bar, 0.6, 0.44), ink3, &a3);
@@ -300,7 +363,21 @@ static void runField(UIWindow *window) {
                             over(behind3, whiteInk, legacy, legacyOut);
                             check(fabs(ink3[0] - ink3[1]) < 1e-6 && fabs(ink3[1] - ink3[2]) < 1e-6 && fabs(out3[0] - legacyOut[0]) < 0.03,
                                   [NSString stringWithFormat:@"a gray field: the fill neutral, %@ against the white of %.2f's %@", triple(out3), legacy, triple(legacyOut)]);
-                            finish();
+                            SGRBackdropInkFollow(0.4);
+                            sg_source.backgroundColor = UIColor.blackColor;
+                            waitNextReport(sg_reports, ^{
+                                sg_source.backgroundColor = UIColor.whiteColor;
+                                waitNextReport(sg_reports, ^{
+                                    check(SGRBackdropLightnessBehind(bar) > 0.98, @"static transition follows its final color");
+                                    after(0.4, ^{
+                                        NSUInteger settled = sg_source.snapshots;
+                                        after(0.8, ^{
+                                            check(sg_source.snapshots == settled, @"settled static field takes no more snapshots");
+                                            pausedColors();
+                                        });
+                                    });
+                                });
+                            });
                         });
                     });
                 });

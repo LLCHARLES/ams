@@ -11,6 +11,37 @@
 
 #pragma mark - Spotify's classes, by the names the hooks look for
 
+@interface HarnessScrollWrapper : UIView
+@property (nonatomic) Class containerClass;
+@property (nonatomic) NSUInteger classifications;
+@end
+@implementation HarnessScrollWrapper
+- (BOOL)isKindOfClass:(Class)type {
+    if (_containerClass && type == _containerClass) _classifications++;
+    return [super isKindOfClass:type];
+}
+@end
+
+@interface HarnessDiscoveryLeaf : UIView
+@property (nonatomic) NSUInteger visits;
+@end
+@implementation HarnessDiscoveryLeaf
+- (NSArray<UIView *> *)subviews {
+    self.visits++;
+    return super.subviews;
+}
+@end
+
+static void checkStockDiscovery(UIView *item) {
+    HarnessDiscoveryLeaf *leaf = [HarnessDiscoveryLeaf new];
+    [item addSubview:leaf];
+    [item layoutSubviews];
+    leaf.visits = 0;
+    [item layoutSubviews];
+    HARNESS_CHECK(leaf.visits <= 1);
+    [leaf removeFromSuperview];
+}
+
 @interface _TtC23NavigationUI_TabBarImpl10TabBarView : UIView
 @end
 @implementation _TtC23NavigationUI_TabBarImpl10TabBarView
@@ -432,6 +463,10 @@ static UIView *item(Class cls, NSString *title, NSString *symbol, BOOL active) {
     ]];
     if ([args containsObject:@"five"]) {
         [tabs addObject:item(_TtC23NavigationUI_TabBarImpl21TabBarItemElementView.class, longNames ? @"Discover Weekly" : @"Liked Songs", @"heart", NO)];
+    }
+    if ([args containsObject:@"three"]) tabs.lastObject.hidden = YES;
+    if ([args containsObject:@"one"]) {
+        for (UIView *tab in tabs) tab.hidden = tab != tabs.firstObject;
     }
     // `search` (search.m): Search the last of five tabs, as issue #34 keeps it, or with `middle` the third; with
     // `nosearch` hidden, with `own` hidden and a tab of the mod's own of the same name after it.
@@ -898,11 +933,6 @@ static NSArray<NSValue *> *shownPlatters(SGHarnessChrome *chrome) {
     }];
 }
 
-// `edges`: the card's sides where they should be. Above the bar the card runs from the leading platter's leading edge
-// to the trailing platter's trailing edge as UIKit drew them expanded (read at the first check, at rest), minimized
-// too (in a Jam); in a regular width or right to left it keeps the 8 pt Spotify's constraints give it. In the
-// minimized row it stands 8 pt from the leading circle and from the trailing one, or ends 21 pt in where there is none.
-static CGFloat sgRowLeft = NAN, sgRowRight = NAN;
 static void expectEdges(SGHarnessChrome *chrome, NSString *moment) {
     UIWindow *window = chrome.view.window;
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
@@ -915,11 +945,6 @@ static void expectEdges(SGHarnessChrome *chrome, NSString *moment) {
     CGRect lead = platters.firstObject.CGRectValue, trail = platters.lastObject.CGRectValue;
     BOOL docked = CGRectGetMinY(card) > CGRectGetMinY(lead) - 1;
     BOOL inRow = SGRTabBarMinimized() && !spotify && !sgJamStrip.window;
-    if (isnan(sgRowLeft)) {
-        if (SGRTabBarMinimized()) HARNESS_FAIL(@"%@: the first check is to be made expanded", moment);
-        sgRowLeft = CGRectGetMinX(lead);
-        sgRowRight = CGRectGetMaxX(trail);
-    }
     CGFloat left, right;
     if (spotify) {
         left = 8;
@@ -928,8 +953,8 @@ static void expectEdges(SGHarnessChrome *chrome, NSString *moment) {
         left = CGRectGetMaxX(lead) + 8;
         right = split ? CGRectGetMinX(trail) - 8 : width - 21;
     } else {
-        left = sgRowLeft;
-        right = sgRowRight;
+        left = 21;
+        right = width - 21;
     }
     if (docked != inRow || fabs(CGRectGetMinX(card) - left) > 0.5 || fabs(CGRectGetMaxX(card) - right) > 0.5) {
         HARNESS_FAIL(@"%@: card %@ (docked %d), expected x %.1f to %.1f %@; platters %@", moment, NSStringFromCGRect(card), docked, left, right,
@@ -1434,7 +1459,8 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
     }
     BOOL reparentFling = [mode isEqualToString:@"reparent-fling"];
     if (reparentFling || [mode isEqualToString:@"reparent-drag"]) {
-        UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 100, 380, 560)];
+        HarnessScrollWrapper *wrapper = [[HarnessScrollWrapper alloc] initWithFrame:CGRectMake(0, 100, 380, 560)];
+        wrapper.containerClass = chrome.tabs.class;
         UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:wrapper.bounds];
         scroll.contentSize = CGSizeMake(380, 3000);
         [wrapper addSubview:scroll];
@@ -1458,7 +1484,9 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
             return;
         }
         after(.7, ^{
+            NSUInteger before = wrapper.classifications;
             scroll.contentOffset = CGPointMake(0, 1);
+            HARNESS_CHECK(wrapper.classifications == before);
             [chrome.tabs.view addSubview:wrapper];
             fling(chrome, 250);
         });

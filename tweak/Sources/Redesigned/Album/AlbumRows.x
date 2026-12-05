@@ -19,7 +19,7 @@
 // standard album, so the line goes where AlbumCredits.m finds it says nothing the header does not. It goes by
 // alpha on the Subtitle wrapper: Encore sets its inner label's alpha again later, `hidden` inside its stacks
 // crashes, and the row keeps the height Spotify measured for it. The title is moved down to the middle of the
-// row by a translation. The explicit badge is a sibling of the line, not inside it, so it is drawn again as a
+// row by a translation unless other subtitle content still needs its line. The explicit badge is drawn again as a
 // picture after the title's text, 4pt on, and the badge itself goes by alpha; the title is narrowed by the
 // badge's room so a long one cannot run under it or under ⋯. Right to left, all of it the other way round.
 // The row's own accessibility label still names the artists and says explicit; the picture is not an element.
@@ -101,7 +101,7 @@ static void applyHairline(UIView *row) {
 
 // What a row's credit change touched, and what each was before, to be put back.
 @interface SGRCreditChange : NSObject
-@property (nonatomic, weak) UIView *subtitle, *badge, *otherBadge;
+@property (nonatomic, weak) UIView *subtitle, *container, *badge, *otherBadge;
 @property (nonatomic, weak) UILabel *title;
 @property (nonatomic) CGFloat subtitleAlpha, badgeAlpha, otherBadgeAlpha;
 @property (nonatomic) CGRect titleFrame, narrowFrame;
@@ -148,7 +148,7 @@ static UILabel *onlyLabel(UIView *view) {
     return count == 1 ? found : nil;
 }
 
-static char kLoadedTitleKey, kLoadedSubtitleKey;
+static char kLoadedTitleKey, kLoadedSubtitleKey, kSubtitleLabelKey;
 
 // A loading row names its title Granular.Title; a loaded 9.1.90 row has no such identifier and draws it in
 // RetrievalRowKit's TitleView instead (AlbumNotes.m reads both the same way).
@@ -160,8 +160,7 @@ static UILabel *titleOf(UIView *row) {
     return onlyLabel(title);
 }
 
-// The artist line the same way: Granular.Subtitle, or a loaded 9.1.90 row's SubtitleView. Only the count keeps clear
-// of it; the artist line's change needs the Granular wrapper, whose sibling the explicit badge is.
+// The whole second line, including the badges in a loaded row.
 static UIView *subtitleOf(UIView *row) {
     static Class loaded;
     if (!loaded) loaded = NSClassFromString(@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView");
@@ -348,28 +347,76 @@ void SGRAlbumSetArtist(UIView *view, NSString *artist) {
     if (hidesCredits()) layOutRowsAgain(page);
 }
 
-static UIView *visibleBadge(UIView *row, NSString *identifier, const void *key) {
-    UIView *badge = SGRFindByIdentifier(row, identifier, key);
+static UIView *visibleBadge(UIView *row, NSString *identifier, Class cls, const void *key, SGRCreditChange *applied) {
+    UIView *badge = SGFindRemembered(row, key, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqualToString:identifier] || (cls && [v isKindOfClass:cls]);
+    });
     if (CGRectIsEmpty(badge.bounds)) return nil;
     for (UIView *v = badge; v && v != row; v = v.superview)
-        if (v.hidden || v.alpha <= 0.01) return nil;
+        if (v.hidden || (v.alpha <= 0.01 && v != applied.badge && v != applied.otherBadge)) return nil;
     return badge;
+}
+
+static BOOL subtitleContent(UIView *v, UIView *artist, UIView *e, UIView *age) {
+    if (v == artist || v == e || v == age || v.hidden || v.alpha <= .01 || CGRectIsEmpty(v.bounds)) return NO;
+    if ([v isKindOfClass:UILabel.class])
+        return [((UILabel *)v).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length != 0;
+    if ([v isKindOfClass:%c(SPTEncoreIconView)] || [v.accessibilityIdentifier isEqual:@"Encore.IconView"] ||
+        [v.accessibilityIdentifier isEqual:@"RetrievalRowElementUI.Subtitle.ImageView"] ||
+        [v.accessibilityIdentifier isEqual:@"Components.UI.DownloadIcon"]) return YES;
+    if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) return YES;
+    for (UIView *child in v.subviews) if (subtitleContent(child, artist, e, age)) return YES;
+    return v.layer.contents != nil;
+}
+
+static SGRCreditChange *hideArtist(UIView *cell, UIView *subtitle, UIView *loadedContainer) {
+    SGRCreditChange *change = [SGRCreditChange new];
+    change.subtitle = subtitle;
+    change.container = loadedContainer;
+    change.subtitleAlpha = subtitle.alpha;
+    subtitle.alpha = 0;
+    objc_setAssociatedObject(cell, &kChangeKey, change, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return change;
+}
+
+static BOOL occupiedCreditLine(UIView *row, UIView *container, UIView *subtitle, SGRCreditChange *applied,
+                               SGRExplicitBadgeStyle style, UIView **badge, UIView **other) {
+    static Class explicitClass, ageClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        explicitClass = SGFileprivateViewClass("_TtCCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesViewP33_9D5FF3EB21C9757CC8B47C2445B48C7B13ExplicitBadge", UIView.class);
+        ageClass = SGFileprivateViewClass("_TtCCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesViewP33_9D5FF3EB21C9757CC8B47C2445B48C7B17NineteenPlusBadge", UIView.class);
+    });
+    UIView *e = visibleBadge(row, @"Components.UI.ExplicitIcon", explicitClass, &kBadgeKey, applied);
+    UIView *age = visibleBadge(row, @"Components.UI.19andOverIcon", ageClass, &kAgeBadgeKey, applied);
+    if (style != SGRExplicitBadgeHidden) {
+        *badge = e ?: age;
+        *other = e ? age : nil;
+    }
+    if (subtitleContent(container, subtitle, e, age)) return YES;
+    for (UIView *sibling in container.superview.subviews)
+        if (SGClassNamed(sibling.class, @"SubtitlePlacementMetadataStripView") && subtitleContent(sibling, subtitle, e, age)) return YES;
+    return NO;
 }
 
 static void applyCredit(UIView *cell, UIView *row, UIView *page) {
     NSString *album = objc_getAssociatedObject(page, &kArtistKey);
     if (!album) return;
-    UIView *subtitle = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", &kSubtitleKey);
-    UILabel *title = onlyLabel(SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", &kTitleKey));
+    UIView *container = subtitleOf(row);
+    UIView *subtitle = SGRFindByIdentifier(container, @"RetrievalRowElementUI.Subtitle.Label", &kSubtitleLabelKey)
+        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", &kSubtitleKey);
+    UILabel *title = titleOf(row);
     UILabel *artist = onlyLabel(subtitle);
     if (!title || !artist || !SGRCreditRepeatsAlbum(album, artist.text, title.text)) return;
+    if (container == subtitle) container = nil;
+    SGRExplicitBadgeStyle style = SGRExplicitBadgeStyleNow();
+    UIView *badge = nil, *other = nil;
+    if (occupiedCreditLine(row, container, subtitle, nil, style, &badge, &other)) {
+        hideArtist(cell, subtitle, container);
+        return;
+    }
     // Mid animation the title's frame is not where it is going.
     if (!CGAffineTransformIsIdentity(title.transform) || title.layer.animationKeys.count) return;
-
-    UIView *e = visibleBadge(row, @"Components.UI.ExplicitIcon", &kBadgeKey);
-    UIView *age = visibleBadge(row, @"Components.UI.19andOverIcon", &kAgeBadgeKey);
-    SGRExplicitBadgeStyle style = SGRExplicitBadgeStyleNow();
-    UIView *badge = style == SGRExplicitBadgeHidden ? nil : (e ?: age);
     CGRect frame = title.frame;
     CGFloat room = badge ? badge.bounds.size.width + kBadgeGap : 0;
     if (frame.size.width - room < title.font.lineHeight) return;
@@ -382,13 +429,10 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page) {
     // would be placed against the widest line; such a row keeps its artist line instead.
     if (badge && (alignment == NSTextAlignmentCenter || text.height > title.font.lineHeight * 1.5)) return;
 
-    SGRCreditChange *change = [SGRCreditChange new];
-    change.subtitle = subtitle;
-    change.subtitleAlpha = subtitle.alpha;
+    SGRCreditChange *change = hideArtist(cell, subtitle, container);
     change.title = title;
     change.titleFrame = frame;
     change.narrowFrame = CGRectNull;
-    subtitle.alpha = 0;
     if (badge) {
         CGRect narrow = frame;
         narrow.size.width = narrowWidth;
@@ -404,6 +448,10 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page) {
 
     if (badge) {
         UIImageView *drawn = drawnBadgeFor(cell, badge, style);
+        // The Spotify snapshot includes the source layer's opacity, but not its parents'.
+        CGFloat alpha = style == SGRExplicitBadgeSpotify ? 1 : badge.alpha;
+        for (UIView *v = badge.superview; v != row; v = v.superview) alpha *= v.alpha;
+        drawn.alpha = alpha;
         CGSize size = badge.bounds.size;
         CGFloat textWidth = MIN(ceil(text.width), narrowWidth);
         CGFloat x = textAtRight ? narrowWidth - textWidth - kBadgeGap - size.width : textWidth + kBadgeGap;
@@ -415,14 +463,12 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page) {
         change.badge = badge;
         change.badgeAlpha = badge.alpha;
         badge.alpha = 0;
-        if (e && age) {
-            change.otherBadge = age;
-            change.otherBadgeAlpha = age.alpha;
-            age.alpha = 0;
+        if (other) {
+            change.otherBadge = other;
+            change.otherBadgeAlpha = other.alpha;
+            other.alpha = 0;
         }
     }
-    objc_setAssociatedObject(cell, &kChangeKey, change, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
     static BOOL logged;
     if (!logged) {
         logged = YES;
@@ -1007,14 +1053,28 @@ static void applyRow(UIView *cell, UIView *page) {
 // The row can change size with no layout of its cell: the first row of an album is laid out 150 pt tall while the page
 // settles and then shrinks to 60, which left its hairline 90 pt down and the badge moved up beside its title 45 pt
 // under it, over the next row. A row of ours that has changed size since its pass lays its cell out again.
-static void rowResized(UIView *row) {
-    NSValue *was = objc_getAssociatedObject(row, &kRowSizeKey);
-    if (!was || CGSizeEqualToSize(was.CGSizeValue, row.bounds.size)) return;
-    for (UIView *v = row.superview; v; v = v.superview) {
-        if (![v isKindOfClass:%c(_TtC12Element_List18CollectionViewCell)]) continue;
-        [v setNeedsLayout];
+static void rowLaidOut(UIView *view) {
+    UIView *row = view;
+    Class cellClass = %c(_TtC12Element_List18CollectionViewCell);
+    NSValue *was;
+    while (row && !(was = objc_getAssociatedObject(row, &kRowSizeKey))) {
+        if ([row isKindOfClass:cellClass]) return;
+        row = row.superview;
+    }
+    if (!row) return;
+    UIView *cell = row.superview;
+    while (cell && ![cell isKindOfClass:cellClass]) cell = cell.superview;
+    if (!CGSizeEqualToSize(was.CGSizeValue, row.bounds.size)) {
+        [cell setNeedsLayout];
         return;
     }
+    SGRCreditChange *applied = objc_getAssociatedObject(cell, &kChangeKey);
+    if (!applied.container || ![applied.container isDescendantOfView:row]) return;
+    UIView *badge = nil, *other = nil;
+    BOOL occupied = occupiedCreditLine(row, applied.container, applied.subtitle, applied, SGRExplicitBadgeStyleNow(), &badge, &other);
+    if (occupied != (applied.title == nil) || (!occupied && (badge != applied.badge || other != applied.otherBadge ||
+        (!badge && applied.drawnBadge))))
+        [cell setNeedsLayout];
 }
 
 #pragma mark - the cells
@@ -1092,14 +1152,30 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 %hook _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow
 - (void)layoutSubviews {
     %orig;
-    rowResized((UIView *)self);
+    rowLaidOut((UIView *)self);
 }
+%end
+
+%group SGRLoadedCreditLayouts
+%hook _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView
+- (void)layoutSubviews {
+    %orig;
+    rowLaidOut((UIView *)self);
+}
+%end
+%hook _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesView
+- (void)layoutSubviews {
+    %orig;
+    rowLaidOut((UIView *)self);
+}
+%end
 %end
 
 %ctor {
     if (!SGRedesignedUI()) return;
     sg_trackNumbers = SGFlag(SGRKeyAlbumTrackNumbers, NO);
     %init;
+    if (hidesCredits()) %init(SGRLoadedCreditLayouts);
     Class list = SGFileprivateViewClass("_TtC32CreativeWorkPlatform_TemplateKitP33_5F894CA2C02A3F3767683E90D6AA015014CollectionView", UICollectionView.class);
     if (list) %init(SGRAlbumCollectionHooks, SGRAlbumCollection = list);
     if (countsPlace() == SGRAlbumPlayCountsInMenu) %init(SGRAlbumMenuActions);

@@ -38,6 +38,7 @@
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Settings/SGModPage.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -960,6 +961,7 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
 
 @interface SGRBarText : UIView
 @property (nonatomic, readonly) SGMarqueeLabel *title, *artists;
+@property (nonatomic, copy) NSString *titleFamily, *artistsFamily;
 @property (nonatomic) BOOL inRow;
 // The Player page's Artist under the title when minimized (SGRKeyBarInlineArtist), as placeText read it.
 @property (nonatomic) BOOL artistInRow;
@@ -974,7 +976,6 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
     _title.textColor = SGRPrimary();
     _artists = [SGMarqueeLabel new];
     _artists.textColor = SGRSecondary();
-    [self applyFonts];
     [self addSubview:_title];
     [self addSubview:_artists];
     __weak SGRBarText *weakSelf = self;
@@ -999,9 +1000,19 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
 }
 
 // Capped at Large, so a bar made at one text size and shown at another needs them made again.
+static UIFont *barFont(UIFontTextStyle style, UIFontWeight weight, NSString *family) {
+    UIFont *font = SGCategoryCappedFont(style, weight, UIContentSizeCategoryLarge);
+    if (!family.length) return font;
+    UIFontDescriptor *descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+        UIFontDescriptorFamilyAttribute: family,
+        UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
+    }];
+    return [UIFont fontWithDescriptor:descriptor size:font.pointSize];
+}
+
 - (void)applyFonts {
-    _title.font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
-    _artists.font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryLarge);
+    _title.font = barFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, _titleFamily);
+    _artists.font = barFont(UIFontTextStyleFootnote, UIFontWeightRegular, _artistsFamily);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -1029,9 +1040,15 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
 }
 @end
 
-static NSString *marqueeText(UIView *marquee) {
-    for (UIView *sub in marquee.subviews) if ([sub isKindOfClass:UILabel.class]) return ((UILabel *)sub).text;
+static UILabel *marqueeLabel(UIView *marquee) {
+    for (UIView *sub in marquee.subviews) if ([sub isKindOfClass:UILabel.class]) return (UILabel *)sub;
     return nil;
+}
+
+static NSString *marqueeFamily(UILabel *label) {
+    NSAttributedString *text = label.attributedText;
+    UIFont *font = text.length ? [text attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
+    return (font ?: label.font).familyName;
 }
 
 // Not hidden or faded by Spotify between the view and the unit; the unit's own children are faded by this file.
@@ -1127,16 +1144,22 @@ static void placeText(UIView *page) {
     // and a later one, hidden, holds the artists alone. Without one, the first is the title and the next one in
     // sight is the artists. A promotional line, held at no alpha, is never the artists.
     __block NSString *line = nil, *artists = nil, *shown = nil;
+    __block UILabel *titleLabel = nil, *artistsLabel = nil;
     if (unit) SGForEachView(unit, ^(UIView *v) {
         if (![v.accessibilityIdentifier isEqualToString:@"Encore.MarqueeLabel"]) return;
-        NSString *text = marqueeText(v);
+        UILabel *label = marqueeLabel(v);
+        NSString *text = label.text;
         if (!line) {
+            titleLabel = label;
             line = text;
             return;
         }
         if (!text.length) return;
         if (!artists && [line hasSuffix:[kBullet stringByAppendingString:text]]) artists = text;
-        if (!shown && inSight(v, unit)) shown = text;
+        if (!shown && inSight(v, unit)) {
+            shown = text;
+            artistsLabel = label;
+        }
     });
     if (!line.length) return;
     NSString *title = line;
@@ -1180,6 +1203,17 @@ static void placeText(UIView *page) {
         text = [SGRBarText new];
         objc_setAssociatedObject(page, &kTextKey, text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    NSString *titleFamily = nil, *artistsFamily = nil;
+    if (SGAppFontDrawn() == SGAppFontSpotify) {
+        titleFamily = marqueeFamily(titleLabel);
+        artistsFamily = artistsLabel ? marqueeFamily(artistsLabel) : titleFamily;
+    }
+    if (made || (titleFamily != text.titleFamily && ![titleFamily isEqualToString:text.titleFamily])
+        || (artistsFamily != text.artistsFamily && ![artistsFamily isEqualToString:text.artistsFamily])) {
+        text.titleFamily = titleFamily;
+        text.artistsFamily = artistsFamily;
+        [text applyFonts];
+    }
     // Inside Spotify's unit, so the text moves and fades with it as Spotify slides a page's in and out: the page's
     // height, which the card shows whole, and a line of text wide.
     CGRect frame = CGRectMake(0, -SGFrameIn(unit, page).origin.y, unit.bounds.size.width, page.bounds.size.height);
@@ -1187,13 +1221,16 @@ static void placeText(UIView *page) {
     void (^place)(void) = ^{
         if (text.superview != unit) [unit addSubview:text];
         else if (unit.subviews.lastObject != text) [unit bringSubviewToFront:text];
+        BOOL inlineArtist = SGHidden(SGRKeyBarInlineArtist);
         if (!CGRectEqualToRect(text.frame, frame)) text.frame = frame;
-        text.title.text = title;
-        text.artists.text = artists ?: @"";
-        // Every pass: the artists can come in after the title.
-        text.inRow = inRow;
-        text.artistInRow = SGHidden(SGRKeyBarInlineArtist);
-        [text setNeedsLayout];
+        if (![text.title.text isEqual:title] || ![text.artists.text isEqual:artists ?: @""] ||
+            text.inRow != inRow || text.artistInRow != inlineArtist) {
+            text.title.text = title;
+            text.artists.text = artists ?: @"";
+            text.inRow = inRow;
+            text.artistInRow = inlineArtist;
+            [text setNeedsLayout];
+        }
         [text layoutIfNeeded];
     };
     // A new page's text is placed where it belongs, never grown from nothing inside the bar's animation.
@@ -1310,6 +1347,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     placeCapsuleButtons(bar, capsule);
     placeInline(container);
 
+    // A Jam's autoresizing host can have its new width before its constrained card has it.
+    if (card.superview != bar && [card isDescendantOfView:bar]) [card.superview layoutIfNeeded];
     CGRect frame = card ? SGFrameIn(card, container.view) : contentBounds(bar, container.view);
     if (CGRectIsNull(frame)) return;
     // The strip comes out of the card's glass from its side: all of it when the card is a view around both,
@@ -1357,7 +1396,10 @@ static void styleNowPlayingBar(UIViewController *container) {
 %hook _TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    styleNowPlayingBar((UIViewController *)self);
+    UIViewController *container = (UIViewController *)self, *child = container.childViewControllers.firstObject;
+    if (child.viewIfLoaded.superview == container.view && [child isKindOfClass:NSClassFromString(@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController")]) {
+        [child.view setNeedsLayout];
+    } else styleNowPlayingBar(container);
 }
 %end
 

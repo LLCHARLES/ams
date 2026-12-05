@@ -409,9 +409,10 @@ static void checkRowsAndBar(void) {
     UIScrollView *inner = [[UIScrollView alloc] initWithFrame:outer.bounds];
     inner.scrollEnabled = NO;
     [outer addSubview:inner];
-    UIImageView *lower = rowImage(inner, 150, @"Album.Row.Library");
-    UIImageView *top = rowImage(inner, 80, @"Album.Row.Library");
-    UIImageView *mosaic = rowImage(inner, 10, @"Playlist.Row.Library");
+    // Keep the sampled rows below the simulator's top notification banner area.
+    UIImageView *lower = rowImage(inner, 350, @"Album.Row.Library");
+    UIImageView *top = rowImage(inner, 280, @"Album.Row.Library");
+    UIImageView *mosaic = rowImage(inner, 210, @"Playlist.Row.Library");
     turn();
     HARNESS_CHECK(reads == 0 && matches == 0);
     setting(YES);
@@ -434,9 +435,9 @@ static void checkRowsAndBar(void) {
     HARNESS_AWAIT(video(top).readyForDisplay);
     lower.hidden = NO;
     UIImageView *bar = [[UIImageView alloc] initWithImage:top.image];
-    bar.frame = CGRectMake(0,300,48,48);
+    bar.frame = CGRectMake(0,500,48,48);
     bar.layer.cornerRadius = 24;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,300,360,64)];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,500,360,64)];
     [window.rootViewController.view addSubview:card];
     UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(8,8,48,48)];
     holder.layer.cornerRadius = 4;

@@ -927,51 +927,54 @@ static void readField(void) {
 // every frame, so its text follows a new cover's crossfade (0.8 s) as it goes. Read every kInkEvery, Retrine's ink
 // jumped in three or four steps through the same crossfade, and a dark cover giving way to a light one left the text
 // dim over the light one for up to a quarter second. While the backdrop changes the readings follow it at the
-// crossfade a little more closely: from a change of cover (SGRBackdropInkFollow), every kInkFollow until it has ended and
-// kInkFollowSettle more. Only then: the field drifts all the time it plays, and following that would never stop. Not in
-// Low Power Mode.
-static const NSTimeInterval kInkFollow = kInkEvery / 2, kInkFollowSettle = 0.2;
+// crossfade a little more closely: every kInkFollow up to and including its end. In Low Power Mode only the end is read.
+static const NSTimeInterval kInkFollow = kInkEvery / 2;
 static CFTimeInterval sg_inkFollowUntil;
-static BOOL sg_inkFollowing;
+static NSTimer *sg_inkFollowTimer;
 
 static void followStep(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kInkFollow * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!sourceShows(sg_inkSource) || NSProcessInfo.processInfo.lowPowerModeEnabled || CACurrentMediaTime() > sg_inkFollowUntil) {
-            sg_inkFollowing = NO;
-            return;
-        }
+    NSTimeInterval left = sg_inkFollowUntil - CACurrentMediaTime();
+    NSTimeInterval interval = NSProcessInfo.processInfo.lowPowerModeEnabled ? MAX(0, left) : MIN(kInkFollow, MAX(0, left));
+    sg_inkFollowTimer = [NSTimer timerWithTimeInterval:interval repeats:NO block:^(NSTimer *timer) {
+        sg_inkFollowTimer = nil;
+        BOOL more = CACurrentMediaTime() < sg_inkFollowUntil;
         readField();
-        followStep();
-    });
+        if (more && sg_inkSource && !sg_inkFollowTimer) followStep();
+    }];
+    [NSRunLoop.mainRunLoop addTimer:sg_inkFollowTimer forMode:NSRunLoopCommonModes];
 }
 
 void SGRBackdropInkFollow(CFTimeInterval duration) {
-    if (!sg_inkSource || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
-    sg_inkFollowUntil = MAX(sg_inkFollowUntil, CACurrentMediaTime() + duration + kInkFollowSettle);
-    if (sg_inkFollowing) return;
-    sg_inkFollowing = YES;
-    followStep();
+    if (!sg_inkSource) return;
+    sg_inkFollowUntil = MAX(sg_inkFollowUntil, CACurrentMediaTime() + duration);
+    if (!sg_inkFollowTimer) followStep();
 }
 
 static void inkTick(void) {
-    if (!sourceShows(sg_inkSource)) { SGRBackdropInkSetSource(nil); return; }
+    if (!sourceShows(sg_inkSource)) { SGRBackdropInkSetSource(nil, NO); return; }
     sg_inkTicks++;
     if (NSProcessInfo.processInfo.lowPowerModeEnabled && sg_inkTicks % 4) return;
-    if (sg_inkFollowing) return;
+    if (sg_inkFollowTimer) return;
     readField();
 }
 
 static void scheduleInkTree(void);
 
-void SGRBackdropInkSetSource(UIView *source) {
-    if (source == sg_inkSource && (source ? sg_inkTimer.valid : !sg_inkTimer)) return;
-    if (source) scheduleInkTree();
-    sg_inkSource = source;
-    sg_inkHave = NO;
-    sg_inkFollowUntil = 0;
+void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
+    moving = source && moving;
+    if (source == sg_inkSource && moving == sg_inkTimer.valid && (source || !sg_inkFollowTimer)) return;
+    if (!source || sg_inkSource != source) {
+        [sg_inkFollowTimer invalidate];
+        sg_inkFollowTimer = nil;
+        sg_inkFollowUntil = 0;
+        sg_inkHave = NO;
+        sg_inkSource = source;
+        if (source) scheduleInkTree();
+    }
     [sg_inkTimer invalidate];
     sg_inkTimer = nil;
-    if (!source) return;
+    SGRBackdropInkFollow(0);
+    if (!moving) return;
     sg_inkTimer = [NSTimer timerWithTimeInterval:kInkEvery repeats:YES block:^(NSTimer *timer) { inkTick(); }];
     sg_inkTimer.tolerance = kInkEvery / 2;
     [NSRunLoop.mainRunLoop addTimer:sg_inkTimer forMode:NSRunLoopCommonModes];

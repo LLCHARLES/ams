@@ -13,6 +13,17 @@ NS_ASSUME_NONNULL_BEGIN
 // it until another path or SGLosslessStop(YES). The search looks within 8 s of hintSeconds, or the whole file when
 // hintSeconds is negative. Nil with *error when Spotify's sound does not match the file or the source changed.
 NSDictionary *_Nullable SGLosslessAnchor(NSString *path, double hintSeconds, NSString *_Nullable *_Nonnull error);
+// Installs the selector before returning the token and its source epoch.
+uint64_t SGLosslessReserve(uint64_t *epoch);
+BOOL SGLosslessCurrent(uint64_t token, uint64_t epoch);
+// A zero token with release drops the retained search only if no attempt owns it.
+void SGLosslessCancel(uint64_t token, BOOL release);
+NSDictionary *_Nullable SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds,
+                                                 NSString *_Nullable *_Nonnull error);
+// Off-render discontinuity. Wakes only an attempt from an earlier source epoch.
+void SGLosslessSourceChanged(void);
+FOUNDATION_EXPORT NSNotificationName const SGLosslessWriterFailed; // main, object: retired token
+FOUNDATION_EXPORT NSNotificationName const SGLosslessSourceDidChange;
 // Off the main thread: the offset in frames between Spotify's sound and the file where the anchor puts it.
 NSDictionary *_Nullable SGLosslessCheck(NSString *_Nullable *_Nonnull error);
 // Spotify's own sound again; `release` also frees the decoded file.

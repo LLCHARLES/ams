@@ -7,7 +7,7 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
-#import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Fonts/FontLibrary.h"
 #import "Shared/Fonts/Fonts.h"
@@ -64,11 +64,14 @@ static void *kPossibleContext = &kPossibleContext;
 @property (nonatomic) NSInteger seekTarget;
 @property (nonatomic) BOOL seekWasPlaying;
 @property (nonatomic) NSUInteger seekToken;
-@property (nonatomic) BOOL active, starting, startRequested, stopping, playing, alertPending, restoreCredit, retryPending;
+@property (nonatomic) BOOL active, starting, startRequested, stopping, playing, alertPending, restoreCredit, refreshPending, waitingLayer;
+@property (nonatomic, copy) NSArray *pendingFrame;
+@property (nonatomic, strong) id poolObserver;
 @property (nonatomic) NSUInteger generation, attempt;
 @property (nonatomic) double duration, position, speed;
 - (void)toggleFrom:(UIView *)from;
 - (void)refresh;
+- (void)scheduleRefresh;
 @end
 
 static SGLyricsPiPEngine *sg_engine;
@@ -110,7 +113,7 @@ void SGLyricsPiPToggle(UIView *from) {
     SGAddPlayerStateObserver(self);
     _background = [SGLyricsPiPBackground new];
     __weak SGLyricsPiPEngine *weakSelf = self;
-    _background.changed = ^{ [weakSelf refresh]; };
+    _background.changed = ^{ [weakSelf scheduleRefresh]; };
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     // No queued notification observer: a posting Spotify thread must never wait for main.
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGKaraokeLinesKeptNotification object:nil];
@@ -161,7 +164,8 @@ void SGLyricsPiPToggle(UIView *from) {
     [self completeSeek];
     _attempt++;
     _generation++;
-    _retryPending = NO;
+    _refreshPending = NO;
+    [self cancelFrame];
     _starting = NO;
     _startRequested = NO;
     _stopping = NO;
@@ -296,7 +300,7 @@ void SGLyricsPiPToggle(UIView *from) {
         if (!note.object || [note.object isEqual:self.track]) {
             self.linesDirty = YES;
             self.pendingLines = nil;
-            [self refresh];
+            [self scheduleRefresh];
         }
     });
 }
@@ -305,7 +309,7 @@ void SGLyricsPiPToggle(UIView *from) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self showFailure];
         [self showRestoredCredit];
-        [self refresh];
+        [self scheduleRefresh];
     });
 }
 
@@ -355,7 +359,7 @@ static NSArray *stylePreferences(void) {
             self.linesDirty = YES;
             self.pendingLines = nil;
         }
-        [self refresh];
+        [self scheduleRefresh];
     });
 }
 
@@ -369,16 +373,22 @@ static NSArray *stylePreferences(void) {
 - (void)playerStateDidReport:(SPTPlayerState *)state { [self scheduleRefresh]; }
 
 - (void)scheduleRefresh {
-    if (!_active && !_starting) return;
+    if ((!_active && !_starting) || _refreshPending) return;
+    _refreshPending = YES;
     NSUInteger generation = _generation;
     // Karaoke's observer may run after ours; read its track/clock after all observers have seen the report.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (generation == self.generation) [self refresh];
+        if (generation == self.generation && self.refreshPending) {
+            self.refreshPending = NO;
+            [self refresh];
+        }
     });
 }
 
 - (void)resetFrames {
     _generation++;
+    _refreshPending = NO;
+    [self cancelFrame];
     _shown = nil;
     [self.displayLayer flushAndRemoveImage];
 }
@@ -441,14 +451,8 @@ static NSArray *stylePreferences(void) {
     CMTimebaseSetRate(_timebase, _playing ? _speed : 0);
     if (seekArrived) [self completeSeek];
     if (playbackChanged || !_duration) [_pip invalidatePlaybackState];
-    if (_active && _playing && !_timer) {
-        __weak SGLyricsPiPEngine *weakSelf = self;
-        _timer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) { [weakSelf refresh]; }];
-        [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
-    } else if (!_active || !_playing) {
-        [_timer invalidate];
-        _timer = nil;
-    }
+    [_timer invalidate];
+    _timer = nil;
     if (track.length && !SGKaraokeLinesForTrack(track)) SGKaraokeRequestLyrics(track);
     NSArray<SGKaraokeLine *> *lines = track.length ? SGKaraokeLinesForTrack(track) : nil;
     if (changedTrack || _linesDirty || _sourceLines != lines) {
@@ -471,7 +475,7 @@ static NSArray *stylePreferences(void) {
                 SGLyricsPiPEngine *engine = weakSelf;
                 engine.preparedLines = copies;
                 engine.pendingLines = nil;
-                [engine refresh];
+                [engine scheduleRefresh];
             });
         }
         NSString *notation = [NSString stringWithFormat:@"%ld", (long)[NSUserDefaults.standardUserDefaults integerForKey:SGKeyLyricsPronunciationNotation]];
@@ -503,7 +507,15 @@ static NSArray *stylePreferences(void) {
     lines = _preparedLines;
     NSString *current = nil, *next = nil;
     NSInteger lyricsMs = positionMs - SGKaraokeDelayMs();
-    SGLyricsPiPTextKind kind = SGLyricsPiPTextFor(lines, lyricsMs, &current, &next);
+    SGKaraokeLine *selected;
+    NSInteger boundary;
+    SGLyricsPiPTextKind kind = SGLyricsPiPTextFor(lines, lyricsMs, &current, &next, &selected, &boundary);
+    if (_active && _playing && !_seekCompletion && boundary != NSIntegerMax) {
+        __weak SGLyricsPiPEngine *weakSelf = self;
+        _timer = [NSTimer timerWithTimeInterval:(boundary - lyricsMs) / (1000.0 * _speed) repeats:NO
+            block:^(NSTimer *timer) { [weakSelf scheduleRefresh]; }];
+        [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+    }
     if (kind == SGLyricsPiPTextNoLyrics) {
         BOOL failed = SGLyricsLoadFailed(track);
         current = failed ? SGL(@"settings.lyrics.load_failed", @"Couldn't load lyrics · Retry")
@@ -517,43 +529,63 @@ static NSArray *stylePreferences(void) {
     NSString *credit = track.length ? SGLyricsCreditFor(track) : nil;
     // Always credit every provider, a stronger rule than SGLyricsCreditRequired: full Spicy
     // maker/uploader attribution even with Show source off. Linked again on return from PiP.
-    SGKaraokeLine *selected = SGLyricsPiPSelectedLine(lines, lyricsMs);
     SGShownTrack *metadata = SGShownTrackNow();
     BOOL currentMetadata = metadata.current && [metadata.uri isEqual:artworkTrack];
     NSArray<NSString *> *content = @[current ?: @"", next ?: @"", credit ?: @"",
         showPronunciation ? SGKaraokeLineText(selected.pronunciation) ?: @"" : @"",
-        showTranslation ? SGLyricsShownTranslation(selected) ?: @"" : @"",
+        showTranslation ? SGLyricsShownTranslationFor(selected.translation, current) ?: @"" : @"",
         currentMetadata ? metadata.title ?: @"" : @"", currentMetadata ? metadata.artist ?: @"" : @""];
     if (_background.image && (![_shown isEqualToArray:content] || _shownBackgroundRevision != _background.revision ||
-        ![_shownStyle isEqual:_styleIdentity]))
-        [self enqueue:content generation:_generation];
+        ![_shownStyle isEqual:_styleIdentity])) {
+        _pendingFrame = content;
+        if (!_waitingLayer && !_poolObserver) [self enqueue:content generation:_generation];
+    } else [self cancelFrame];
     [self startIfPossible];
 }
 
 // A layer that is not ready, or a full pool, would otherwise drop the frame with nothing left to
 // show it: a start waits on _shown, and a paused engine has no repeating refresh.
-- (void)scheduleRetry {
-    if (_retryPending || (!_active && !_starting)) return;
-    _retryPending = YES;
-    NSUInteger attempt = _attempt;
-    __weak SGLyricsPiPEngine *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        SGLyricsPiPEngine *engine = weakSelf;
-        if (engine.attempt != attempt) return; // a stale block must not clear the new attempt's flag
-        engine.retryPending = NO;
-        [engine refresh];
-    });
+- (void)cancelFrame {
+    if (_waitingLayer) [self.displayLayer stopRequestingMediaData];
+    _waitingLayer = NO;
+    if (_poolObserver) [NSNotificationCenter.defaultCenter removeObserver:_poolObserver];
+    _poolObserver = nil;
+    _pendingFrame = nil;
+}
+
+- (void)retryFrame:(NSUInteger)generation {
+    if (generation != _generation || !_pendingFrame) return;
+    NSArray *content = _pendingFrame;
+    [self cancelFrame];
+    _pendingFrame = content;
+    [self enqueue:content generation:generation];
+    [self startIfPossible];
 }
 
 - (void)enqueue:(NSArray<NSString *> *)content generation:(NSUInteger)generation {
     AVSampleBufferDisplayLayer *layer = self.displayLayer;
-    if (!layer.readyForMoreMediaData) { [self scheduleRetry]; return; }
+    __weak SGLyricsPiPEngine *weakSelf = self;
+    if (!layer.readyForMoreMediaData) {
+        _waitingLayer = YES;
+        [layer requestMediaDataWhenReadyOnQueue:dispatch_get_main_queue() usingBlock:^{
+            if (weakSelf.waitingLayer && layer.readyForMoreMediaData) [weakSelf retryFrame:generation];
+        }];
+        return;
+    }
     CVPixelBufferRef pixel = NULL;
     // The allocation threshold is a hard bound even if the system retains enqueued frames.
     NSDictionary *aux = @{(__bridge NSString *)kCVPixelBufferPoolAllocationThresholdKey: @3};
+    // Register before allocating: the buffer can be released on another thread as allocation returns.
+    _poolObserver = [NSNotificationCenter.defaultCenter addObserverForName:(__bridge NSString *)kCVPixelBufferPoolFreeBufferNotification
+        object:(__bridge id)_pool queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (weakSelf.poolObserver) [weakSelf retryFrame:generation];
+            });
+        }];
     CVReturn result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault, _pool,
                                                                           (__bridge CFDictionaryRef)aux, &pixel);
-    if (result == kCVReturnWouldExceedAllocationThreshold) { [self scheduleRetry]; return; }
+    if (result == kCVReturnWouldExceedAllocationThreshold) return;
+    [self cancelFrame];
     if (result != kCVReturnSuccess) { [self fail:@"pixel buffer allocation failed"]; return; }
     if (CVPixelBufferLockBaseAddress(pixel, 0) != kCVReturnSuccess) {
         CVPixelBufferRelease(pixel);

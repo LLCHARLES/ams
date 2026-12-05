@@ -6,9 +6,11 @@
 #import "../harness-fail.h"
 #import "../harness-wait.h"
 #import "../album-covers/automatic-stills.h"
+#import "PlayerCoverCD.h"
 
 static __weak UIView *sg_card, *sg_barArt, *sg_cover, *sg_proxy;
 static UIImage *sg_art;
+static __weak UIView *sg_liveDisc;
 static BOOL sg_reduced, sg_stage, sg_coverHeld;
 static NSMutableSet *sg_claims;
 
@@ -49,6 +51,12 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
 void SGRPlayerSetCoverHidden(BOOL hidden) {
     sg_coverHeld = hidden;
     sg_cover.alpha = hidden ? 0 : 1;
+    sg_liveDisc.alpha = hidden ? 0 : 1;
+}
+CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
+    if (!sg_liveDisc) return CGRectNull;
+    if (phase) *phase = 2;
+    return [host convertRect:sg_liveDisc.bounds fromView:sg_liveDisc];
 }
 CGFloat SGRPlayerCoverScale(void) { return 1; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }

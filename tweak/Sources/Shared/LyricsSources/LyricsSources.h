@@ -159,6 +159,7 @@ typedef NS_ENUM(NSInteger, SGBulkReply) {
 SGLyricsRequestContext *SGLyricsAskDownloaded(NSString *key, SGLyricsQuery *query,
     void (^done)(SGBulkReply, SGLyricsResult *, NSTimeInterval retryAt));
 BOOL SGLyricsPlaybackRequestsActive(void);
+extern NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification;
 
 // Shared backoff for empty-source retries and provisional-answer recovery.
 static const NSTimeInterval SGLyricsHedgeDelaySeconds = 2;

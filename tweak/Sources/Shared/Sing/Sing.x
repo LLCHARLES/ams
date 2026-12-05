@@ -132,6 +132,7 @@ static atomic_bool sg_formatRefused;        // the stage was handed buffers it d
 static atomic_bool sg_outputStarted;        // Spotify has started or connected the music's output
 static atomic_bool sg_rendered;             // the stage ran since tick last looked
 static BOOL sg_outputReachable;             // Shared/Player watches the music's output for Sing
+static void reconcileWatch(void);
 
 #pragma mark - the render thread
 
@@ -187,12 +188,14 @@ static void musicOutputChanged(AudioUnit output) {
                  && format.mChannelsPerFrame == 2 && format.mBitsPerChannel == 32 && (format.mFormatFlags & kAudioFormatFlagIsFloat)
                  && (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
     BOOL changed = output != last || memcmp(&format, &lastFormat, sizeof format) != 0;
+    BOOL takesChanged = takes != atomic_exchange(&sg_formatTaken, takes);
     last = output;
     lastFormat = format;
     // The sound held ahead is the old output's or the old format's: dropped before the next render plays any of it.
     SGSingEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
     if (changed && engine) SGSingEngineFlush(engine);
-    if (takes != atomic_exchange(&sg_formatTaken, takes) || (changed && !takes)) {
+    if (changed || takesChanged) dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
+    if (takesChanged || (changed && !takes)) {
         SGLog(@"sing: Spotify hands the music's output %.0f Hz, %u channels, %u bits, flags 0x%x: %@", format.mSampleRate,
               (unsigned)format.mChannelsPerFrame, (unsigned)format.mBitsPerChannel, (unsigned)format.mFormatFlags,
               takes ? @"Sing takes it" : output ? @"not a format Sing takes, its sound passes as it is" : @"no music output now");
@@ -361,8 +364,12 @@ static void prepareAhead(void) {
         if (loaded) [NSUserDefaults.standardUserDefaults setObject:compiled forKey:kNeuralReadyOn];
         SGLog(@"sing: the Neural Engine copy %@ ahead of the mic in %.0f s, and is let go (thermal state now %s)",
               loaded ? @"is prepared" : @"was not prepared", CFAbsoluteTimeGetCurrent() - began, SGSingThermalName());
+        reconcileWatch();
     });
-    if (started) SGLog(@"sing: prepares the Neural Engine copy ahead of the mic, for this install");
+    if (started) {
+        SGLog(@"sing: prepares the Neural Engine copy ahead of the mic, for this install");
+        reconcileWatch();
+    }
 }
 
 // Main thread. One look at a time, however many pauses and changes ask for it.
@@ -458,6 +465,7 @@ void SGSetSingSpatialSound(double meters, double roomPercent, double frontSecond
     [defaults setDouble:widthPercent forKey:SGKeySingSpatialWidth];
     sg_frontSeconds = SGSingSpatialFront();
     applySpatialSound(atomic_load(&sg_engine));
+    reconcileWatch();
 }
 
 static void updateRest(void);
@@ -469,11 +477,10 @@ void SGSetSingSpatial(BOOL on) {
     if (on) SGHeadMotionAskPermission();
     updateSpatial();
     updateRest();
+    reconcileWatch();
 }
 
 #pragma mark - the state
-
-static void watch(void);
 
 // Resting: nothing needs the model, so the engine is held as for the heat and the song plays straight. The vocals are
 // as sung (which plays exactly the song), Spatial voice is off, and no page traces the lines: the Sing page's card
@@ -483,10 +490,13 @@ static const CFTimeInterval kLinesGoneAfter = 1;
 static CFAbsoluteTime sg_linesReadAt;
 static BOOL sg_resting;
 
-static BOOL restful(void) {
+static BOOL canRest(void) {
     BOOL held = sg_hot && !SGHidden(SGKeySingIgnoreHeat) && !standIn();
-    return SGSingOn() && !SGSingMissing() && !held && !sg_stopped && !sg_refused && fabsf(SGSingLevel() - 1) <= 0.001f && !SGSingSpatial()
-           && CFAbsoluteTimeGetCurrent() - sg_linesReadAt > kLinesGoneAfter;
+    return SGSingOn() && !SGSingMissing() && !held && !sg_stopped && !sg_refused && fabsf(SGSingLevel() - 1) <= 0.001f && !SGSingSpatial();
+}
+
+static BOOL restful(void) {
+    return canRest() && CFAbsoluteTimeGetCurrent() - sg_linesReadAt > kLinesGoneAfter;
 }
 
 static void apply(void) {
@@ -530,7 +540,6 @@ static void apply(void) {
     double lead = SGSingEngineLead(engine);
     if ((!on || held || rest || sg_interrupted) && lead > 0.05) SGLog(@"sing: keeps the %.2f s held ahead, played as it is, until Spotify pauses, seeks or skips", lead);
     updateSpatial();
-    watch();
 }
 
 // Called as often as the slider moves: applies only when resting would change.
@@ -568,7 +577,10 @@ static void retry(NSString *why, BOOL memory) {
 BOOL SGSingReadLevels(float *vocals, float *rest, int count) {
     // A page tracing the lines is on screen: Sing separates for it.
     sg_linesReadAt = CFAbsoluteTimeGetCurrent();
-    if (sg_resting) updateRest();
+    if (sg_resting) {
+        updateRest();
+        reconcileWatch();
+    }
     SGSingEngine *engine = atomic_load(&sg_engine);
     if (!engine || SGSingCurrentState() != SGSingStateSinging) return NO;
     SGSingEngineReadLevels(engine, vocals, rest, count);
@@ -592,6 +604,7 @@ void SGSetSingLevel(float level) {
     SGSingEngine *engine = atomic_load(&sg_engine);
     if (engine) SGSingEngineSetLevel(engine, level);
     updateRest();
+    reconcileWatch();
 }
 
 void SGSingComputeUnitsChanged(void) {
@@ -777,6 +790,7 @@ NSString *SGSingSummary(void) {
 #pragma mark - watching while the mic is on
 
 static NSTimer *sg_watch;
+static CFAbsoluteTime sg_silentSince;
 static SGSingState sg_shown = -1;
 static NSString *sg_shownText;
 static NSString *sg_lastTrack;
@@ -980,6 +994,7 @@ static void commanded(NSString *why, double target) {
     flush(why);
     SGSingEngine *engine = atomic_load(&sg_engine);
     SGSingCommandBegin(engine, SGURIString(SGPlayerState().track.URI), target, CFAbsoluteTimeGetCurrent());
+    if (engine) dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
 }
 
 static void updateCap(void) {
@@ -1016,7 +1031,11 @@ static void checkLanding(SPTPlayerState *state) {
 // A call, Siri or another app's audio began or ended. iOS does not always say it ended: sound rendered with Spotify
 // playing, a second on, says it (tick).
 static void interrupted(BOOL began, NSString *why) {
-    if (began) sg_interruptedAt = CFAbsoluteTimeGetCurrent();
+    if (began) {
+        sg_interruptedAt = CFAbsoluteTimeGetCurrent();
+        atomic_store(&sg_rendered, false);
+        sg_silentSince = 0;
+    }
     SGLog(@"sing: an interruption (a call, Siri, another app's audio) %@%@", why, began == sg_interrupted ? @""
           : began ? [NSString stringWithFormat:@": the worker is held, the model and the %.2f s held ahead kept", SGSingHeldLead()] : @": Karaoke separates again");
     if (began == sg_interrupted) return;
@@ -1035,16 +1054,20 @@ static void routeChanged(AVAudioSessionRouteChangeReason reason) {
     if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) dropLead(@"the headphones it played on are gone", SGPlayerState());
 }
 
-static void tick(void) {
-    // The Sing page gone a second ago: Sing may rest.
-    updateRest();
+static BOOL publishStatus(void) {
     SGSingState state = SGSingCurrentState();
     NSString *text = SGSingStatusText();
     if (state != sg_shown || ![text isEqualToString:sg_shownText]) {
         sg_shown = state;
         sg_shownText = text;
         announce();
+        return YES;
     }
+    return NO;
+}
+
+static void tick(void) {
+    updateRest();
     SPTPlayerState *player = SGPlayerState();
     if (player) {
         sg_lastRaw = rawPosition(player);
@@ -1056,12 +1079,11 @@ static void tick(void) {
     updateCap();
     // Spotify plays and its music output has not rendered for 3 s, outside an interruption: it plays on another device.
     // Its output reached but not taken over is a failure of its own (SGSingCurrentState).
-    static CFAbsoluteTime silentSince;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     BOOL rendered = atomic_exchange(&sg_rendered, false), playing = player.isPlaying && !player.isPaused && !player.isLoading;
-    if (rendered || !playing || sg_interrupted) silentSince = 0;
-    else if (!silentSince) silentSince = now;
-    BOOL elsewhere = silentSince && now - silentSince >= kNoOutputFor && !(atomic_load(&sg_outputStarted) && !SGPlayerSpeedAllowed());
+    if (rendered || !playing || sg_interrupted) sg_silentSince = 0;
+    else if (!sg_silentSince) sg_silentSince = now;
+    BOOL elsewhere = sg_silentSince && now - sg_silentSince >= kNoOutputFor && !(atomic_load(&sg_outputStarted) && !SGPlayerSpeedAllowed());
     if (elsewhere != sg_elsewhere) {
         sg_elsewhere = elsewhere;
         if (SGSingOn() && readRefusal()) {
@@ -1073,7 +1095,7 @@ static void tick(void) {
     SGSingEngine *engine = atomic_load(&sg_engine);
     logClock(engine);
     logAheadStops(engine);
-    if (state == SGSingStateSinging) sg_sangThisTrack = YES;
+    if (SGSingCurrentState() == SGSingStateSinging) sg_sangThisTrack = YES;
     // A Neural Engine copy that failed a window (Core ML's error) is given up on for the launch. One that is only slow
     // stays: falling behind is the budget's, as on any copy.
     SGSingSeparator *current = SGSingLoaderSeparator();
@@ -1111,17 +1133,42 @@ static void tick(void) {
               SGSingMemoryText(), runsOnName(),
               sg_spatialListening ? [NSString stringWithFormat:@", the voice %.0f degrees right", stats.voiceAngle * 180 / M_PI] : @"");
     }
-    // Off, with the lead let go: nothing left to watch.
-    if (!SGSingOn() && SGSingHeldLead() <= 0) {
+    publishStatus();
+    reconcileWatch();
+}
+
+static BOOL watchNeeded(void) {
+    SPTPlayerState *player = SGPlayerState();
+    BOOL playing = player.isPlaying && !player.isPaused;
+    BOOL playback = playing || player.isLoading;
+    return SGSingHeldLead() > 0 || (atomic_load(&sg_engine) && SGSingCommandRead().at)
+        || (sg_interrupted && playing && !player.isLoading && atomic_load(&sg_engine))
+        || SGSingLoaderPreparingSeconds() >= 0
+        || (SGSingOn() && !SGSingMissing() &&
+            (playback || sg_elsewhere || SGSingLoaderCurrentState() == SGSingLoaderLoading
+             || SGSingLoaderFastState() == SGSingFastLoading || (!sg_resting && canRest())));
+}
+
+static void reconcileWatch(void) {
+    BOOL wanted = watchNeeded();
+    if (!wanted) {
+        if (sg_watch && (sg_elsewhere || sg_refused == kElsewhere)) {
+            sg_elsewhere = NO;
+            readRefusal();
+        }
+        // A final status observer can itself change demand (for example by reading the lines).
+        if (publishStatus()) wanted = watchNeeded();
+    }
+    if (wanted == (sg_watch != nil)) return;
+    sg_silentSince = 0;
+    atomic_store(&sg_rendered, false);
+    if (wanted) {
+        updateCap();
+        sg_watch = [NSTimer scheduledTimerWithTimeInterval:kWatchEvery repeats:YES block:^(NSTimer *timer) { tick(); }];
+    } else {
         [sg_watch invalidate];
         sg_watch = nil;
     }
-}
-
-static void watch(void) {
-    if (sg_watch) return;
-    sg_watch = [NSTimer scheduledTimerWithTimeInterval:kWatchEvery repeats:YES block:^(NSTimer *timer) { tick(); }];
-    tick();
 }
 
 @interface SGSingTrackWatcher : NSObject <SGPlayerStateObserver>
@@ -1161,6 +1208,7 @@ static void watch(void) {
         sg_sangThisTrack = NO;
         retry(@"a new track", YES);
     }
+    reconcileWatch();
 }
 @end
 
@@ -1313,6 +1361,7 @@ static void readHeat(void) {
                         announce();
                     }
                     updateSpatial();
+                    reconcileWatch();
                 });
             }];
         }
@@ -1330,10 +1379,12 @@ static void readHeat(void) {
             SGSingLoaderSetForeground(YES);
             if (SGSingOn()) apply();
             prepareAheadSoon();
+            reconcileWatch();
         }];
         [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             sg_active = NO;
             SGSingLoaderSetForeground(NO);
+            reconcileWatch();
         }];
         // Low on memory, the model goes at once, before iOS closes Spotify for it.
         void (^memoryWarning)(void) = ^{
@@ -1362,6 +1413,7 @@ static void readHeat(void) {
                 // (whose files are gone; its copies in memory run until the new ones are in).
                 apply();
             }
+            reconcileWatch();
         }];
         sg_active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         SGSingLoaderSetForeground(sg_active);
@@ -1371,5 +1423,6 @@ static void readHeat(void) {
             apply();
         }
         prepareAheadSoon();
+        reconcileWatch();
     });
 }

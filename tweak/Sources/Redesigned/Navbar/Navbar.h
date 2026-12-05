@@ -56,7 +56,13 @@ BOOL SGRNavbarSamePage(NSString *uri, NSString *other);
 NSURL *SGRNavbarTabURL(NSString *uri);
 
 // Navbar.x, called from the tab bar's layout passes in TabBar.x.
-void SGRComposeTabBar(UIView *tabBar);
+@interface SGRTabItemViews : NSObject
+@property (nonatomic, readonly) UILabel *label;
+@property (nonatomic, readonly) UIView *icon, *sizingIcon;
+@end
+typedef NSMapTable<UIView *, SGRTabItemViews *> SGRTabItemPass;
+SGRTabItemViews *SGRTabViewsFor(UIView *item, SGRTabItemPass *pass);
+void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass);
 // Visible sources in their composed order, including custom tabs awaiting their first stack layout.
 NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar);
 // Lays the bar out again after the Navbar page changes something, so it does not wait for a touch.
@@ -79,10 +85,8 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated);
 // The room between the minimized bar's two tabs, `height` high and centered on them, in `host`'s
 // coordinates: where the now playing card goes. CGRectNull while the bar is not minimized or not on screen.
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height);
-// The expanded bar's glass from the leading edge of its first platter to the trailing edge of its last, in `view`'s
-// coordinates (x only counts), minimized or not: the now playing card above the bar takes these edges, as the Music
-// app's mini player stands as wide as its tab bar. CGRectNull out of a window or in a regular width, where Spotify's
-// bar is not the glass row. TabBar.x calls SGRNowPlayingBarFollowTabBar when it comes, goes or its edges move.
+// The full compact glass row in `view`'s coordinates, even when fewer tabs narrow UIKit's platter or the bar is
+// minimized. The expanded card uses its x edges. CGRectNull without a view, attached compact bar or usable row.
 CGRect SGRTabBarGlassRow(UIView *view);
 
 // A tab's glyph as the glass bar draws it, white, filled when `active` (TabBar.x), Apple symbols' SF Symbol for one of

@@ -17,10 +17,11 @@ static UIImage *fixtureImage(NSString *name) {
 
 static NSMutableArray<void (^)(id)> *replies;
 static NSString *port;
+static NSUInteger sessionQueries;
 @interface FixtureSession : NSObject
 @end
 @implementation FixtureSession
-+ (instancetype)sharedInstance { return [self new]; }
++ (instancetype)sharedInstance { ++sessionQueries; return [self new]; }
 - (instancetype)currentRoute { return self; }
 - (NSArray<AVAudioSessionPortDescription *> *)outputs { return @[(id)self]; }
 - (NSString *)portType { return port; }
@@ -108,7 +109,16 @@ static void runChecks(UIWindow *window) {
         HARNESS_CHECK(replies.count == 1);
         SGRGlyphView *glyph = shownStandIn(source);
         HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
-        changed(AVAudioSessionRouteChangeNotification);
+        CGRect bounds = source.bounds, frame = source.frame;
+        UIImage *placeholder = source.image;
+        void (^checkGeometry)(void) = ^{
+            HARNESS_CHECK(CGRectEqualToRect(source.bounds, bounds) && CGRectEqualToRect(source.frame, frame) && source.image == placeholder);
+            HARNESS_CHECK(CGSizeEqualToSize(glyph.bounds.size, glyph.image.size));
+            HARNESS_CHECK(CGPointEqualToPoint(glyph.center, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds))));
+        };
+        checkGeometry();
+        CGSize airplaySize = glyph.bounds.size;
+        changed(UIApplicationWillEnterForegroundNotification);
         HARNESS_CHECK(replies.count == 2);
         replies[1](@"homepod.fill");
         drain();
@@ -123,6 +133,11 @@ static void runChecks(UIWindow *window) {
         service.remote = YES;
         changed(SGPlayerPlaybackLocationDidChangeNotification);
         HARNESS_CHECK([glyph.symbol isEqual:@"laptopcomputer"] && glyph.image.renderingMode == UIImageRenderingModeAlwaysOriginal);
+        service.deviceType = 6;
+        [events aggregator:service didUpdateActiveConnectEntity:service];
+        HARNESS_CHECK([glyph.symbol isEqual:@"tv.and.hifispeaker.fill"]);
+        checkGeometry();
+        HARNESS_CHECK(glyph.bounds.size.width > airplaySize.width);
         service.deviceType = 5;
         [events aggregator:service didUpdateActiveConnectEntity:service];
         HARNESS_CHECK([glyph.symbol isEqual:@"tv"]);
@@ -159,6 +174,9 @@ static void runChecks(UIWindow *window) {
         drain();
         HARNESS_CHECK(SGRRemoteConnectEntity() == replacement && [glyph.symbol isEqual:@"ipad"]);
         [routeHost removeFromSuperview];
+        NSUInteger closedQueries = sessionQueries, pending = replies.count;
+        changed(UIApplicationWillEnterForegroundNotification);
+        HARNESS_CHECK(sessionQueries == closedQueries && replies.count == pending);
         replacement.remote = NO;
         port = AVAudioSessionPortBuiltInSpeaker;
         [window addSubview:routeHost];
@@ -166,7 +184,13 @@ static void runChecks(UIWindow *window) {
         replies[2](@"headphones");
         drain();
         HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
+        checkGeometry();
         port = AVAudioSessionPortHeadphones;
+        changed(UIApplicationWillEnterForegroundNotification);
+        HARNESS_CHECK(replies.count == pending + 1);
+        replies.lastObject(@"airplay.audio");
+        drain();
+        HARNESS_CHECK([glyph.symbol isEqual:@"headphones"] && glyph.image);
         changed(AVAudioSessionRouteChangeNotification);
         replies.lastObject(@"no.such.route.symbol");
         drain();

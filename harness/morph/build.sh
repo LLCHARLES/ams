@@ -12,6 +12,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     -DMORPH_UNSUPPORTED_OWNER=${MORPH_UNSUPPORTED_OWNER:-0} \
     -I"$SRC" -I"$SRC/Redesigned/Player" -isysroot "$SDK" -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$OUT/gen/PlayerMorph.m" "$OUT/gen/PlayerCoverSlot.m" "$OUT/gen/fields.o" \
+    "$SRC/Redesigned/Player/PlayerCoverCD.m" \
     -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework AVFoundation \
     -o "$OUT/MorphHarness.app/MorphHarness"

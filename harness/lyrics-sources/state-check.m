@@ -133,6 +133,7 @@ static void observedKaraokeDispatch(dispatch_queue_t queue, dispatch_block_t blo
 #undef SGLyricsPrefetch
 #undef SGOptionalWorkMayRun
 static NSString *sg_missingLyrics;
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "activity-lines.inc"
 // The production watcher, with only its drawing/rest effects replaced. The full player simulator
 // harness needs unrelated AI/view services; this check drives the state machine without those.
@@ -3620,6 +3621,7 @@ static void checkUpNext(void) {
     sg_lastSeen = previousTrack;
 }
 
+#import "Core/SGFileHash.h"
 #import "pixie-check.inc"
 int main(void) {
     @autoreleasepool {

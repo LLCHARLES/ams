@@ -2,6 +2,8 @@
 #define SGRedesignedUI() NO
 #import "Bar.gen.m"
 
+SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
+
 __weak UIView *sgr_nowPlayingRoot;
 UIColor *SGColorRGB(NSInteger rgb) { return UIColor.blackColor; }
 UIColor *SGRAccentColor(void) { return nil; }
