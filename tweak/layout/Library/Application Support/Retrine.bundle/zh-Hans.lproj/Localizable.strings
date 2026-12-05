@@ -1945,8 +1945,8 @@
 "settings.nowplayingbar.device_button.title" = "最小化时显示设备按钮";
 "settings.nowplayingbar.hide_connect.title" = "隐藏设备按钮";
 "settings.nowplayingbar.hide_device_button.subtitle" = "在完整播放条上";
-"settings.nowplayingbar.hide_device_button.title" = "隐藏设备按钮";
-"settings.nowplayingbar.hide_like.title" = "隐藏喜欢按钮";
+"settings.nowplayingbar.hide_device_button.title" = "设备按钮";
+"settings.nowplayingbar.hide_like.title" = "喜欢按钮";
 "settings.nowplayingbar.hold_drag_resize.title" = "长按并拖动以调整大小";
 "settings.nowplayingbar.inline_artist.subtitle" = "空间足够时，在标签栏之间的播放条上显示第二行";
 "settings.nowplayingbar.inline_artist.title" = "收起时在标题下显示艺人";
@@ -2838,8 +2838,8 @@
 "settings.player.hide.shuffle.title" = "随机播放";
 "settings.player.hide.song_dna.title" = "歌曲 DNA";
 "settings.player.hide_cards.header" = "隐藏播放器下方的卡片";
-"settings.player.hide_context.subtitle" = "隐藏播放器顶部的艺人、专辑或播放列表名称。";
-"settings.player.hide_context.title" = "隐藏播放来源";
+"settings.player.hide_context.subtitle" = "播放器顶部的艺人、专辑或播放列表名称。";
+"settings.player.hide_context.title" = "播放来源";
 "settings.player.hide_on_player.header" = "在播放器中隐藏";
 "settings.player.hide_video_switch.subtitle" = "带音乐视频歌曲的标题上方的切换按钮";
 "settings.player.hide_video_switch.title" = "切换到视频";
